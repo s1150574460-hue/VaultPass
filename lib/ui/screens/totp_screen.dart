@@ -1,0 +1,254 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/totp/totp_service.dart';
+import '../../state/app_providers.dart';
+import '../widgets/category_icon.dart';
+import '../widgets/totp_import_sheet.dart';
+import 'item_detail_screen.dart';
+import 'login_template_picker_screen.dart';
+
+class TotpScreen extends ConsumerStatefulWidget {
+  const TotpScreen({super.key});
+
+  @override
+  ConsumerState<TotpScreen> createState() => _TotpScreenState();
+}
+
+class _TotpCacheEntry {
+  const _TotpCacheEntry({
+    required this.raw,
+    required this.config,
+    required this.counter,
+    required this.code,
+  });
+
+  final String raw;
+  final TotpConfig config;
+  final int counter;
+  final String code;
+}
+
+class _TotpScreenState extends ConsumerState<TotpScreen> {
+  Timer? _timer;
+  final Map<String, _TotpCacheEntry> _cache = {};
+  Map<String, ({String code, int remaining, int period})> _codes = {};
+  bool _recomputing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final visible = ref.read(appWindowVisibleProvider);
+      _syncTimer(visible);
+      if (visible) _recompute();
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  void _syncTimer(bool visible) {
+    if (!visible) {
+      _timer?.cancel();
+      _timer = null;
+      return;
+    }
+    if (_timer == null || !_timer!.isActive) {
+      _timer = Timer.periodic(const Duration(seconds: 1), (_) => _recompute());
+    }
+  }
+
+  Future<void> _recompute({bool force = false}) async {
+    if (_recomputing) return;
+    _recomputing = true;
+    try {
+      final nowUtc = DateTime.now().toUtc();
+      final nowSec = nowUtc.millisecondsSinceEpoch ~/ 1000;
+      final items = ref.read(vaultSessionProvider).totpItems;
+      final next = <String, ({String code, int remaining, int period})>{};
+      final activeIds = <String>{};
+
+      for (final item in items) {
+        final raw = item.primaryTotp;
+        if (raw == null || raw.trim().isEmpty) continue;
+        final cached = _cache[item.id];
+        final TotpConfig? cfg =
+            (cached != null && cached.raw == raw) ? cached.config : TotpConfig.parse(raw);
+        if (cfg == null) continue;
+
+        activeIds.add(item.id);
+        final counter = nowSec ~/ cfg.period;
+        final String code;
+        if (!force &&
+            cached != null &&
+            cached.raw == raw &&
+            cached.config.period == cfg.period &&
+            cached.counter == counter) {
+          code = cached.code;
+        } else {
+          code = await TotpService.generateCode(cfg, now: nowUtc);
+          _cache[item.id] = _TotpCacheEntry(
+            raw: raw,
+            config: cfg,
+            counter: counter,
+            code: code,
+          );
+        }
+        final rem = TotpService.remainingSeconds(cfg, now: nowUtc);
+        next[item.id] = (code: code, remaining: rem, period: cfg.period);
+      }
+      _cache.removeWhere((key, _) => !activeIds.contains(key));
+      if (mounted) {
+        setState(() => _codes = next);
+      }
+    } finally {
+      _recomputing = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen<bool>(appWindowVisibleProvider, (_, visible) {
+      _syncTimer(visible);
+      if (visible) {
+        _recompute();
+      }
+    });
+    final allTotpItems = ref.watch(
+      vaultSessionProvider.select((s) => s.totpItems),
+    );
+    final totpItems =
+        allTotpItems.where((i) => _codes.containsKey(i.id)).toList();
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('动态验证码 (2FA)'),
+        actions: [
+          IconButton(
+            tooltip: '扫码 / 识图导入 2FA',
+            icon: const Icon(Icons.qr_code_scanner_rounded),
+            onPressed: () async {
+              final raw = await pickOrScanQrPayload(context);
+              if (raw == null || !context.mounted) return;
+              await importTotpPayloadFlow(context, ref, raw);
+              _recompute();
+            },
+          ),
+          IconButton(
+            tooltip: '手动添加带 TOTP 的登录项',
+            icon: const Icon(Icons.add_rounded),
+            onPressed: () async {
+              await Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => const LoginTemplatePickerScreen(),
+                ),
+              );
+              _recompute();
+            },
+          ),
+        ],
+      ),
+      body: totpItems.isEmpty
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text(
+                      '暂无配置 TOTP 的条目。\n可直接扫描二维码、识别截图或粘贴 otpauth:// 与 Google 验证器迁移链接导入。',
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton.icon(
+                      onPressed: () async {
+                        final raw = await pickOrScanQrPayload(context);
+                        if (raw == null || !context.mounted) return;
+                        await importTotpPayloadFlow(context, ref, raw);
+                        _recompute();
+                      },
+                      icon: const Icon(Icons.qr_code_scanner_rounded),
+                      label: const Text('扫码 / 识图导入 2FA'),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : ListView.builder(
+              padding: const EdgeInsets.all(16),
+              itemCount: totpItems.length,
+              itemBuilder: (context, index) {
+                final item = totpItems[index];
+                final entry = _codes[item.id]!;
+                return Card(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  child: ListTile(
+                    leading: ItemAvatar(item: item),
+                    title: Text(item.title),
+                    subtitle: Text(item.derivedSubtitle),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(
+                              TotpService.formatCode(entry.code),
+                              style: const TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            Text(
+                              '${entry.remaining}s',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          width: 24,
+                          height: 24,
+                          child: CircularProgressIndicator(
+                            value: entry.remaining / entry.period,
+                            strokeWidth: 3,
+                          ),
+                        ),
+                      ],
+                    ),
+                    onTap: () async {
+                      await ref
+                          .read(vaultSessionProvider.notifier)
+                          .copySensitive(entry.code);
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('已复制 ${item.title} 验证码'),
+                        ),
+                      );
+                    },
+                    onLongPress: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => ItemDetailScreen(itemId: item.id),
+                        ),
+                      );
+                    },
+                  ),
+                );
+              },
+            ),
+    );
+  }
+}

@@ -1,0 +1,131 @@
+package com.vaultpass.app.autofill
+
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PersistableBundle
+import java.nio.ByteBuffer
+import java.util.Locale
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
+
+/**
+ * Pure-Kotlin RFC 6238 TOTP generator for instant post-autofill 2FA clipboard copy.
+ */
+object TotpGenerator {
+    fun generateCode(rawInput: String, timestampMillis: Long = System.currentTimeMillis()): String? {
+        val trimmed = rawInput.trim()
+        if (trimmed.isEmpty()) return null
+
+        var secret = trimmed
+        var algo = "HmacSHA1"
+        var digits = 6
+        var period = 30
+
+        if (trimmed.lowercase(Locale.ROOT).startsWith("otpauth://")) {
+            val uri = Uri.parse(trimmed)
+            val s = uri.getQueryParameter("secret") ?: return null
+            secret = s
+            algo = when ((uri.getQueryParameter("algorithm") ?: "SHA1").uppercase(Locale.ROOT)) {
+                "SHA256" -> "HmacSHA256"
+                "SHA512" -> "HmacSHA512"
+                else -> "HmacSHA1"
+            }
+            digits = (uri.getQueryParameter("digits")?.toIntOrNull() ?: 6).coerceIn(6, 8)
+            period = (uri.getQueryParameter("period")?.toIntOrNull() ?: 30).coerceIn(15, 120)
+        }
+
+        val keyBytes = decodeBase32(secret) ?: return null
+        if (keyBytes.isEmpty()) return null
+
+        return try {
+            val counter = (timestampMillis / 1000L) / period
+            val msg = ByteBuffer.allocate(8).putLong(counter).array()
+            val mac = Mac.getInstance(algo)
+            mac.init(SecretKeySpec(keyBytes, algo))
+            val hash = mac.doFinal(msg)
+            val offset = hash.last().toInt() and 0x0F
+            val binary = ((hash[offset].toInt() and 0x7F) shl 24) or
+                ((hash[offset + 1].toInt() and 0xFF) shl 16) or
+                ((hash[offset + 2].toInt() and 0xFF) shl 8) or
+                (hash[offset + 3].toInt() and 0xFF)
+            var mod = 1
+            repeat(digits) { mod *= 10 }
+            (binary % mod).toString().padStart(digits, '0')
+        } catch (_: Exception) {
+            null
+        } finally {
+            keyBytes.fill(0)
+        }
+    }
+
+    private fun decodeBase32(input: String): ByteArray? {
+        val clean = input
+            .uppercase(Locale.ROOT)
+            .replace(Regex("[\\s=-]"), "")
+        if (clean.isEmpty()) return null
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+        val out = ArrayList<Byte>(clean.length * 5 / 8)
+        var buffer = 0
+        var bitsLeft = 0
+        for (ch in clean) {
+            val valIdx = alphabet.indexOf(ch)
+            if (valIdx < 0) return null
+            buffer = (buffer shl 5) or valIdx
+            bitsLeft += 5
+            if (bitsLeft >= 8) {
+                bitsLeft -= 8
+                out.add(((buffer ushr bitsLeft) and 0xFF).toByte())
+            }
+        }
+        return out.toByteArray()
+    }
+}
+
+/**
+ * Shared sensitive clipboard writer with Android 13+ EXTRA_IS_SENSITIVE & timed clear.
+ */
+object SensitiveClipboardHelper {
+    private val handler = Handler(Looper.getMainLooper())
+    private var clearRunnable: Runnable? = null
+
+    fun copy(context: Context, text: String, clearAfterSeconds: Int) {
+        val appContext = context.applicationContext
+        val clipboard = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val clip = ClipData.newPlainText("VaultPass", text)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            clip.description.extras = PersistableBundle().apply {
+                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+            }
+        }
+        clipboard.setPrimaryClip(clip)
+
+        clearRunnable?.let { handler.removeCallbacks(it) }
+        clearRunnable = null
+
+        if (clearAfterSeconds > 0 && text.isNotEmpty()) {
+            val runnable = Runnable {
+                val current = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+                if (current == text) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        clipboard.clearPrimaryClip()
+                    } else {
+                        clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
+                    }
+                }
+            }
+            clearRunnable = runnable
+            handler.postDelayed(runnable, clearAfterSeconds * 1000L)
+        }
+    }
+
+    fun cancelScheduledClear() {
+        clearRunnable?.let { handler.removeCallbacks(it) }
+        clearRunnable = null
+    }
+}

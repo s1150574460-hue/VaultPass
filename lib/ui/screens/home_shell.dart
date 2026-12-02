@@ -1,0 +1,1338 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/app_info.dart';
+import '../../core/crypto/vault_crypto.dart';
+import '../../core/models/login_templates.dart';
+import '../../core/models/vault_models.dart';
+import '../../core/platform/platform_bridge.dart';
+import '../../core/storage/vault_repository.dart';
+import '../../core/totp/totp_service.dart';
+import '../../state/app_providers.dart';
+import '../theme/app_theme.dart';
+import '../widgets/category_icon.dart';
+import '../widgets/dashboard_pane.dart';
+import '../widgets/english_ime_guard.dart';
+import '../widgets/import_export_dialogs.dart';
+import '../widgets/item_detail_pane.dart';
+import '../widgets/item_list_pane.dart';
+import '../widgets/new_item_picker.dart';
+import '../widgets/sidebar_nav.dart';
+import 'browse_screen.dart';
+import 'item_editor_screen.dart';
+import 'password_generator_screen.dart';
+import 'settings_screen.dart';
+import 'totp_screen.dart';
+import 'webdav_config_screen.dart';
+
+enum _DesktopRightView { home, totp }
+
+class _DesktopEditorDraft {
+  const _DesktopEditorDraft({
+    this.existingItem,
+    this.initialCategory = ItemCategory.login,
+    this.loginTemplate,
+    this.initialTitle,
+    this.initialUrl,
+    this.initialTotp,
+    this.initialNote,
+  });
+
+  factory _DesktopEditorDraft.fromSelection(NewItemSelection selection) {
+    return _DesktopEditorDraft(
+      initialCategory: selection.category,
+      loginTemplate: selection.loginTemplate,
+      initialTitle: selection.initialTitle,
+      initialUrl: selection.initialUrl,
+      initialTotp: selection.initialTotp,
+      initialNote: selection.initialNote,
+    );
+  }
+
+  factory _DesktopEditorDraft.forEdit(VaultItem item) {
+    return _DesktopEditorDraft(existingItem: item);
+  }
+
+  final VaultItem? existingItem;
+  final ItemCategory initialCategory;
+  final LoginTemplate? loginTemplate;
+  final String? initialTitle;
+  final String? initialUrl;
+  final String? initialTotp;
+  final String? initialNote;
+}
+
+enum _DesktopItemMenuAction {
+  duplicate,
+  archive,
+  trash,
+  copyUsername,
+  copyEmail,
+  copyPassword,
+  togglePassword,
+  copyUrl,
+  copyOtp,
+  launchUrl,
+  changeCategory,
+  addToVault,
+}
+
+class HomeShell extends ConsumerStatefulWidget {
+  const HomeShell({super.key});
+
+  @override
+  ConsumerState<HomeShell> createState() => _HomeShellState();
+}
+
+class _HomeShellState extends ConsumerState<HomeShell> {
+  final GlobalKey<ScaffoldState> _mobileScaffoldKey =
+      GlobalKey<ScaffoldState>();
+  int _mobileTabIndex = 0; // 0: 主页, 1: 项目, 2: 验证码, 3: 设置
+  _DesktopRightView _desktopView = _DesktopRightView.home;
+  bool _showingAutofillSaveDialog = false;
+  bool _revealSelectedPasswords = false;
+  _DesktopEditorDraft? _desktopEditorDraft;
+  int _editorRevision = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    HardwareKeyboard.instance.addHandler(_onHardwareKey);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final pendingSave = ref.read(vaultSessionProvider).pendingAutofillSave;
+      if (pendingSave != null) {
+        _handlePendingAutofillSave(pendingSave);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onHardwareKey);
+    super.dispose();
+  }
+
+  Future<void> _handlePendingAutofillSave(PendingAutofillSave save) async {
+    if (_showingAutofillSaveDialog || !mounted) return;
+    _showingAutofillSaveDialog = true;
+    final notifier = ref.read(vaultSessionProvider.notifier);
+    final session = ref.read(vaultSessionProvider);
+    final targetLabel = save.displayTarget.isNotEmpty ? save.displayTarget : '未知应用';
+    final urlValue =
+        save.webDomain.isNotEmpty ? 'https://${save.webDomain}' : '';
+
+    // Check if an existing item matches target + username
+    final domainLower = save.webDomain.toLowerCase();
+    final userLower = save.username.trim().toLowerCase();
+    final matchingExisting = session.activeItems.where((item) {
+      final itemUser =
+          (item.primaryUsername ?? item.firstFieldOfType(FieldType.email)?.value ?? '')
+              .trim()
+              .toLowerCase();
+      final itemUrl = (item.primaryUrl ?? '').toLowerCase();
+      final hostMatch = domainLower.isNotEmpty && itemUrl.contains(domainLower);
+      final titleMatch = save.packageName.isNotEmpty &&
+          item.title.toLowerCase().contains(save.packageName.split('.').last.toLowerCase());
+      return (hostMatch || titleMatch) &&
+          (userLower.isEmpty || itemUser == userLower);
+    }).firstOrNull;
+
+    try {
+      final action = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(matchingExisting != null ? '更新或保存凭据' : '保存新凭据到 VaultPass'),
+          content: Text(
+            '检测到来自「$targetLabel」的登录凭据'
+            '${save.username.isNotEmpty ? '（账号：${save.username}）' : ''}。\n\n'
+            '${matchingExisting != null ? '本地已存在条目「${matchingExisting.title}」，是否更新其密码或另存为新条目？' : '是否将其保存到当前保险库？'}',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, 'dismiss'),
+              child: const Text('忽略'),
+            ),
+            if (matchingExisting != null)
+              OutlinedButton(
+                onPressed: () => Navigator.pop(ctx, 'new'),
+                child: const Text('另存为新条目'),
+              ),
+            FilledButton(
+              onPressed: () => Navigator.pop(
+                ctx,
+                matchingExisting != null ? 'update' : 'new',
+              ),
+              child: Text(matchingExisting != null ? '更新密码' : '去保存'),
+            ),
+          ],
+        ),
+      );
+
+      if (!mounted) return;
+      if (action == 'update' && matchingExisting != null) {
+        final updatedFields = matchingExisting.fields.map((f) {
+          if (f.type == FieldType.password) {
+            return f.copyWith(value: save.password);
+          }
+          return f;
+        }).toList();
+        await notifier.saveItem(
+          matchingExisting.copyWith(fields: updatedFields),
+        );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('已更新「${matchingExisting.title}」的密码')),
+          );
+        }
+      } else if (action == 'new') {
+        await Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => ItemEditorScreen(
+              initialCategory: ItemCategory.login,
+              initialTitle: targetLabel,
+              initialUsername: save.username,
+              initialPassword: save.password,
+              initialUrl: urlValue,
+            ),
+          ),
+        );
+      }
+    } finally {
+      await notifier.dismissPendingAutofillSave();
+      _showingAutofillSaveDialog = false;
+    }
+  }
+
+  Future<void> _showCreateVaultDialog() async {
+    final nameCtrl = TextEditingController();
+    final pwdCtrl = TextEditingController();
+    try {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('新建保险库'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nameCtrl,
+                decoration: const InputDecoration(labelText: '保险库名称（如：工作）'),
+              ),
+              const SizedBox(height: 12),
+              EnglishImeGuard(
+                child: TextField(
+                  controller: pwdCtrl,
+                  obscureText: true,
+                  decoration: const InputDecoration(labelText: '主密码（至少 8 位）'),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('创建'),
+            ),
+          ],
+        ),
+      );
+      if (ok == true) {
+        final name = nameCtrl.text;
+        final pwd = pwdCtrl.text;
+        if (pwd.length >= 8) {
+          await ref.read(vaultSessionProvider.notifier).createAdditionalVault(
+                name: name,
+                masterPassword: pwd,
+              );
+        } else if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('主密码至少需要 8 位字符')),
+          );
+        }
+      }
+    } finally {
+      pwdCtrl.clear();
+      nameCtrl.dispose();
+      pwdCtrl.dispose();
+    }
+  }
+
+  void _showAboutDialog() {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('关于 VaultPass'),
+        content: Text(
+          'VaultPass v${AppInfo.version}\n\n'
+          '• 离线优先跨平台密码管理器（Argon2id + AES-256-GCM · '
+          '${VaultCrypto.isNativeCryptoActive ? 'Rust 原生加密引擎' : 'Dart 兼容加密引擎'}）\n'
+          '• 支持多保险库隔离、TOTP 2FA、${LoginTemplates.all.length} 套热门登录模板、WebDAV 端到端加密同步与 k-匿名泄露检测。',
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('确定'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  bool _onHardwareKey(KeyEvent event) {
+    if (!mounted) return false;
+    if (_desktopEditorDraft != null) return false;
+    if (event is! KeyDownEvent) return false;
+    if (MediaQuery.sizeOf(context).width < 960) return false;
+    if (!(ModalRoute.of(context)?.isCurrent ?? false)) return false;
+
+    final session = ref.read(vaultSessionProvider);
+    if (session.phase != VaultScreenPhase.unlocked || session.assistantMode) {
+      return false;
+    }
+
+    final selectedId = session.selectedItemId;
+    if (selectedId == null) return false;
+    final selectedItem = session.allUnlockedItems
+        .where((i) => i.id == selectedId)
+        .firstOrNull;
+    if (selectedItem == null) return false;
+
+    final kb = HardwareKeyboard.instance;
+    final ctrl = kb.isControlPressed;
+    final shift = kb.isShiftPressed;
+    final alt = kb.isAltPressed;
+    final meta = kb.isMetaPressed;
+    if (alt || meta) return false;
+
+    final key = event.logicalKey;
+    final primaryCtx = FocusManager.instance.primaryFocus?.context;
+    final isEditingText = primaryCtx != null &&
+        (primaryCtx.widget is EditableText ||
+            primaryCtx.findAncestorStateOfType<EditableTextState>() != null);
+
+    if (key == LogicalKeyboardKey.backspace) {
+      if (ctrl || isEditingText || selectedItem.isDeleted) return false;
+      final action = shift
+          ? _DesktopItemMenuAction.archive
+          : _DesktopItemMenuAction.trash;
+      unawaited(_handleDesktopItemAction(action, selectedItem));
+      return true;
+    }
+
+    if (ctrl && !shift && key == LogicalKeyboardKey.keyD) {
+      if (selectedItem.isDeleted) return false;
+      unawaited(
+        _handleDesktopItemAction(
+          _DesktopItemMenuAction.duplicate,
+          selectedItem,
+        ),
+      );
+      return true;
+    }
+
+    if (ctrl && shift) {
+      final _DesktopItemMenuAction? action = switch (key) {
+        LogicalKeyboardKey.keyU
+            when selectedItem.copyableUsername != null =>
+          _DesktopItemMenuAction.copyUsername,
+        LogicalKeyboardKey.keyE when selectedItem.primaryEmail != null =>
+          _DesktopItemMenuAction.copyEmail,
+        LogicalKeyboardKey.keyP when selectedItem.primaryPassword != null =>
+          _DesktopItemMenuAction.copyPassword,
+        LogicalKeyboardKey.keyH when selectedItem.primaryPassword != null =>
+          _DesktopItemMenuAction.togglePassword,
+        LogicalKeyboardKey.keyR when selectedItem.primaryUrl != null =>
+          _DesktopItemMenuAction.copyUrl,
+        LogicalKeyboardKey.keyT when _parseTotp(selectedItem) != null =>
+          _DesktopItemMenuAction.copyOtp,
+        LogicalKeyboardKey.keyL when selectedItem.primaryUrl != null =>
+          _DesktopItemMenuAction.launchUrl,
+        _ => null,
+      };
+      if (action != null) {
+        unawaited(_handleDesktopItemAction(action, selectedItem));
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  TotpConfig? _parseTotp(VaultItem item) {
+    final raw = item.primaryTotp;
+    if (raw == null || raw.trim().isEmpty) return null;
+    return TotpConfig.parse(raw);
+  }
+
+  void _showSnack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  Future<void> _copyFieldForMenu(String label, String value) async {
+    await ref.read(vaultSessionProvider.notifier).copySensitive(value);
+    if (!mounted) return;
+    final clearSec = ref.read(settingsProvider).clipboardClearSeconds;
+    _showSnack(
+      clearSec > 0
+          ? '已复制「$label」（$clearSec 秒后自动清除）'
+          : '已复制「$label」',
+    );
+  }
+
+  Future<void> _showChangeCategoryDialog(VaultItem item) async {
+    final chosen = await showDialog<ItemCategory>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('更改类别'),
+        content: SizedBox(
+          width: 440,
+          child: GridView.count(
+            shrinkWrap: true,
+            crossAxisCount: 4,
+            mainAxisSpacing: 10,
+            crossAxisSpacing: 10,
+            children: ItemCategory.values.map((cat) {
+              final isCurrent = cat == item.category;
+              return InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () => Navigator.pop(ctx, cat),
+                child: Container(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(12),
+                    color: isCurrent
+                        ? Theme.of(ctx).colorScheme.primaryContainer
+                        : null,
+                    border: isCurrent
+                        ? Border.all(
+                            color: Theme.of(ctx).colorScheme.primary,
+                            width: 1.5,
+                          )
+                        : null,
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      CategoryAvatar(category: cat, size: 40),
+                      const SizedBox(height: 6),
+                      Text(
+                        cat.label,
+                        textAlign: TextAlign.center,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('取消'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || chosen == null || chosen == item.category) return;
+    await ref
+        .read(vaultSessionProvider.notifier)
+        .saveItem(item.copyWith(category: chosen));
+    _showSnack('已将「${item.title}」的类别更改为「${chosen.label}」');
+  }
+
+  Future<void> _showAddToVaultDialog(
+    VaultItem item,
+    List<UnlockedVault> otherVaults,
+  ) async {
+    if (otherVaults.isEmpty) return;
+    final target = await showDialog<UnlockedVault>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('添加到保险库'),
+        content: SizedBox(
+          width: 340,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: otherVaults
+                .map(
+                  (v) => ListTile(
+                    leading: const Icon(Icons.folder_outlined),
+                    title: Text(v.summary.name),
+                    subtitle: Text('${v.data.items.length} 个项目'),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    onTap: () => Navigator.pop(ctx, v),
+                  ),
+                )
+                .toList(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('取消'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || target == null) return;
+    final copied = await ref
+        .read(vaultSessionProvider.notifier)
+        .copyItemToVault(item, target.summary.id);
+    if (copied != null) {
+      _showSnack('已将「${item.title}」添加到保险库「${target.summary.name}」');
+    }
+  }
+
+  Future<void> _handleDesktopItemAction(
+    _DesktopItemMenuAction action,
+    VaultItem item,
+  ) async {
+    final notifier = ref.read(vaultSessionProvider.notifier);
+    final session = ref.read(vaultSessionProvider);
+    switch (action) {
+      case _DesktopItemMenuAction.duplicate:
+        final duplicated = await notifier.duplicateItem(item);
+        if (!mounted || duplicated == null) return;
+        setState(() {
+          _desktopEditorDraft = null;
+          _desktopView = _DesktopRightView.home;
+        });
+        _showSnack('已复制项目「${duplicated.title}」');
+      case _DesktopItemMenuAction.archive:
+        if (item.isArchived) {
+          await notifier.unarchiveItem(item);
+          if (!mounted) return;
+          if (session.filter.kind == BrowseFilterKind.archived) {
+            notifier.selectItem(null);
+          }
+          _showSnack('已取消归档「${item.title}」');
+        } else {
+          await notifier.archiveItem(item);
+          if (!mounted) return;
+          if (session.filter.kind != BrowseFilterKind.archived) {
+            notifier.selectItem(null);
+          }
+          _showSnack('已归档「${item.title}」');
+        }
+      case _DesktopItemMenuAction.trash:
+        await notifier.moveToTrash(item);
+        if (!mounted) return;
+        if (session.filter.kind != BrowseFilterKind.trash) {
+          notifier.selectItem(null);
+        }
+        _showSnack('已将「${item.title}」移到垃圾桶');
+      case _DesktopItemMenuAction.copyUsername:
+        final username = item.copyableUsername;
+        if (username != null) {
+          await _copyFieldForMenu('用户名', username);
+        }
+      case _DesktopItemMenuAction.copyEmail:
+        final email = item.primaryEmail;
+        if (email != null) {
+          await _copyFieldForMenu('电子邮件', email);
+        }
+      case _DesktopItemMenuAction.copyPassword:
+        final pwd = item.primaryPassword;
+        if (pwd != null) {
+          await _copyFieldForMenu('密码', pwd);
+        }
+      case _DesktopItemMenuAction.togglePassword:
+        if (item.primaryPassword == null) return;
+        setState(() {
+          _desktopEditorDraft = null;
+          _desktopView = _DesktopRightView.home;
+          _revealSelectedPasswords = !_revealSelectedPasswords;
+        });
+      case _DesktopItemMenuAction.copyUrl:
+        final url = item.primaryUrl;
+        if (url != null) {
+          await _copyFieldForMenu('URL', url);
+        }
+      case _DesktopItemMenuAction.copyOtp:
+        final cfg = _parseTotp(item);
+        if (cfg == null) return;
+        final code = await TotpService.generateCode(cfg);
+        await _copyFieldForMenu('OTP', code);
+      case _DesktopItemMenuAction.launchUrl:
+        final url = item.primaryUrl;
+        if (url == null) return;
+        final ok = await PlatformBridge.launchExternalUrl(url);
+        if (!ok) {
+          _showSnack('无法打开无效网址');
+        }
+      case _DesktopItemMenuAction.changeCategory:
+        await _showChangeCategoryDialog(item);
+      case _DesktopItemMenuAction.addToVault:
+        final otherVaults = session.unlockedVaults.values
+            .where((v) => v.summary.id != item.vaultId)
+            .toList();
+        await _showAddToVaultDialog(item, otherVaults);
+    }
+  }
+
+  PopupMenuItem<_DesktopItemMenuAction> _buildShortcutMenuItem(
+    BuildContext context, {
+    required _DesktopItemMenuAction value,
+    required String label,
+    String? shortcut,
+    required bool enabled,
+  }) {
+    final theme = Theme.of(context);
+    final labelColor = enabled
+        ? theme.colorScheme.onSurface
+        : theme.colorScheme.onSurface.withValues(alpha: 0.38);
+    final shortcutColor = enabled
+        ? theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.85)
+        : theme.colorScheme.onSurface.withValues(alpha: 0.32);
+
+    return PopupMenuItem<_DesktopItemMenuAction>(
+      value: value,
+      enabled: enabled,
+      height: 38,
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 13.5,
+                color: labelColor,
+              ),
+            ),
+          ),
+          if (shortcut != null) ...[
+            const SizedBox(width: 24),
+            Text(
+              shortcut,
+              style: TextStyle(
+                fontSize: 12.5,
+                color: shortcutColor,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen<PendingAutofillSave?>(
+      vaultSessionProvider.select((s) => s.pendingAutofillSave),
+      (prev, next) {
+        if (next != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            _handlePendingAutofillSave(next);
+          });
+        }
+      },
+    );
+    ref.listen<String?>(
+      vaultSessionProvider.select((s) => s.selectedItemId),
+      (prev, next) {
+        if (prev != next && _revealSelectedPasswords) {
+          setState(() => _revealSelectedPasswords = false);
+        }
+      },
+    );
+    ref.listen<String?>(
+      vaultSessionProvider.select((s) => s.selectedVaultId),
+      (prev, next) {
+        if (prev != next && _desktopEditorDraft != null) {
+          setState(() => _desktopEditorDraft = null);
+        }
+      },
+    );
+
+    final selectedItemId = ref.watch(
+      vaultSessionProvider.select((s) => s.selectedItemId),
+    );
+    final selectedItem = ref.watch(
+      vaultSessionProvider.select((s) {
+        final id = s.selectedItemId;
+        if (id == null) return null;
+        return s.allUnlockedItems.where((i) => i.id == id).firstOrNull;
+      }),
+    );
+    final unlockedVaults = ref.watch(
+      vaultSessionProvider.select((s) => s.unlockedVaults),
+    );
+    final otherUnlockedVaults = selectedItem == null
+        ? const <UnlockedVault>[]
+        : unlockedVaults.values
+            .where((v) => v.summary.id != selectedItem.vaultId)
+            .toList(growable: false);
+    final activeVault = ref.watch(
+      vaultSessionProvider.select((s) => s.activeUnlockedVault),
+    );
+    final notifier = ref.read(vaultSessionProvider.notifier);
+    final isDesktop = MediaQuery.sizeOf(context).width >= 960;
+
+    return Listener(
+      onPointerDown: (_) => notifier.recordUserActivity(),
+      child: isDesktop
+          ? _buildDesktopLayout(
+              context,
+              selectedItemId: selectedItemId,
+              selectedItem: selectedItem,
+              otherUnlockedVaults: otherUnlockedVaults,
+              activeVault: activeVault,
+              notifier: notifier,
+            )
+          : _buildMobileLayout(context, notifier),
+    );
+  }
+
+  void _openDesktopTotp(VaultSessionNotifier notifier) {
+    notifier.setFilter(const BrowseFilter(kind: BrowseFilterKind.totp));
+    notifier.selectItem(null);
+    setState(() {
+      _desktopEditorDraft = null;
+      _desktopView = _DesktopRightView.totp;
+    });
+  }
+
+  Widget _buildDesktopLayout(
+    BuildContext context, {
+    required String? selectedItemId,
+    required VaultItem? selectedItem,
+    required List<UnlockedVault> otherUnlockedVaults,
+    required UnlockedVault? activeVault,
+    required VaultSessionNotifier notifier,
+  }) {
+    final settingsNotifier = ref.read(settingsProvider.notifier);
+
+    Widget rightPane;
+    final editorDraft = _desktopEditorDraft;
+    if (editorDraft != null) {
+      rightPane = ItemEditorScreen(
+        key: ValueKey('desktop_editor_$_editorRevision'),
+        embedded: true,
+        existingItem: editorDraft.existingItem,
+        initialCategory: editorDraft.initialCategory,
+        loginTemplate: editorDraft.loginTemplate,
+        initialTitle: editorDraft.initialTitle,
+        initialUrl: editorDraft.initialUrl,
+        initialTotp: editorDraft.initialTotp,
+        initialNote: editorDraft.initialNote,
+        onSaved: (saved) {
+          notifier.selectItem(saved.id);
+          setState(() {
+            _desktopEditorDraft = null;
+            _desktopView = _DesktopRightView.home;
+          });
+        },
+        onCancel: () => setState(() => _desktopEditorDraft = null),
+      );
+    } else if (_desktopView == _DesktopRightView.totp) {
+      rightPane = const TotpScreen();
+    } else if (selectedItemId != null) {
+      rightPane = ItemDetailPane(
+        itemId: selectedItemId,
+        embedded: true,
+        revealPasswords: _revealSelectedPasswords,
+        onRevealPasswordsChanged: (revealed) {
+          if (_revealSelectedPasswords != revealed) {
+            setState(() => _revealSelectedPasswords = revealed);
+          }
+        },
+        onEdit: (item) {
+          setState(() {
+            _editorRevision++;
+            _desktopEditorDraft = _DesktopEditorDraft.forEdit(item);
+            _desktopView = _DesktopRightView.home;
+          });
+        },
+        onClose: () => notifier.selectItem(null),
+      );
+    } else {
+      rightPane = DashboardPane(
+        onSelectAuditFilter: (auditType) {
+          notifier.setFilter(
+            BrowseFilter(
+              kind: BrowseFilterKind.audit,
+              auditType: auditType,
+            ),
+          );
+          notifier.selectItem(null);
+          setState(() {
+            _desktopEditorDraft = null;
+            _desktopView = _DesktopRightView.home;
+          });
+        },
+        onOpenTotp: () => _openDesktopTotp(notifier),
+      );
+    }
+
+    final itemActive = selectedItem != null && !selectedItem.isDeleted;
+    final copyableUsername = selectedItem?.copyableUsername;
+    final copyableEmail = selectedItem?.primaryEmail;
+    final copyablePassword = selectedItem?.primaryPassword;
+    final copyableUrl = selectedItem?.primaryUrl;
+    final parsedTotp = selectedItem == null ? null : _parseTotp(selectedItem);
+
+    return Scaffold(
+      body: Column(
+        children: [
+          const _ClipboardBanner(),
+          // Enpass-style Desktop Top Menu & Action Bar
+          Container(
+            height: 50,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            decoration: BoxDecoration(
+              color: AppTheme.topBarBg(context),
+              border: Border(
+                bottom: BorderSide(color: AppTheme.borderColor(context)),
+              ),
+            ),
+            child: Row(
+              children: [
+                _TopMenuButton<String>(
+                  label: '文件',
+                  onSelected: (v) {
+                    if (v == 'new_vault') {
+                      _showCreateVaultDialog();
+                    } else if (v == 'import_file') {
+                      showImportPasswordFileFlow(context, ref);
+                    } else if (v == 'export_vault' && activeVault != null) {
+                      showExportVaultFlow(context, ref, activeVault);
+                    } else if (v == 'lock') {
+                      notifier.lockAll();
+                    }
+                  },
+                  items: [
+                    const PopupMenuItem(
+                      value: 'new_vault',
+                      child: Text('新建保险库...'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'import_file',
+                      child: Text('导入密码文件 (CSV / JSON / TXT)...'),
+                    ),
+                    if (activeVault != null)
+                      const PopupMenuItem(
+                        value: 'export_vault',
+                        child: Text('导出密码...'),
+                      ),
+                    const PopupMenuDivider(),
+                    const PopupMenuItem(value: 'lock', child: Text('立即锁定')),
+                  ],
+                ),
+                _TopMenuButton<String>(
+                  label: '查看',
+                  onSelected: (v) {
+                    if (v == 'light') {
+                      settingsNotifier.setThemeMode(ThemeMode.light);
+                    } else if (v == 'dark') {
+                      settingsNotifier.setThemeMode(ThemeMode.dark);
+                    } else if (v == 'system') {
+                      settingsNotifier.setThemeMode(ThemeMode.system);
+                    } else if (v == 'sort_title') {
+                      notifier.setSortOrder(ItemSortOrder.title);
+                    } else if (v == 'sort_zh_first') {
+                      notifier.setSortOrder(ItemSortOrder.chineseFirstChar);
+                    } else if (v == 'sort_updated') {
+                      notifier.setSortOrder(ItemSortOrder.updatedAt);
+                    } else if (v == 'sort_created') {
+                      notifier.setSortOrder(ItemSortOrder.createdAt);
+                    }
+                  },
+                  items: const [
+                    PopupMenuItem(value: 'light', child: Text('浅色模式')),
+                    PopupMenuItem(value: 'dark', child: Text('深色模式')),
+                    PopupMenuItem(value: 'system', child: Text('跟随系统主题')),
+                    PopupMenuDivider(),
+                    PopupMenuItem(value: 'sort_title', child: Text('按头衔排序')),
+                    PopupMenuItem(
+                      value: 'sort_zh_first',
+                      child: Text('按中文首字排序'),
+                    ),
+                    PopupMenuItem(
+                      value: 'sort_updated',
+                      child: Text('按更新时间排序'),
+                    ),
+                    PopupMenuItem(
+                      value: 'sort_created',
+                      child: Text('按创建时间排序'),
+                    ),
+                  ],
+                ),
+                _TopMenuButton<_DesktopItemMenuAction>(
+                  label: '项目',
+                  constraints: const BoxConstraints(minWidth: 260),
+                  onSelected: (action) {
+                    if (selectedItem == null) return;
+                    _handleDesktopItemAction(action, selectedItem);
+                  },
+                  items: [
+                    _buildShortcutMenuItem(
+                      context,
+                      value: _DesktopItemMenuAction.duplicate,
+                      label: '复制',
+                      shortcut: 'Ctrl+D',
+                      enabled: itemActive,
+                    ),
+                    _buildShortcutMenuItem(
+                      context,
+                      value: _DesktopItemMenuAction.archive,
+                      label:
+                          selectedItem?.isArchived == true ? '取消归档' : '归档',
+                      shortcut: 'Shift+Backspace',
+                      enabled: itemActive,
+                    ),
+                    _buildShortcutMenuItem(
+                      context,
+                      value: _DesktopItemMenuAction.trash,
+                      label: '移到垃圾桶',
+                      shortcut: 'Backspace',
+                      enabled: itemActive,
+                    ),
+                    const PopupMenuDivider(height: 12),
+                    _buildShortcutMenuItem(
+                      context,
+                      value: _DesktopItemMenuAction.copyUsername,
+                      label: '复制用户名',
+                      shortcut: 'Shift+Ctrl+U',
+                      enabled: copyableUsername != null,
+                    ),
+                    _buildShortcutMenuItem(
+                      context,
+                      value: _DesktopItemMenuAction.copyEmail,
+                      label: '复制电子邮件',
+                      shortcut: 'Shift+Ctrl+E',
+                      enabled: copyableEmail != null,
+                    ),
+                    _buildShortcutMenuItem(
+                      context,
+                      value: _DesktopItemMenuAction.copyPassword,
+                      label: '复制密码',
+                      shortcut: 'Shift+Ctrl+P',
+                      enabled: copyablePassword != null,
+                    ),
+                    _buildShortcutMenuItem(
+                      context,
+                      value: _DesktopItemMenuAction.togglePassword,
+                      label: _revealSelectedPasswords ? '隐藏密码' : '显示密码',
+                      shortcut: 'Shift+Ctrl+H',
+                      enabled: copyablePassword != null,
+                    ),
+                    _buildShortcutMenuItem(
+                      context,
+                      value: _DesktopItemMenuAction.copyUrl,
+                      label: '复制 URL',
+                      shortcut: 'Shift+Ctrl+R',
+                      enabled: copyableUrl != null,
+                    ),
+                    _buildShortcutMenuItem(
+                      context,
+                      value: _DesktopItemMenuAction.copyOtp,
+                      label: '复制 OTP',
+                      shortcut: 'Shift+Ctrl+T',
+                      enabled: parsedTotp != null,
+                    ),
+                    _buildShortcutMenuItem(
+                      context,
+                      value: _DesktopItemMenuAction.launchUrl,
+                      label: '启动 URL',
+                      shortcut: 'Shift+Ctrl+L',
+                      enabled: copyableUrl != null,
+                    ),
+                    const PopupMenuDivider(height: 12),
+                    _buildShortcutMenuItem(
+                      context,
+                      value: _DesktopItemMenuAction.changeCategory,
+                      label: '更改类别',
+                      enabled: itemActive,
+                    ),
+                    _buildShortcutMenuItem(
+                      context,
+                      value: _DesktopItemMenuAction.addToVault,
+                      label: '添加到保险库',
+                      enabled: itemActive && otherUnlockedVaults.isNotEmpty,
+                    ),
+                  ],
+                ),
+                _TopMenuButton<String>(
+                  label: '工具',
+                  onSelected: (v) {
+                    if (v == 'gen') {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const PasswordGeneratorScreen(),
+                        ),
+                      );
+                    } else if (v == 'totp') {
+                      _openDesktopTotp(notifier);
+                    } else if (v == 'breach') {
+                      notifier.checkBreachesOnline();
+                      notifier.selectItem(null);
+                      setState(() => _desktopView = _DesktopRightView.home);
+                    } else if (v == 'webdav' && activeVault != null) {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => WebDavConfigScreen(vault: activeVault),
+                        ),
+                      );
+                    }
+                  },
+                  items: [
+                    const PopupMenuItem(
+                      value: 'gen',
+                      child: Text('强密码生成器'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'totp',
+                      child: Text('动态验证码 (2FA)'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'breach',
+                      child: Text('联网泄露检测 (k-匿名)'),
+                    ),
+                    if (activeVault != null)
+                      const PopupMenuItem(
+                        value: 'webdav',
+                        child: Text('WebDAV 云同步配置'),
+                      ),
+                  ],
+                ),
+                _TopMenuButton<String>(
+                  label: '帮助',
+                  onSelected: (v) {
+                    if (v == 'about') {
+                      _showAboutDialog();
+                    }
+                  },
+                  items: const [
+                    PopupMenuItem(value: 'about', child: Text('关于 VaultPass')),
+                  ],
+                ),
+                const Spacer(),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppTheme.brandBlue,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 10,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                  onPressed: () => showNewItemCategoryPicker(
+                    context,
+                    onSelected: (selection) {
+                      setState(() {
+                        _editorRevision++;
+                        _desktopEditorDraft =
+                            _DesktopEditorDraft.fromSelection(selection);
+                        _desktopView = _DesktopRightView.home;
+                      });
+                    },
+                  ),
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  label: const Text('新项目'),
+                ),
+                const SizedBox(width: 10),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const PasswordGeneratorScreen(),
+                    ),
+                  ),
+                  icon: const Icon(Icons.password_rounded, size: 17),
+                  label: const Text('生成密码'),
+                ),
+                const SizedBox(width: 6),
+                IconButton(
+                  tooltip: '立即锁定',
+                  icon: const Icon(Icons.lock_outline_rounded, size: 20),
+                  onPressed: notifier.lockAll,
+                ),
+                IconButton(
+                  tooltip: '设置与同步',
+                  icon: const Icon(Icons.settings_outlined, size: 20),
+                  onPressed: () => showSettingsDialog(context),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 226,
+                  child: SidebarNav(
+                    isHomeSelected: _desktopEditorDraft == null &&
+                        _desktopView == _DesktopRightView.home &&
+                        selectedItemId == null,
+                    onSelectHome: () {
+                      notifier.selectItem(null);
+                      setState(() {
+                        _desktopEditorDraft = null;
+                        _desktopView = _DesktopRightView.home;
+                      });
+                    },
+                    onSelectFilter: (filter) {
+                      notifier.setFilter(filter);
+                      notifier.selectItem(null);
+                      setState(() {
+                        _desktopEditorDraft = null;
+                        _desktopView = _DesktopRightView.home;
+                      });
+                    },
+                    onOpenTotp: () => _openDesktopTotp(notifier),
+                    onCreateVault: _showCreateVaultDialog,
+                  ),
+                ),
+                VerticalDivider(
+                  width: 1,
+                  thickness: 1,
+                  color: AppTheme.borderColor(context),
+                ),
+                SizedBox(
+                  width: 300,
+                  child: ItemListPane(
+                    onItemTap: (item) {
+                      notifier.selectItem(item.id);
+                      setState(() {
+                        _desktopEditorDraft = null;
+                        _desktopView = _DesktopRightView.home;
+                      });
+                    },
+                    onClearFilter: () {
+                      if (_desktopView == _DesktopRightView.totp) {
+                        setState(() => _desktopView = _DesktopRightView.home);
+                      }
+                    },
+                  ),
+                ),
+                VerticalDivider(
+                  width: 1,
+                  thickness: 1,
+                  color: AppTheme.borderColor(context),
+                ),
+                Expanded(child: rightPane),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMobileLayout(
+    BuildContext context,
+    VaultSessionNotifier notifier,
+  ) {
+    final pages = [
+      Scaffold(
+        appBar: AppBar(
+          leading: IconButton(
+            tooltip: '打开导航栏',
+            icon: const Icon(Icons.menu_rounded),
+            onPressed: () => _mobileScaffoldKey.currentState?.openDrawer(),
+          ),
+          title: const Text('主页'),
+          actions: [
+            IconButton(
+              tooltip: '强密码生成器',
+              icon: const Icon(Icons.password_rounded),
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => const PasswordGeneratorScreen(),
+                ),
+              ),
+            ),
+            IconButton(
+              tooltip: '立即锁定',
+              icon: const Icon(Icons.lock_outline_rounded),
+              onPressed: notifier.lockAll,
+            ),
+          ],
+        ),
+        floatingActionButton: FloatingActionButton.extended(
+          backgroundColor: AppTheme.brandBlue,
+          foregroundColor: Colors.white,
+          onPressed: () => showNewItemCategoryPicker(context),
+          icon: const Icon(Icons.add_rounded),
+          label: const Text('新项目'),
+        ),
+        body: DashboardPane(
+          showHeader: false,
+          onSelectAuditFilter: (auditType) {
+            notifier.setFilter(
+              BrowseFilter(
+                kind: BrowseFilterKind.audit,
+                auditType: auditType,
+              ),
+            );
+            setState(() => _mobileTabIndex = 1);
+          },
+          onOpenTotp: () => setState(() => _mobileTabIndex = 2),
+        ),
+      ),
+      BrowseScreen(
+        onOpenDrawer: () => _mobileScaffoldKey.currentState?.openDrawer(),
+      ),
+      const TotpScreen(),
+      const SettingsScreen(),
+    ];
+
+    return Scaffold(
+      key: _mobileScaffoldKey,
+      drawer: Drawer(
+        child: SafeArea(
+          child: SidebarNav(
+            isHomeSelected: _mobileTabIndex == 0,
+            onSelectHome: () {
+              Navigator.pop(context);
+              setState(() => _mobileTabIndex = 0);
+            },
+            onSelectFilter: (filter) {
+              Navigator.pop(context);
+              notifier.setFilter(filter);
+              setState(() => _mobileTabIndex = 1);
+            },
+            onOpenTotp: () {
+              Navigator.pop(context);
+              notifier.setFilter(
+                const BrowseFilter(kind: BrowseFilterKind.totp),
+              );
+              setState(() => _mobileTabIndex = 1);
+            },
+            onCreateVault: () {
+              Navigator.pop(context);
+              _showCreateVaultDialog();
+            },
+          ),
+        ),
+      ),
+      body: Column(
+        children: [
+          const _ClipboardBanner(),
+          Expanded(child: pages[_mobileTabIndex]),
+        ],
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _mobileTabIndex,
+        onDestinationSelected: (i) => setState(() => _mobileTabIndex = i),
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.home_outlined),
+            selectedIcon: Icon(Icons.home_rounded),
+            label: '主页',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.folder_copy_outlined),
+            selectedIcon: Icon(Icons.folder_copy_rounded),
+            label: '项目',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.verified_user_outlined),
+            selectedIcon: Icon(Icons.verified_user_rounded),
+            label: '验证码',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.settings_outlined),
+            selectedIcon: Icon(Icons.settings_rounded),
+            label: '设置',
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ClipboardBanner extends ConsumerWidget {
+  const _ClipboardBanner();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final seconds = ref.watch(
+      vaultSessionProvider.select((s) => s.clipboardCountdown),
+    );
+    if (seconds <= 0) return const SizedBox.shrink();
+    return Material(
+      color: Theme.of(context).colorScheme.secondaryContainer,
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+          child: Row(
+            children: [
+              const Icon(Icons.timer_outlined, size: 16),
+              const SizedBox(width: 8),
+              Text(
+                '剪贴板敏感数据将在 $seconds 秒后自动清空',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TopMenuButton<T> extends StatelessWidget {
+  const _TopMenuButton({
+    required this.label,
+    required this.items,
+    required this.onSelected,
+    this.constraints,
+  });
+
+  final String label;
+  final List<PopupMenuEntry<T>> items;
+  final ValueChanged<T> onSelected;
+  final BoxConstraints? constraints;
+
+  @override
+  Widget build(BuildContext context) {
+    return PopupMenuButton<T>(
+      tooltip: label,
+      offset: const Offset(0, 40),
+      constraints: constraints,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      onSelected: onSelected,
+      itemBuilder: (_) => items,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        child: Text(
+          label,
+          style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
+        ),
+      ),
+    );
+  }
+}

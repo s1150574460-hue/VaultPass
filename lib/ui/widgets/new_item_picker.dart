@@ -1,0 +1,664 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../core/models/login_templates.dart';
+import '../../core/models/vault_models.dart';
+import '../../core/platform/platform_bridge.dart';
+import '../../core/totp/totp_service.dart';
+import '../screens/item_editor_screen.dart';
+import '../screens/login_template_picker_screen.dart';
+import '../theme/app_theme.dart';
+import 'category_icon.dart';
+
+class NewItemSelection {
+  const NewItemSelection({
+    required this.category,
+    this.loginTemplate,
+    this.initialTitle,
+    this.initialUrl,
+    this.initialTotp,
+    this.initialNote,
+  });
+
+  final ItemCategory category;
+  final LoginTemplate? loginTemplate;
+  final String? initialTitle;
+  final String? initialUrl;
+  final String? initialTotp;
+  final String? initialNote;
+}
+
+Future<void> showNewItemCategoryPicker(
+  BuildContext context, {
+  ValueChanged<NewItemSelection>? onSelected,
+}) async {
+  final isWide = MediaQuery.sizeOf(context).width >= 700;
+
+  NewItemSelection? selection;
+  if (isWide) {
+    selection = await showDialog<NewItemSelection>(
+      context: context,
+      builder: (_) => const _AddItemDialog(),
+    );
+  } else {
+    selection = await showModalBottomSheet<NewItemSelection>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: GridView.count(
+          shrinkWrap: true,
+          crossAxisCount: 4,
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
+          mainAxisSpacing: 8,
+          crossAxisSpacing: 8,
+          children: ItemCategory.values.map((cat) {
+            return InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () async {
+                if (cat == ItemCategory.login) {
+                  if (onSelected == null) {
+                    Navigator.pop(ctx);
+                    if (!context.mounted) return;
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const LoginTemplatePickerScreen(),
+                      ),
+                    );
+                    return;
+                  }
+                  final tpl = await Navigator.push<LoginTemplate>(
+                    ctx,
+                    MaterialPageRoute(
+                      builder: (_) =>
+                          const LoginTemplatePickerScreen(pickOnly: true),
+                    ),
+                  );
+                  if (!ctx.mounted) return;
+                  if (tpl != null) {
+                    Navigator.pop(
+                      ctx,
+                      NewItemSelection(
+                        category: ItemCategory.login,
+                        loginTemplate: tpl,
+                      ),
+                    );
+                  }
+                } else {
+                  Navigator.pop(ctx, NewItemSelection(category: cat));
+                }
+              },
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  CategoryAvatar(category: cat, size: 44),
+                  const SizedBox(height: 6),
+                  Text(
+                    cat.label,
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ],
+              ),
+            );
+          }).toList(),
+        ),
+      ),
+    );
+  }
+
+  if (selection == null || !context.mounted) return;
+  if (onSelected != null) {
+    onSelected(selection);
+    return;
+  }
+
+  final picked = selection;
+  await Navigator.push(
+    context,
+    MaterialPageRoute(
+      builder: (_) => ItemEditorScreen(
+        initialCategory: picked.category,
+        loginTemplate: picked.loginTemplate,
+        initialTitle: picked.initialTitle,
+        initialUrl: picked.initialUrl,
+        initialTotp: picked.initialTotp,
+        initialNote: picked.initialNote,
+      ),
+    ),
+  );
+}
+
+class _AddItemDialog extends StatefulWidget {
+  const _AddItemDialog();
+
+  @override
+  State<_AddItemDialog> createState() => _AddItemDialogState();
+}
+
+class _AddItemDialogState extends State<_AddItemDialog> {
+  static final List<LoginTemplate> _orderedLoginTemplates = [
+    ...LoginTemplates.all.where((t) => t.isPopular),
+    ...LoginTemplates.all.where((t) => !t.isPopular),
+  ];
+
+  final TextEditingController _searchCtrl = TextEditingController();
+  ItemCategory _selectedCategory = ItemCategory.login;
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _addFromClipboard() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    if (!mounted) return;
+    final text = data?.text?.trim() ?? '';
+    if (text.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('剪贴板为空')),
+      );
+      return;
+    }
+
+    if (text.toLowerCase().startsWith('otpauth://')) {
+      final parsed = TotpConfig.parse(text);
+      Navigator.pop(
+        context,
+        NewItemSelection(
+          category: ItemCategory.login,
+          initialTitle: parsed != null && parsed.issuer.isNotEmpty
+              ? parsed.issuer
+              : null,
+          initialTotp: text,
+        ),
+      );
+      return;
+    }
+
+    final lower = text.toLowerCase();
+    if (lower.startsWith('http://') || lower.startsWith('https://')) {
+      final uri = PlatformBridge.normalizeHttpUri(text);
+      if (uri != null) {
+        final host = uri.host.replaceFirst(RegExp(r'^www\.'), '');
+        Navigator.pop(
+          context,
+          NewItemSelection(
+            category: ItemCategory.login,
+            initialTitle: host.isNotEmpty ? host : null,
+            initialUrl: uri.toString(),
+          ),
+        );
+        return;
+      }
+    }
+
+    Navigator.pop(
+      context,
+      NewItemSelection(
+        category: ItemCategory.secureNote,
+        initialTitle: '剪贴板备注',
+        initialNote: text,
+      ),
+    );
+  }
+
+  List<_GridEntry> _buildEntries(String trimmedQuery) {
+    final entries = <_GridEntry>[];
+    if (trimmedQuery.isNotEmpty) {
+      final qLower = trimmedQuery.toLowerCase();
+      final matchedTemplates = LoginTemplates.search(query: trimmedQuery);
+      for (final cat in ItemCategory.values) {
+        if (cat.label.toLowerCase().contains(qLower) ||
+            cat.id.toLowerCase().contains(qLower)) {
+          entries.add(_GridEntry.category(cat, label: cat.label));
+        }
+      }
+      for (final tpl in matchedTemplates) {
+        entries.add(_GridEntry.template(tpl));
+      }
+      return entries;
+    }
+
+    if (_selectedCategory == ItemCategory.login) {
+      entries.add(
+        const _GridEntry.defaultLogin(),
+      );
+      for (final tpl in _orderedLoginTemplates) {
+        entries.add(_GridEntry.template(tpl));
+      }
+      return entries;
+    }
+
+    entries.add(
+      _GridEntry.category(
+        _selectedCategory,
+        label: '默认',
+        highlighted: true,
+      ),
+    );
+    return entries;
+  }
+
+  Widget _buildTile(BuildContext context, _GridEntry entry) {
+    if (entry.isDefaultLogin) {
+      return _TemplateGridTile(
+        highlighted: true,
+        avatar: Container(
+          width: 42,
+          height: 42,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: const Color(0xFF0097A7),
+            borderRadius: BorderRadius.circular(11),
+          ),
+          child: const Icon(
+            Icons.language_rounded,
+            color: Colors.white,
+            size: 24,
+          ),
+        ),
+        label: '默认',
+        onTap: () => Navigator.pop(
+          context,
+          const NewItemSelection(category: ItemCategory.login),
+        ),
+      );
+    }
+    if (entry.template != null) {
+      final tpl = entry.template!;
+      return _TemplateGridTile(
+        avatar: LoginTemplateAvatar(template: tpl, size: 42),
+        label: tpl.name,
+        onTap: () => Navigator.pop(
+          context,
+          NewItemSelection(
+            category: ItemCategory.login,
+            loginTemplate: tpl,
+          ),
+        ),
+      );
+    }
+    final cat = entry.category!;
+    return _TemplateGridTile(
+      highlighted: entry.highlighted,
+      avatar: CategoryAvatar(category: cat, size: 42),
+      label: entry.label ?? cat.label,
+      onTap: () => Navigator.pop(
+        context,
+        NewItemSelection(category: cat),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = AppTheme.isDark(context);
+    final colorScheme = Theme.of(context).colorScheme;
+    final borderColor = AppTheme.borderColor(context);
+    final sidebarBg = AppTheme.sidebarBg(context);
+    final panelBg = isDark ? colorScheme.surface : Colors.white;
+    final trimmedQuery = _query.trim();
+    final isSearching = trimmedQuery.isNotEmpty;
+    final entries = _buildEntries(trimmedQuery);
+
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      insetPadding: const EdgeInsets.all(24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 680, maxHeight: 510),
+        child: Material(
+          color: panelBg,
+          elevation: 12,
+          shadowColor: Colors.black38,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: BorderSide(color: borderColor),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Row(
+            children: [
+              // Left Category Sidebar
+              Container(
+                width: 196,
+                color: sidebarBg,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 16, 12, 10),
+                      child: Row(
+                        children: [
+                          const Expanded(
+                            child: Text(
+                              '添加项目',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          Icon(
+                            Icons.more_horiz_rounded,
+                            size: 18,
+                            color: colorScheme.onSurfaceVariant,
+                          ),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      child: ListView.builder(
+                        padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
+                        itemCount: ItemCategory.values.length,
+                        itemBuilder: (ctx, idx) {
+                          final cat = ItemCategory.values[idx];
+                          final selected =
+                              !isSearching && cat == _selectedCategory;
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 1.5),
+                            child: Material(
+                              color: selected
+                                  ? AppTheme.selectedTileBg(context)
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(8),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(8),
+                                onTap: () {
+                                  setState(() {
+                                    _selectedCategory = cat;
+                                    if (_query.isNotEmpty) {
+                                      _searchCtrl.clear();
+                                      _query = '';
+                                    }
+                                  });
+                                },
+                                child: SizedBox(
+                                  height: 36,
+                                  child: Row(
+                                    children: [
+                                      AnimatedContainer(
+                                        duration:
+                                            const Duration(milliseconds: 140),
+                                        width: 3,
+                                        height: selected ? 18 : 0,
+                                        margin: const EdgeInsets.only(right: 9),
+                                        decoration: BoxDecoration(
+                                          color: selected
+                                              ? AppTheme.brandBlue
+                                              : Colors.transparent,
+                                          borderRadius:
+                                              BorderRadius.circular(2),
+                                        ),
+                                      ),
+                                      Icon(
+                                        iconForCategory(cat),
+                                        size: 17,
+                                        color: colorForCategory(cat),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Text(
+                                          cat.label,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 13.5,
+                                            fontWeight: selected
+                                                ? FontWeight.w600
+                                                : FontWeight.w400,
+                                            color: selected
+                                                ? colorScheme.onSurface
+                                                : colorScheme.onSurfaceVariant,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              VerticalDivider(width: 1, thickness: 1, color: borderColor),
+              // Right Search + Grid + Footer
+              Expanded(
+                child: Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+                      child: SizedBox(
+                        height: 38,
+                        child: TextField(
+                          controller: _searchCtrl,
+                          onChanged: (v) => setState(() => _query = v),
+                          style: const TextStyle(fontSize: 13.5),
+                          decoration: InputDecoration(
+                            hintText: '在所有类别中搜索...',
+                            hintStyle: TextStyle(
+                              fontSize: 13,
+                              color: colorScheme.onSurfaceVariant
+                                  .withValues(alpha: 0.7),
+                            ),
+                            isDense: true,
+                            contentPadding:
+                                const EdgeInsets.symmetric(vertical: 0),
+                            prefixIcon: const Icon(
+                              Icons.search_rounded,
+                              size: 18,
+                            ),
+                            suffixIcon: _query.isNotEmpty
+                                ? IconButton(
+                                    icon: const Icon(
+                                      Icons.clear_rounded,
+                                      size: 16,
+                                    ),
+                                    onPressed: () {
+                                      _searchCtrl.clear();
+                                      setState(() => _query = '');
+                                    },
+                                  )
+                                : null,
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(8),
+                              borderSide: BorderSide(color: borderColor),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(8),
+                              borderSide: BorderSide(color: borderColor),
+                            ),
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(8),
+                              borderSide: const BorderSide(
+                                color: AppTheme.brandBlue,
+                                width: 1.5,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: entries.isEmpty
+                          ? Center(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.search_off_rounded,
+                                    size: 40,
+                                    color: colorScheme.outline,
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Text(
+                                    '未找到匹配的模板或类别',
+                                    style:
+                                        Theme.of(context).textTheme.bodyMedium,
+                                  ),
+                                  const SizedBox(height: 12),
+                                  FilledButton.tonal(
+                                    onPressed: () => Navigator.pop(
+                                      context,
+                                      NewItemSelection(
+                                        category: ItemCategory.login,
+                                        initialTitle: trimmedQuery,
+                                      ),
+                                    ),
+                                    child: const Text('创建默认登录'),
+                                  ),
+                                ],
+                              ),
+                            )
+                          : GridView.builder(
+                              padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                              gridDelegate:
+                                  const SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: 4,
+                                mainAxisSpacing: 8,
+                                crossAxisSpacing: 8,
+                                childAspectRatio: 0.92,
+                              ),
+                              itemCount: entries.length,
+                              itemBuilder: (ctx, idx) =>
+                                  _buildTile(ctx, entries[idx]),
+                            ),
+                    ),
+                    Divider(height: 1, thickness: 1, color: borderColor),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 12,
+                      ),
+                      child: Row(
+                        children: [
+                          OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 10,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              side: BorderSide(color: borderColor),
+                            ),
+                            onPressed: _addFromClipboard,
+                            icon: const Icon(
+                              Icons.content_paste_rounded,
+                              size: 16,
+                            ),
+                            label: const Text('从剪贴板添加项目'),
+                          ),
+                          const Spacer(),
+                          OutlinedButton(
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 22,
+                                vertical: 10,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              side: BorderSide(color: borderColor),
+                            ),
+                            onPressed: () => Navigator.pop(context),
+                            child: const Text('取消'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _GridEntry {
+  const _GridEntry.defaultLogin()
+      : isDefaultLogin = true,
+        category = null,
+        template = null,
+        label = null,
+        highlighted = true;
+
+  const _GridEntry.category(
+    ItemCategory this.category, {
+    this.label,
+    this.highlighted = false,
+  })  : isDefaultLogin = false,
+        template = null;
+
+  const _GridEntry.template(LoginTemplate this.template)
+      : isDefaultLogin = false,
+        category = null,
+        label = null,
+        highlighted = false;
+
+  final bool isDefaultLogin;
+  final ItemCategory? category;
+  final LoginTemplate? template;
+  final String? label;
+  final bool highlighted;
+}
+
+class _TemplateGridTile extends StatelessWidget {
+  const _TemplateGridTile({
+    required this.avatar,
+    required this.label,
+    required this.onTap,
+    this.highlighted = false,
+  });
+
+  final Widget avatar;
+  final String label;
+  final VoidCallback onTap;
+  final bool highlighted;
+
+  @override
+  Widget build(BuildContext context) {
+    final hoverBg = AppTheme.isDark(context)
+        ? Colors.white.withValues(alpha: 0.06)
+        : const Color(0xFFF3F4F6);
+
+    return Material(
+      color: highlighted ? hoverBg : Colors.transparent,
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        hoverColor: hoverBg,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              avatar,
+              const SizedBox(height: 8),
+              Text(
+                label,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12.5, height: 1.2),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -1,0 +1,377 @@
+use std::io::{self, Read, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::thread;
+
+use windows_sys::Win32::Foundation::{
+    CloseHandle, GetLastError, LocalFree, ERROR_IO_PENDING, ERROR_PIPE_BUSY, GENERIC_READ,
+    GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+};
+use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+use windows_sys::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
+use windows_sys::Win32::Storage::FileSystem::{
+    CreateFileW, ReadFile, WriteFile, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_OVERLAPPED, OPEN_EXISTING,
+};
+use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
+use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
+use windows_sys::Win32::System::Threading::{
+    CreateEventW, GetCurrentProcess, OpenProcessToken, ResetEvent, SetEvent,
+    WaitForMultipleObjects, INFINITE,
+};
+
+const MAX_FRAME_BYTES: usize = 1024 * 1024;
+
+pub fn read_frame<R: Read>(reader: &mut R) -> io::Result<Option<Vec<u8>>> {
+    let mut len_buf = [0u8; 4];
+    match reader.read_exact(&mut len_buf) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
+        Err(e) => return Err(e),
+    }
+    let len = u32::from_le_bytes(len_buf) as usize;
+    if len == 0 || len > MAX_FRAME_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Invalid Native Messaging frame length",
+        ));
+    }
+    let mut buf = vec![0u8; len];
+    reader.read_exact(&mut buf)?;
+    Ok(Some(buf))
+}
+
+pub fn write_frame<W: Write>(writer: &mut W, payload: &[u8]) -> io::Result<()> {
+    if payload.len() > MAX_FRAME_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Native Messaging frame too large",
+        ));
+    }
+    let len_bytes = (payload.len() as u32).to_le_bytes();
+    writer.write_all(&len_bytes)?;
+    writer.write_all(payload)?;
+    writer.flush()
+}
+
+pub fn current_user_sid() -> io::Result<String> {
+    let mut token: HANDLE = std::ptr::null_mut();
+    let ok = unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+
+    let mut needed = 0u32;
+    unsafe { GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut needed) };
+    if needed == 0 {
+        let err = io::Error::last_os_error();
+        unsafe { CloseHandle(token) };
+        return Err(err);
+    }
+
+    let mut buf = vec![0u8; needed as usize];
+    let ok2 = unsafe {
+        GetTokenInformation(
+            token,
+            TokenUser,
+            buf.as_mut_ptr().cast(),
+            needed,
+            &mut needed,
+        )
+    };
+    unsafe { CloseHandle(token) };
+    if ok2 == 0 {
+        return Err(io::Error::last_os_error());
+    }
+
+    let token_user = unsafe { &*(buf.as_ptr() as *const TOKEN_USER) };
+    let mut sid_wide: *mut u16 = std::ptr::null_mut();
+    let ok3 = unsafe { ConvertSidToStringSidW(token_user.User.Sid, &mut sid_wide) };
+    if ok3 == 0 || sid_wide.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+
+    let mut len = 0usize;
+    unsafe {
+        while *sid_wide.add(len) != 0 {
+            len += 1;
+        }
+        let slice = std::slice::from_raw_parts(sid_wide, len);
+        let sid = String::from_utf16_lossy(slice);
+        LocalFree(sid_wide.cast());
+        Ok(sid)
+    }
+}
+
+struct SendHandle(HANDLE);
+unsafe impl Send for SendHandle {}
+unsafe impl Sync for SendHandle {}
+
+impl Drop for SendHandle {
+    fn drop(&mut self) {
+        if !self.0.is_null() && self.0 != INVALID_HANDLE_VALUE {
+            unsafe { CloseHandle(self.0) };
+            self.0 = INVALID_HANDLE_VALUE;
+        }
+    }
+}
+
+fn connect_desktop_pipe(sid: &str) -> io::Result<SendHandle> {
+    let pipe_str = format!("\\\\.\\pipe\\VaultPass_Desktop_IPC_{}_v1\0", sid);
+    let wide: Vec<u16> = pipe_str.encode_utf16().collect();
+
+    for attempt in 0..2 {
+        let handle = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                GENERIC_READ | GENERIC_WRITE,
+                0,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle != INVALID_HANDLE_VALUE && !handle.is_null() {
+            return Ok(SendHandle(handle));
+        }
+        let err = unsafe { GetLastError() };
+        if err == ERROR_PIPE_BUSY && attempt == 0 {
+            unsafe { WaitNamedPipeW(wide.as_ptr(), 1500) };
+            continue;
+        }
+        return Err(io::Error::from_raw_os_error(err as i32));
+    }
+    Err(io::Error::new(
+        io::ErrorKind::NotConnected,
+        "Unable to open VaultPass desktop pipe",
+    ))
+}
+
+fn pipe_read_exact(
+    handle: HANDLE,
+    ev: HANDLE,
+    stop_ev: HANDLE,
+    dst: &mut [u8],
+) -> io::Result<bool> {
+    let mut offset = 0usize;
+    while offset < dst.len() {
+        unsafe { ResetEvent(ev) };
+        let mut ov: OVERLAPPED = unsafe { std::mem::zeroed() };
+        ov.hEvent = ev;
+        let mut read = 0u32;
+        let ok = unsafe {
+            ReadFile(
+                handle,
+                dst[offset..].as_mut_ptr(),
+                (dst.len() - offset) as u32,
+                &mut read,
+                &mut ov,
+            )
+        };
+        if ok == 0 {
+            let err = unsafe { GetLastError() };
+            if err != ERROR_IO_PENDING {
+                if offset == 0 {
+                    return Ok(false);
+                }
+                return Err(io::Error::from_raw_os_error(err as i32));
+            }
+            let waits = [ev, stop_ev];
+            let wait = unsafe { WaitForMultipleObjects(2, waits.as_ptr(), 0, INFINITE) };
+            if wait != WAIT_OBJECT_0 {
+                unsafe {
+                    CancelIoEx(handle, &ov);
+                    let mut cancelled = 0u32;
+                    GetOverlappedResult(handle, &ov, &mut cancelled, 1);
+                }
+                return Ok(false);
+            }
+            let ok2 = unsafe { GetOverlappedResult(handle, &ov, &mut read, 0) };
+            if ok2 == 0 || read == 0 {
+                if offset == 0 {
+                    return Ok(false);
+                }
+                return Err(io::Error::last_os_error());
+            }
+        } else if read == 0 {
+            return Ok(false);
+        }
+        offset += read as usize;
+    }
+    Ok(true)
+}
+
+fn pipe_write_exact(handle: HANDLE, ev: HANDLE, src: &[u8]) -> io::Result<()> {
+    let mut offset = 0usize;
+    while offset < src.len() {
+        unsafe { ResetEvent(ev) };
+        let mut ov: OVERLAPPED = unsafe { std::mem::zeroed() };
+        ov.hEvent = ev;
+        let mut written = 0u32;
+        let ok = unsafe {
+            WriteFile(
+                handle,
+                src[offset..].as_ptr(),
+                (src.len() - offset) as u32,
+                &mut written,
+                &mut ov,
+            )
+        };
+        if ok == 0 {
+            let err = unsafe { GetLastError() };
+            if err != ERROR_IO_PENDING {
+                return Err(io::Error::from_raw_os_error(err as i32));
+            }
+            let ok2 = unsafe { GetOverlappedResult(handle, &ov, &mut written, 1) };
+            if ok2 == 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        offset += written as usize;
+    }
+    Ok(())
+}
+
+fn pipe_read_frame(handle: HANDLE, ev: HANDLE, stop_ev: HANDLE) -> io::Result<Option<Vec<u8>>> {
+    let mut len_buf = [0u8; 4];
+    if !pipe_read_exact(handle, ev, stop_ev, &mut len_buf)? {
+        return Ok(None);
+    }
+    let len = u32::from_le_bytes(len_buf) as usize;
+    if len == 0 || len > MAX_FRAME_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Invalid pipe frame length",
+        ));
+    }
+    let mut payload = vec![0u8; len];
+    if !pipe_read_exact(handle, ev, stop_ev, &mut payload)? {
+        return Ok(None);
+    }
+    Ok(Some(payload))
+}
+
+fn pipe_write_frame(handle: HANDLE, ev: HANDLE, payload: &[u8]) -> io::Result<()> {
+    if payload.len() > MAX_FRAME_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Pipe frame too large",
+        ));
+    }
+    let mut frame = Vec::with_capacity(4 + payload.len());
+    frame.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    frame.extend_from_slice(payload);
+    pipe_write_exact(handle, ev, &frame)
+}
+
+fn main() {
+    let sid = match current_user_sid() {
+        Ok(s) => s,
+        Err(e) => {
+            let mut stdout = io::stdout().lock();
+            let err_json = format!(
+                "{{\"type\":\"error\",\"code\":\"SID_ERROR\",\"message\":\"{}\"}}",
+                e.to_string().replace('"', "'")
+            );
+            let _ = write_frame(&mut stdout, err_json.as_bytes());
+            return;
+        }
+    };
+
+    let pipe = match connect_desktop_pipe(&sid) {
+        Ok(h) => Arc::new(h),
+        Err(_) => {
+            let mut stdin = io::stdin().lock();
+            let mut stdout = io::stdout().lock();
+            let _ = read_frame(&mut stdin);
+            let msg = br#"{"type":"error","code":"APP_NOT_RUNNING","message":"VaultPass Desktop is not running"}"#;
+            let _ = write_frame(&mut stdout, msg);
+            return;
+        }
+    };
+
+    let raw_stop_ev = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+    if raw_stop_ev.is_null() {
+        return;
+    }
+    let stop_ev = Arc::new(SendHandle(raw_stop_ev));
+    let stopped = Arc::new(AtomicBool::new(false));
+
+    let pipe_for_reader = Arc::clone(&pipe);
+    let stop_ev_for_reader = Arc::clone(&stop_ev);
+    let stopped_for_reader = Arc::clone(&stopped);
+    let reader_handle = thread::spawn(move || {
+        let read_ev = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+        if read_ev.is_null() {
+            return;
+        }
+        let mut stdout = io::stdout().lock();
+        while let Ok(Some(payload)) =
+            pipe_read_frame(pipe_for_reader.0, read_ev, stop_ev_for_reader.0)
+        {
+            if write_frame(&mut stdout, &payload).is_err() {
+                break;
+            }
+        }
+        let _ = stdout.flush();
+        unsafe { CloseHandle(read_ev) };
+        if !stopped_for_reader.load(Ordering::Acquire) {
+            // Desktop exited or closed the pipe: terminate cleanly instead of blocking on stdin forever.
+            std::process::exit(0);
+        }
+    });
+
+    let write_ev = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+    if !write_ev.is_null() {
+        let mut stdin = io::stdin().lock();
+        while let Ok(Some(payload)) = read_frame(&mut stdin) {
+            if pipe_write_frame(pipe.0, write_ev, &payload).is_err() {
+                break;
+            }
+        }
+        unsafe { CloseHandle(write_ev) };
+    }
+
+    stopped.store(true, Ordering::Release);
+    unsafe {
+        SetEvent(stop_ev.0);
+        CancelIoEx(pipe.0, std::ptr::null());
+    }
+    let _ = reader_handle.join();
+    drop(pipe);
+    drop(stop_ev);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn native_messaging_framing_round_trip_and_bounds() {
+        let mut buf = Vec::new();
+        write_frame(&mut buf, b"{\"cmd\":\"status\"}").unwrap();
+        write_frame(&mut buf, b"{\"cmd\":\"ping\"}").unwrap();
+
+        let mut cursor = Cursor::new(buf);
+        assert_eq!(
+            read_frame(&mut cursor).unwrap().as_deref(),
+            Some(b"{\"cmd\":\"status\"}".as_slice())
+        );
+        assert_eq!(
+            read_frame(&mut cursor).unwrap().as_deref(),
+            Some(b"{\"cmd\":\"ping\"}".as_slice())
+        );
+        assert_eq!(read_frame(&mut cursor).unwrap(), None);
+
+        // Reject oversized frame header
+        let mut bad = Cursor::new((MAX_FRAME_BYTES as u32 + 1).to_le_bytes().to_vec());
+        assert!(read_frame(&mut bad).is_err());
+    }
+
+    #[test]
+    fn resolves_current_windows_user_sid() {
+        let sid = current_user_sid().unwrap();
+        assert!(sid.starts_with("S-1-"), "Unexpected SID: {}", sid);
+    }
+}

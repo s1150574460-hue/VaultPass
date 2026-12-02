@@ -1,0 +1,159 @@
+name: Build Apple Packages (iOS & macOS)
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Apple target platform(s) to build'
+        required: true
+        default: 'both'
+        type: choice
+        options:
+          - both
+          - ios
+          - macos
+      flutter_version:
+        description: 'Flutter SDK version'
+        required: false
+        default: '3.50.1'
+        type: string
+      create_release:
+        description: 'Publish artifacts to a GitHub Release'
+        required: false
+        default: false
+        type: boolean
+  push:
+    tags:
+      - 'v*'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios:
+    name: Build iOS (.ipa)
+    if: github.event_name == 'push' || inputs.target == 'both' || inputs.target == 'ios'
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ inputs.flutter_version || '3.50.1' }}
+          cache: true
+
+      - name: Set up Rust toolchain (iOS)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - name: Cache Rust cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/vaultpass_crypto
+
+      - name: Build and package iOS IPA
+        env:
+          APPLE_IOS_P12_BASE64: ${{ secrets.APPLE_IOS_P12_BASE64 }}
+          APPLE_IOS_P12_PASSWORD: ${{ secrets.APPLE_IOS_P12_PASSWORD }}
+          APPLE_IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_IOS_PROVISIONING_PROFILE_BASE64 }}
+          APPLE_IOS_BUNDLE_ID: ${{ secrets.APPLE_IOS_BUNDLE_ID }}
+        run: |
+          chmod +x scripts/build_apple_crypto.sh scripts/package_ios.sh
+          bash scripts/package_ios.sh
+
+      - name: Upload iOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vaultpass-ios
+          path: dist/apple/*ios*
+          if-no-files-found: error
+
+  build-macos:
+    name: Build macOS (.dmg)
+    if: github.event_name == 'push' || inputs.target == 'both' || inputs.target == 'macos'
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ inputs.flutter_version || '3.50.1' }}
+          cache: true
+
+      - name: Set up Rust toolchain (macOS Universal)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Cache Rust cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/vaultpass_crypto
+
+      - name: Build and package macOS DMG
+        env:
+          APPLE_MACOS_P12_BASE64: ${{ secrets.APPLE_MACOS_P12_BASE64 }}
+          APPLE_MACOS_P12_PASSWORD: ${{ secrets.APPLE_MACOS_P12_PASSWORD }}
+          APPLE_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+          APPLE_NOTARY_APP_PASSWORD: ${{ secrets.APPLE_NOTARY_APP_PASSWORD }}
+        run: |
+          chmod +x scripts/build_apple_crypto.sh scripts/package_macos.sh
+          bash scripts/package_macos.sh
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vaultpass-macos
+          path: dist/apple/*macos*
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-ios, build-macos]
+    if: |
+      always() &&
+      (startsWith(github.ref, 'refs/tags/v') || inputs.create_release == true) &&
+      !contains(needs.*.result, 'failure')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Determine release tag and checksums
+        id: meta
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            VER="$(grep -E '^version:' pubspec.yaml | head -n1 | sed -E 's/^version:[[:space:]]*//; s/\r$//' | cut -d+ -f1)"
+            TAG="v${VER}-apple"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          cd release-artifacts
+          rm -f SHA256SUMS-apple.txt
+          shasum -a 256 *.ipa *.dmg 2>/dev/null > SHA256SUMS-apple.txt || sha256sum *.ipa *.dmg 2>/dev/null > SHA256SUMS-apple.txt || true
+
+      - name: Upload to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          generate_release_notes: true
+          files: release-artifacts/*

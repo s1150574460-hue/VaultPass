@@ -1,0 +1,1113 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:cryptography/cryptography.dart';
+
+import '../crypto/vault_crypto.dart';
+import '../models/vault_models.dart';
+import '../security/password_generator.dart';
+import '../totp/totp_service.dart';
+
+/// Persisted trusted browser client paired via 6-digit code + X25519.
+class PairedBrowserClient {
+  const PairedBrowserClient({
+    required this.clientId,
+    required this.clientName,
+    required this.origin,
+    required this.pairingSecretBase64,
+    required this.pairedAt,
+  });
+
+  final String clientId;
+  final String clientName;
+  final String origin;
+  final String pairingSecretBase64;
+  final DateTime pairedAt;
+
+  Map<String, dynamic> toJson() => {
+        'clientId': clientId,
+        'clientName': clientName,
+        'origin': origin,
+        'pairingSecretBase64': pairingSecretBase64,
+        'pairedAt': pairedAt.toUtc().toIso8601String(),
+      };
+
+  factory PairedBrowserClient.fromJson(Map<String, dynamic> json) =>
+      PairedBrowserClient(
+        clientId: json['clientId'] as String? ?? '',
+        clientName: json['clientName'] as String? ?? 'VaultPass Extension',
+        origin: json['origin'] as String? ?? '',
+        pairingSecretBase64: json['pairingSecretBase64'] as String? ?? '',
+        pairedAt:
+            DateTime.tryParse(json['pairedAt'] as String? ?? '')?.toUtc() ??
+                DateTime.now().toUtc(),
+      );
+}
+
+/// Active 6-digit pairing challenge waiting to be typed into the browser extension.
+class PendingBrowserPairing {
+  const PendingBrowserPairing({
+    required this.connectionId,
+    required this.clientId,
+    required this.clientName,
+    required this.origin,
+    required this.pairingCode,
+    required this.expiresAt,
+    required this.remainingAttempts,
+  });
+
+  final int connectionId;
+  final String clientId;
+  final String clientName;
+  final String origin;
+  final String pairingCode;
+  final DateTime expiresAt;
+  final int remainingAttempts;
+
+  String get formattedCode => pairingCode.length == 6
+      ? '${pairingCode.substring(0, 3)} ${pairingCode.substring(3)}'
+      : pairingCode;
+}
+
+class _IpcSessionState {
+  _IpcSessionState({
+    required this.connectionId,
+  });
+
+  final int connectionId;
+  String? clientId;
+  Uint8List? sessionKey;
+  int lastRxSeq = 0;
+  int txSeq = 0;
+
+  // Ephemeral pairing challenge state
+  String? pendingClientName;
+  String? pendingOrigin;
+  String? pendingCode;
+  Uint8List? pendingPairKey;
+  Uint8List? pendingPairingSecret;
+  Uint8List? pendingSessionKey;
+  Uint8List? pendingServerNonce;
+  DateTime? pendingExpiresAt;
+  int remainingAttempts = 3;
+
+  void clearPending() {
+    pendingCode = null;
+    pendingExpiresAt = null;
+    if (pendingPairKey != null) {
+      VaultCrypto.zeroize(pendingPairKey!);
+      pendingPairKey = null;
+    }
+    if (pendingPairingSecret != null) {
+      VaultCrypto.zeroize(pendingPairingSecret!);
+      pendingPairingSecret = null;
+    }
+    if (pendingSessionKey != null) {
+      VaultCrypto.zeroize(pendingSessionKey!);
+      pendingSessionKey = null;
+    }
+    if (pendingServerNonce != null) {
+      VaultCrypto.zeroize(pendingServerNonce!);
+      pendingServerNonce = null;
+    }
+  }
+
+  void dispose() {
+    clearPending();
+    if (sessionKey != null) {
+      VaultCrypto.zeroize(sessionKey!);
+      sessionKey = null;
+    }
+  }
+}
+
+/// Cryptographic X25519 + HKDF-SHA256 + AES-256-GCM desktop IPC protocol handler.
+/// Decoupled from Win32 pipe transport so all security properties are unit-testable.
+class BrowserIpcServer {
+  BrowserIpcServer({
+    required this.sendRaw,
+    required this.loadPairedClients,
+    required this.savePairedClients,
+    required this.isVaultUnlocked,
+    required this.getActiveItems,
+    required this.onPendingPairingChanged,
+    required this.onPairedClientsChanged,
+    required this.onSaveCredentialRequested,
+    DateTime Function()? nowProvider,
+  }) : _now = nowProvider ?? DateTime.now;
+
+  final Future<void> Function(int connectionId, String payload) sendRaw;
+  final Future<List<PairedBrowserClient>> Function() loadPairedClients;
+  final Future<void> Function(List<PairedBrowserClient> clients)
+      savePairedClients;
+  final bool Function() isVaultUnlocked;
+  final List<VaultItem> Function() getActiveItems;
+  final void Function(PendingBrowserPairing? pairing) onPendingPairingChanged;
+  final void Function(List<PairedBrowserClient> clients) onPairedClientsChanged;
+  final void Function({
+    required String url,
+    required String title,
+    required String username,
+    required String password,
+  }) onSaveCredentialRequested;
+  final DateTime Function() _now;
+
+  static final X25519 _x25519 = X25519();
+  static final Hkdf _hkdf = Hkdf(hmac: Hmac.sha256(), outputLength: 32);
+  static final Hmac _hmac = Hmac.sha256();
+  static final Random _secureRandom = Random.secure();
+
+  final Map<int, _IpcSessionState> _sessions = {};
+  List<PairedBrowserClient> _pairedCache = const [];
+  bool _cacheLoaded = false;
+  int? _activePairingConnectionId;
+
+  Future<void> init() async {
+    await _ensurePairedLoaded();
+    onPairedClientsChanged(_pairedCache);
+  }
+
+  Future<void> _ensurePairedLoaded() async {
+    if (_cacheLoaded) return;
+    _pairedCache = await loadPairedClients();
+    _cacheLoaded = true;
+  }
+
+  List<PairedBrowserClient> get pairedClients => List.unmodifiable(_pairedCache);
+
+  Future<void> revokeClient(String clientId) async {
+    await _ensurePairedLoaded();
+    _pairedCache = _pairedCache.where((c) => c.clientId != clientId).toList();
+    await savePairedClients(_pairedCache);
+    onPairedClientsChanged(_pairedCache);
+
+    final toDrop = _sessions.values
+        .where((s) => s.clientId == clientId)
+        .map((s) => s.connectionId)
+        .toList();
+    for (final cid in toDrop) {
+      await handleDisconnected(cid);
+    }
+  }
+
+  Future<void> rejectPendingPairing(int connectionId) async {
+    final s = _sessions[connectionId];
+    if (s == null) return;
+    final wasActive =
+        _activePairingConnectionId == connectionId && s.pendingCode != null;
+    s.clearPending();
+    if (wasActive) {
+      _activePairingConnectionId = null;
+      onPendingPairingChanged(null);
+    }
+    await _sendJson(connectionId, {
+      'type': 'error',
+      'code': 'PAIR_REJECTED',
+      'message': '用户已在桌面端取消配对',
+    });
+  }
+
+  Future<void> handleDisconnected(int connectionId) async {
+    final removed = _sessions.remove(connectionId);
+    if (removed != null) {
+      final wasPending = removed.pendingCode != null &&
+          _activePairingConnectionId == connectionId;
+      removed.dispose();
+      if (wasPending) {
+        _activePairingConnectionId = null;
+        onPendingPairingChanged(null);
+      }
+    }
+  }
+
+  Future<void> handleIncomingMessage(int connectionId, String rawJson) async {
+    final Map<String, dynamic> msg;
+    try {
+      msg = jsonDecode(rawJson) as Map<String, dynamic>;
+    } catch (_) {
+      await _sendJson(connectionId, {
+        'type': 'error',
+        'code': 'BAD_JSON',
+        'message': '无效的 IPC JSON 消息',
+      });
+      return;
+    }
+
+    final type = msg['type'] as String? ?? '';
+    final session = _sessions.putIfAbsent(
+      connectionId,
+      () => _IpcSessionState(connectionId: connectionId),
+    );
+
+    switch (type) {
+      case 'hello':
+        await _handleHello(session, msg);
+      case 'pair_confirm':
+        await _handlePairConfirm(session, msg);
+      case 'enc':
+        await _handleEncryptedRpc(session, msg);
+      default:
+        await _sendJson(connectionId, {
+          'type': 'error',
+          'code': 'UNKNOWN_TYPE',
+          'message': '未知 IPC 消息类型',
+        });
+    }
+  }
+
+  Future<void> _handleHello(
+    _IpcSessionState session,
+    Map<String, dynamic> msg,
+  ) async {
+    await _ensurePairedLoaded();
+    final clientId = (msg['clientId'] as String? ?? '').trim();
+    final clientName = (msg['clientName'] as String? ?? 'VaultPass Browser').trim();
+    final origin = (msg['origin'] as String? ?? '').trim();
+    final clientPubB64 = (msg['clientPubKey'] as String? ?? '').trim();
+
+    if (clientId.isEmpty || clientPubB64.isEmpty) {
+      await _sendJson(session.connectionId, {
+        'type': 'error',
+        'code': 'INVALID_HELLO',
+        'message': '缺少 clientId 或 clientPubKey',
+      });
+      return;
+    }
+
+    final Uint8List clientPubBytes;
+    try {
+      clientPubBytes = Uint8List.fromList(base64Decode(clientPubB64));
+      if (clientPubBytes.length != 32) {
+        throw const FormatException('Invalid X25519 public key length');
+      }
+    } catch (_) {
+      await _sendJson(session.connectionId, {
+        'type': 'error',
+        'code': 'INVALID_PUBKEY',
+        'message': 'X25519 公钥格式无效',
+      });
+      return;
+    }
+
+    session.clearPending();
+    if (session.sessionKey != null) {
+      VaultCrypto.zeroize(session.sessionKey!);
+      session.sessionKey = null;
+    }
+    session.lastRxSeq = 0;
+    session.txSeq = 0;
+    session.clientId = clientId;
+
+    final authProofB64 = (msg['authProof'] as String? ?? '').trim();
+    final clientNonceB64 = (msg['clientNonce'] as String? ?? '').trim();
+
+    final serverKeyPair = await _x25519.newKeyPair();
+    final serverPub = await serverKeyPair.extractPublicKey();
+    final serverPubBytes = Uint8List.fromList(serverPub.bytes);
+    final serverNonce = VaultCrypto.generateRandomBytes(16);
+
+    final sharedSecret = await _x25519.sharedSecretKey(
+      keyPair: serverKeyPair,
+      remotePublicKey: SimplePublicKey(clientPubBytes, type: KeyPairType.x25519),
+    );
+    final sharedBytes = Uint8List.fromList(await sharedSecret.extractBytes());
+    if (sharedBytes.every((b) => b == 0)) {
+      VaultCrypto.zeroize(sharedBytes);
+      await _sendJson(session.connectionId, {
+        'type': 'error',
+        'code': 'INVALID_PUBKEY',
+        'message': 'X25519 公钥无效（低阶全零共享密钥）',
+      });
+      return;
+    }
+
+    try {
+      if (authProofB64.isNotEmpty) {
+        // Reconnect flow for an already-paired browser client.
+        final existing =
+            _pairedCache.where((c) => c.clientId == clientId).firstOrNull;
+        if (existing == null) {
+          await _sendJson(session.connectionId, {
+            'type': 'error',
+            'code': 'NOT_PAIRED',
+            'message': '浏览器尚未配对或已取消授权，请重新配对',
+          });
+          return;
+        }
+        final Uint8List clientNonceBytes;
+        final Uint8List authProofBytes;
+        try {
+          clientNonceBytes = Uint8List.fromList(base64Decode(clientNonceB64));
+          authProofBytes = Uint8List.fromList(base64Decode(authProofB64));
+          if (clientNonceBytes.length != 16 || authProofBytes.length != 32) {
+            throw const FormatException('Bad nonce/mac length');
+          }
+        } catch (_) {
+          await _sendJson(session.connectionId, {
+            'type': 'error',
+            'code': 'AUTH_FAILED',
+            'message': '重连认证格式无效',
+          });
+          return;
+        }
+
+        final pairingSecret = Uint8List.fromList(
+          base64Decode(existing.pairingSecretBase64),
+        );
+        try {
+          final expectedAuth = await _hmacMac(
+            pairingSecret,
+            'hello|$clientId|$clientPubB64|$clientNonceB64',
+          );
+          if (!_constantTimeEquals(expectedAuth, authProofBytes)) {
+            await _sendJson(session.connectionId, {
+              'type': 'error',
+              'code': 'AUTH_FAILED',
+              'message': '浏览器身份签名校验失败',
+            });
+            return;
+          }
+
+          final salt = Uint8List.fromList([...clientNonceBytes, ...serverNonce]);
+          session.sessionKey = await _hkdfDerive(
+            sharedBytes,
+            salt: salt,
+            info: 'vaultpass-session-v2|$clientId',
+          );
+          final serverPubB64 = base64Encode(serverPubBytes);
+          final serverNonceB64 = base64Encode(serverNonce);
+          final serverProof = await _hmacMac(
+            pairingSecret,
+            'hello_ok|$clientId|$serverPubB64|$serverNonceB64',
+          );
+          await _sendJson(session.connectionId, {
+            'type': 'hello_ok',
+            'serverPubKey': serverPubB64,
+            'serverNonce': serverNonceB64,
+            'serverProof': base64Encode(serverProof),
+          });
+        } finally {
+          VaultCrypto.zeroize(pairingSecret);
+        }
+        return;
+      }
+
+      // First-time 6-digit pairing challenge.
+      final code = _generate6DigitCode();
+      final expiresAt = _now().toUtc().add(const Duration(minutes: 2));
+
+      session.pendingClientName = clientName;
+      session.pendingOrigin = origin;
+      session.pendingCode = code;
+      session.pendingExpiresAt = expiresAt;
+      session.remainingAttempts = 3;
+      session.pendingServerNonce = Uint8List.fromList(serverNonce);
+      session.pendingPairKey = await _hkdfDerive(
+        sharedBytes,
+        salt: serverNonce,
+        info: 'vaultpass-pair-v1',
+      );
+      session.pendingPairingSecret = await _hkdfDerive(
+        sharedBytes,
+        salt: serverNonce,
+        info: 'vaultpass-pairing-secret-v1|$code',
+      );
+      session.pendingSessionKey = await _hkdfDerive(
+        sharedBytes,
+        salt: serverNonce,
+        info: 'vaultpass-session-v1|$clientId',
+      );
+
+      _activePairingConnectionId = session.connectionId;
+      onPendingPairingChanged(
+        PendingBrowserPairing(
+          connectionId: session.connectionId,
+          clientId: clientId,
+          clientName: clientName,
+          origin: origin,
+          pairingCode: code,
+          expiresAt: expiresAt,
+          remainingAttempts: 3,
+        ),
+      );
+
+      await _sendJson(session.connectionId, {
+        'type': 'pair_required',
+        'serverPubKey': base64Encode(serverPubBytes),
+        'serverNonce': base64Encode(serverNonce),
+      });
+    } finally {
+      VaultCrypto.zeroize(sharedBytes);
+    }
+  }
+
+  Future<void> _handlePairConfirm(
+    _IpcSessionState session,
+    Map<String, dynamic> msg,
+  ) async {
+    final clientId = (msg['clientId'] as String? ?? '').trim();
+    final proofB64 = (msg['proof'] as String? ?? '').trim();
+    final code = session.pendingCode;
+    final pairKey = session.pendingPairKey;
+    final expires = session.pendingExpiresAt;
+
+    if (code == null ||
+        pairKey == null ||
+        expires == null ||
+        session.clientId != clientId) {
+      await _sendJson(session.connectionId, {
+        'type': 'error',
+        'code': 'NO_PENDING_PAIR',
+        'message': '没有等待验证的配对会话',
+      });
+      return;
+    }
+
+    if (_now().toUtc().isAfter(expires)) {
+      session.clearPending();
+      if (_activePairingConnectionId == session.connectionId) {
+        _activePairingConnectionId = null;
+        onPendingPairingChanged(null);
+      }
+      await _sendJson(session.connectionId, {
+        'type': 'error',
+        'code': 'PAIR_EXPIRED',
+        'message': '配对验证码已过期，请重新发起配对',
+      });
+      return;
+    }
+
+    Uint8List? proofBytes;
+    try {
+      proofBytes = Uint8List.fromList(base64Decode(proofB64));
+    } catch (_) {
+      proofBytes = null;
+    }
+
+    final expected = await _hmacMac(pairKey, 'pair|$clientId|$code');
+    final matched =
+        proofBytes != null && _constantTimeEquals(expected, proofBytes);
+
+    if (!matched) {
+      session.remainingAttempts--;
+      if (session.remainingAttempts <= 0) {
+        session.clearPending();
+        if (_activePairingConnectionId == session.connectionId) {
+          _activePairingConnectionId = null;
+          onPendingPairingChanged(null);
+        }
+        await _sendJson(session.connectionId, {
+          'type': 'error',
+          'code': 'PAIR_LOCKED',
+          'message': '配对码错误次数过多，请重新发起配对',
+        });
+      } else {
+        _activePairingConnectionId = session.connectionId;
+        onPendingPairingChanged(
+          PendingBrowserPairing(
+            connectionId: session.connectionId,
+            clientId: clientId,
+            clientName: session.pendingClientName ?? 'Browser',
+            origin: session.pendingOrigin ?? '',
+            pairingCode: code,
+            expiresAt: expires,
+            remainingAttempts: session.remainingAttempts,
+          ),
+        );
+        await _sendJson(session.connectionId, {
+          'type': 'error',
+          'code': 'PAIR_BAD_CODE',
+          'message': '配对码不正确（剩余 ${session.remainingAttempts} 次机会）',
+        });
+      }
+      return;
+    }
+
+    final pairingSecret = Uint8List.fromList(session.pendingPairingSecret!);
+    final sessionKey = Uint8List.fromList(session.pendingSessionKey!);
+    final serverNonceB64 = base64Encode(session.pendingServerNonce!);
+    final clientName = session.pendingClientName ?? 'VaultPass Extension';
+    final origin = session.pendingOrigin ?? '';
+
+    session.clearPending();
+    if (_activePairingConnectionId == session.connectionId) {
+      _activePairingConnectionId = null;
+      onPendingPairingChanged(null);
+    }
+    session.sessionKey = sessionKey;
+    session.lastRxSeq = 0;
+    session.txSeq = 0;
+
+    final paired = PairedBrowserClient(
+      clientId: clientId,
+      clientName: clientName,
+      origin: origin,
+      pairingSecretBase64: base64Encode(pairingSecret),
+      pairedAt: _now().toUtc(),
+    );
+    final serverProof = await _hmacMac(
+      pairingSecret,
+      'pair_ok|$clientId|$serverNonceB64',
+    );
+    VaultCrypto.zeroize(pairingSecret);
+
+    _pairedCache = [
+      ..._pairedCache.where((c) => c.clientId != clientId),
+      paired,
+    ];
+    await savePairedClients(_pairedCache);
+    onPairedClientsChanged(_pairedCache);
+
+    await _sendJson(session.connectionId, {
+      'type': 'pair_ok',
+      'serverProof': base64Encode(serverProof),
+    });
+  }
+
+  Future<void> _handleEncryptedRpc(
+    _IpcSessionState session,
+    Map<String, dynamic> msg,
+  ) async {
+    final key = session.sessionKey;
+    final clientId = session.clientId;
+    if (key == null || clientId == null) {
+      await _sendJson(session.connectionId, {
+        'type': 'error',
+        'code': 'UNAUTHENTICATED',
+        'message': 'IPC 会话尚未完成认证握手',
+      });
+      return;
+    }
+
+    final seq = msg['seq'] as int?;
+    final nonceB64 = msg['nonce'] as String? ?? '';
+    final ctB64 = msg['ct'] as String? ?? '';
+    final tagB64 = msg['tag'] as String? ?? '';
+
+    if (seq == null || seq <= session.lastRxSeq) {
+      await _sendJson(session.connectionId, {
+        'type': 'error',
+        'code': 'REPLAY_OR_BAD_SEQ',
+        'message': '无效的防重放序号',
+      });
+      return;
+    }
+
+    final Uint8List plainBytes;
+    try {
+      final aad = Uint8List.fromList(utf8.encode('vp-ipc:1|$clientId|c2s|$seq'));
+      plainBytes = await VaultCrypto.decryptRawAesGcm(
+        nonce: Uint8List.fromList(base64Decode(nonceB64)),
+        ciphertext: Uint8List.fromList(base64Decode(ctB64)),
+        tag: Uint8List.fromList(base64Decode(tagB64)),
+        key: key,
+        aad: aad,
+      );
+    } catch (_) {
+      await _sendJson(session.connectionId, {
+        'type': 'error',
+        'code': 'DECRYPT_FAILED',
+        'message': 'IPC 加密载荷校验失败',
+      });
+      return;
+    }
+
+    session.lastRxSeq = seq;
+    final Map<String, dynamic> rpc;
+    try {
+      rpc = jsonDecode(utf8.decode(plainBytes)) as Map<String, dynamic>;
+    } catch (_) {
+      await _sendEncrypted(session, {
+        'id': '',
+        'ok': false,
+        'code': 'BAD_RPC',
+        'error': 'RPC 载荷解析失败',
+      });
+      return;
+    } finally {
+      VaultCrypto.zeroize(plainBytes);
+    }
+
+    final reqId = rpc['id']?.toString() ?? '';
+    final cmd = rpc['cmd'] as String? ?? '';
+    final params = rpc['params'] as Map<String, dynamic>? ?? const {};
+
+    final reply = await _dispatchRpcCommand(reqId, cmd, params);
+    await _sendEncrypted(session, reply);
+  }
+
+  Future<Map<String, dynamic>> _dispatchRpcCommand(
+    String reqId,
+    String cmd,
+    Map<String, dynamic> params,
+  ) async {
+    switch (cmd) {
+      case 'status':
+        final unlocked = isVaultUnlocked();
+        return {
+          'id': reqId,
+          'ok': true,
+          'data': {
+            'unlocked': unlocked,
+            'itemCount': unlocked ? getActiveItems().length : 0,
+          },
+        };
+
+      case 'query_credentials':
+        if (!isVaultUnlocked()) {
+          return {
+            'id': reqId,
+            'ok': true,
+            'data': {'unlocked': false, 'items': const []},
+          };
+        }
+        final url = params['url'] as String? ?? '';
+        final matches = findMatchingItemsForUrl(getActiveItems(), url);
+        return {
+          'id': reqId,
+          'ok': true,
+          'data': {
+            'unlocked': true,
+            'items': matches
+                .map(
+                  (it) => {
+                    'id': it.id,
+                    'title': it.title,
+                    'username': it.preferredAutofillAccount ?? '',
+                    'email': it.primaryEmail ?? '',
+                    'phone': it.primaryPhone ?? '',
+                    'accountName': it.primaryUsername ?? '',
+                    'url': it.primaryUrl ?? '',
+                    'hasTotp': it.primaryTotp != null &&
+                        TotpConfig.parse(it.primaryTotp!) != null,
+                  },
+                )
+                .toList(),
+          },
+        };
+
+      case 'get_credential':
+        if (!isVaultUnlocked()) {
+          return {
+            'id': reqId,
+            'ok': false,
+            'code': 'VAULT_LOCKED',
+            'error': 'VaultPass 保险库已锁定，请先解锁',
+          };
+        }
+        final itemId = params['itemId'] as String? ?? '';
+        final url = params['url'] as String? ?? '';
+        final item = getActiveItems().where((i) => i.id == itemId).firstOrNull;
+        if (item == null) {
+          return {
+            'id': reqId,
+            'ok': false,
+            'code': 'NOT_FOUND',
+            'error': '未找到指定条目',
+          };
+        }
+        if (url.trim().isNotEmpty && !itemMatchesUrl(item, url)) {
+          return {
+            'id': reqId,
+            'ok': false,
+            'code': 'DOMAIN_MISMATCH',
+            'error': '当前页面域名与凭据域名不匹配',
+          };
+        }
+        String? totpCode;
+        final rawTotp = item.primaryTotp;
+        if (rawTotp != null && rawTotp.trim().isNotEmpty) {
+          final cfg = TotpConfig.parse(rawTotp);
+          if (cfg != null) {
+            totpCode = await TotpService.generateCode(cfg);
+          }
+        }
+        return {
+          'id': reqId,
+          'ok': true,
+          'data': {
+            'id': item.id,
+            'title': item.title,
+            'username': item.preferredAutofillAccount ?? '',
+            'email': item.primaryEmail ?? '',
+            'phone': item.primaryPhone ?? '',
+            'accountName': item.primaryUsername ?? '',
+            'password': item.primaryPassword ?? '',
+            'totp': totpCode ?? '',
+          },
+        };
+
+      case 'generate_password':
+        final len = (params['length'] as int? ?? 16).clamp(8, 64);
+        final symbols = params['includeSymbols'] as bool? ?? true;
+        final pwd = PasswordGenerator.generateRandom(
+          PasswordGeneratorOptions(length: len, includeSymbols: symbols),
+        );
+        return {
+          'id': reqId,
+          'ok': true,
+          'data': {'password': pwd},
+        };
+
+      case 'save_credential':
+        if (!isVaultUnlocked()) {
+          return {
+            'id': reqId,
+            'ok': false,
+            'code': 'VAULT_LOCKED',
+            'error': '请先解锁 VaultPass 后再保存凭据',
+          };
+        }
+        final url = (params['url'] as String? ?? '').trim();
+        final title = (params['title'] as String? ?? '').trim();
+        final username = (params['username'] as String? ?? '').trim();
+        final password = params['password'] as String? ?? '';
+        if (password.isEmpty) {
+          return {
+            'id': reqId,
+            'ok': false,
+            'code': 'EMPTY_PASSWORD',
+            'error': '密码不能为空',
+          };
+        }
+        onSaveCredentialRequested(
+          url: url,
+          title: title,
+          username: username,
+          password: password,
+        );
+        return {
+          'id': reqId,
+          'ok': true,
+          'data': {'queued': true},
+        };
+
+      default:
+        return {
+          'id': reqId,
+          'ok': false,
+          'code': 'UNKNOWN_CMD',
+          'error': '不支持的 RPC 命令: $cmd',
+        };
+    }
+  }
+
+  Future<void> _sendEncrypted(
+    _IpcSessionState session,
+    Map<String, dynamic> payload,
+  ) async {
+    final key = session.sessionKey;
+    final clientId = session.clientId;
+    if (key == null || clientId == null) return;
+
+    session.txSeq++;
+    final seq = session.txSeq;
+    final aad = Uint8List.fromList(utf8.encode('vp-ipc:1|$clientId|s2c|$seq'));
+    final plain = Uint8List.fromList(utf8.encode(jsonEncode(payload)));
+    try {
+      final enc = await VaultCrypto.encryptRawAesGcm(plain, key, aad: aad);
+      await _sendJson(session.connectionId, {
+        'type': 'enc',
+        'seq': seq,
+        'nonce': base64Encode(enc.nonce),
+        'ct': base64Encode(enc.ciphertext),
+        'tag': base64Encode(enc.tag),
+      });
+    } finally {
+      VaultCrypto.zeroize(plain);
+    }
+  }
+
+  Future<void> _sendJson(int connectionId, Map<String, dynamic> map) {
+    return sendRaw(connectionId, jsonEncode(map));
+  }
+
+  static List<String> extractHosts(String rawInput) {
+    final trimmed = rawInput.trim();
+    if (trimmed.isEmpty) return const [];
+    final tokens = trimmed
+        .split(RegExp(r'[\s,;，；\n\r]+'))
+        .where((t) => t.isNotEmpty)
+        .toList();
+    final hosts = <String>{};
+    for (final token in tokens) {
+      final host = _extractSingleHost(token);
+      if (host != null && host.isNotEmpty) {
+        hosts.add(host);
+      }
+    }
+    if (hosts.isEmpty) {
+      final fallback = _extractSingleHost(trimmed);
+      if (fallback != null && fallback.isNotEmpty) {
+        hosts.add(fallback);
+      }
+    }
+    return hosts.toList();
+  }
+
+  static String? extractHost(String rawUrl) {
+    final list = extractHosts(rawUrl);
+    return list.isEmpty ? null : list.first;
+  }
+
+  static String? _extractSingleHost(String rawToken) {
+    var clean = rawToken.trim();
+    while (clean.isNotEmpty &&
+        (clean.startsWith('"') ||
+            clean.startsWith("'") ||
+            clean.startsWith('<') ||
+            clean.startsWith('('))) {
+      clean = clean.substring(1).trim();
+    }
+    while (clean.isNotEmpty &&
+        (clean.endsWith('"') ||
+            clean.endsWith("'") ||
+            clean.endsWith('>') ||
+            clean.endsWith(')'))) {
+      clean = clean.substring(0, clean.length - 1).trim();
+    }
+    if (clean.isEmpty) return null;
+
+    final schemeIdx = clean.indexOf('://');
+    if (schemeIdx > 0) {
+      final scheme = clean.substring(0, schemeIdx).toLowerCase();
+      if (scheme != 'http' && scheme != 'https') {
+        return null;
+      }
+    }
+
+    final withScheme = schemeIdx >= 0 ? clean : 'https://$clean';
+    final uri = Uri.tryParse(withScheme);
+    if (uri != null && uri.host.isNotEmpty) {
+      final norm = _normalizeHost(uri.host);
+      if (_looksLikeValidHost(norm)) return norm;
+    }
+
+    var rest = schemeIdx >= 0 ? clean.substring(schemeIdx + 3) : clean;
+    final cutMatch = RegExp(r'[/?#\s]').firstMatch(rest);
+    if (cutMatch != null) {
+      rest = rest.substring(0, cutMatch.start);
+    }
+    final atIdx = rest.lastIndexOf('@');
+    if (atIdx >= 0) {
+      rest = rest.substring(atIdx + 1);
+    }
+    if (rest.startsWith('[')) {
+      final closeBracket = rest.indexOf(']');
+      if (closeBracket > 0) {
+        rest = rest.substring(1, closeBracket);
+      }
+    } else {
+      final colonIdx = rest.lastIndexOf(':');
+      if (colonIdx > 0 && rest.indexOf(':') == colonIdx) {
+        final maybePort = rest.substring(colonIdx + 1);
+        if (RegExp(r'^\d+$').hasMatch(maybePort)) {
+          rest = rest.substring(0, colonIdx);
+        }
+      }
+    }
+    final norm = _normalizeHost(rest);
+    if (_looksLikeValidHost(norm)) return norm;
+    return null;
+  }
+
+  static bool _looksLikeValidHost(String host) {
+    if (host.isEmpty) return false;
+    if (InternetAddress.tryParse(host) != null) return true;
+    if (host == 'localhost') return true;
+    return host.contains('.') &&
+        RegExp(r'^[a-z0-9.-]+$').hasMatch(host) &&
+        !host.startsWith('-') &&
+        !host.endsWith('-');
+  }
+
+  static const List<Set<String>> _equivalentDomainGroups = [
+    {
+      'google.com',
+      'gmail.com',
+      'youtube.com',
+      'google.com.hk',
+      'google.cn',
+      'google.co.jp',
+      'google.co.uk',
+    },
+    {'apple.com', 'icloud.com', 'icloud.com.cn', 'me.com', 'mac.com'},
+    {
+      'microsoft.com',
+      'microsoftonline.com',
+      'live.com',
+      'outlook.com',
+      'office.com',
+      'office365.com',
+      'msn.com',
+      'xbox.com',
+    },
+    {'taobao.com', 'tmall.com', 'alipay.com', 'aliyun.com', '1688.com'},
+    {'qq.com', 'wechat.com', 'tencent.com'},
+    {'jd.com', '360buy.com'},
+    {'douyin.com', 'bytedance.com', 'feishu.cn'},
+    {'baidu.com'},
+  ];
+
+  static final Map<String, int> _domainGroupIndex = () {
+    final map = <String, int>{};
+    for (var i = 0; i < _equivalentDomainGroups.length; i++) {
+      for (final d in _equivalentDomainGroups[i]) {
+        map[d] = i;
+      }
+    }
+    return map;
+  }();
+
+  static const Set<String> _multiLabelPublicSuffixes = {
+    'co.uk',
+    'org.uk',
+    'ac.uk',
+    'gov.uk',
+    'com.cn',
+    'net.cn',
+    'org.cn',
+    'gov.cn',
+    'edu.cn',
+    'com.hk',
+    'com.tw',
+    'org.tw',
+    'com.au',
+    'net.au',
+    'org.au',
+    'co.jp',
+    'ne.jp',
+    'or.jp',
+    'go.jp',
+    'co.kr',
+    'com.sg',
+    'com.br',
+    'com.mx',
+    'co.in',
+    'co.nz',
+    'co.za',
+    'github.io',
+    'gitlab.io',
+    'pages.dev',
+    'vercel.app',
+    'netlify.app',
+    'herokuapp.com',
+    'appspot.com',
+    'azurewebsites.net',
+    'amazonaws.com',
+    'cloudfront.net',
+    'workers.dev',
+  };
+
+  static String _normalizeHost(String host) {
+    var clean = host.toLowerCase().trim();
+    while (clean.endsWith('.')) {
+      clean = clean.substring(0, clean.length - 1);
+    }
+    if (clean.startsWith('[') && clean.endsWith(']') && clean.length > 2) {
+      clean = clean.substring(1, clean.length - 1);
+    }
+    return clean;
+  }
+
+  static bool domainsMatch(String tabHost, String itemHost) {
+    final cleanTab = _normalizeHost(tabHost);
+    final cleanItem = _normalizeHost(itemHost);
+    if (cleanTab.isEmpty || cleanItem.isEmpty) return false;
+    if (cleanTab == cleanItem) return true;
+    // IPv4/IPv6 literals never match across different addresses or suffix rules.
+    if (InternetAddress.tryParse(cleanTab) != null ||
+        InternetAddress.tryParse(cleanItem) != null) {
+      return false;
+    }
+    // Allow matching subdomains on the same registrable parent domain with boundary dot,
+    // refusing public multi-label suffixes and substring tricks like `evilgoogle.com`.
+    final tabBase = _registrableBase(cleanTab);
+    final itemBase = _registrableBase(cleanItem);
+    if (tabBase == null || itemBase == null) return false;
+    if (tabBase == itemBase) return true;
+    final tabGroup = _domainGroupIndex[tabBase];
+    final itemGroup = _domainGroupIndex[itemBase];
+    return tabGroup != null && tabGroup == itemGroup;
+  }
+
+  static String? _registrableBase(String host) {
+    final clean = _normalizeHost(host);
+    if (clean.isEmpty) return null;
+    final parts = clean.split('.').where((p) => p.isNotEmpty).toList();
+    if (parts.length < 2) return clean;
+    final lastTwo = '${parts[parts.length - 2]}.${parts[parts.length - 1]}';
+    if (_multiLabelPublicSuffixes.contains(lastTwo)) {
+      if (parts.length < 3) return null;
+      return '${parts[parts.length - 3]}.$lastTwo';
+    }
+    return lastTwo;
+  }
+
+  static bool itemMatchesUrl(VaultItem item, String rawUrl) {
+    final tabHost = extractHost(rawUrl);
+    if (tabHost == null) return false;
+    for (final f in item.fields) {
+      if (f.type != FieldType.url || f.value.trim().isEmpty) continue;
+      for (final itemHost in extractHosts(f.value)) {
+        if (domainsMatch(tabHost, itemHost)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  static List<VaultItem> findMatchingItemsForUrl(
+    List<VaultItem> items,
+    String rawUrl,
+  ) {
+    return items
+        .where(
+          (it) =>
+              !it.isDeleted &&
+              !it.isArchived &&
+              (it.primaryPassword?.isNotEmpty ?? false) &&
+              itemMatchesUrl(it, rawUrl),
+        )
+        .toList();
+  }
+
+  static String _generate6DigitCode() {
+    final val = _secureRandom.nextInt(1000000);
+    return val.toString().padLeft(6, '0');
+  }
+
+  static Future<Uint8List> _hkdfDerive(
+    Uint8List ikm, {
+    required Uint8List salt,
+    required String info,
+  }) async {
+    final derived = await _hkdf.deriveKey(
+      secretKey: SecretKey(ikm),
+      nonce: salt,
+      info: utf8.encode(info),
+    );
+    return Uint8List.fromList(await derived.extractBytes());
+  }
+
+  static Future<Uint8List> _hmacMac(Uint8List key, String message) async {
+    final mac = await _hmac.calculateMac(
+      utf8.encode(message),
+      secretKey: SecretKey(key),
+    );
+    return Uint8List.fromList(mac.bytes);
+  }
+
+  static bool _constantTimeEquals(List<int> a, List<int> b) {
+    if (a.length != b.length) return false;
+    var diff = 0;
+    for (var i = 0; i < a.length; i++) {
+      diff |= a[i] ^ b[i];
+    }
+    return diff == 0;
+  }
+}

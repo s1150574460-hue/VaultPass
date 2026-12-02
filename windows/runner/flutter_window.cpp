@@ -1,0 +1,704 @@
+#include "flutter_window.h"
+
+#include <flutter_windows.h>
+#include <wtsapi32.h>
+
+#include <algorithm>
+#include <optional>
+
+#include <flutter/standard_method_codec.h>
+
+#include "flutter/generated_plugin_registrant.h"
+#include "resource.h"
+#include "windows_tpm_keystore.h"
+
+#ifndef WDA_EXCLUDEFROMCAPTURE
+#define WDA_EXCLUDEFROMCAPTURE 0x00000011
+#endif
+
+#ifndef MOD_NOREPEAT
+#define MOD_NOREPEAT 0x4000
+#endif
+
+namespace {
+
+constexpr UINT kWmTrayCallback = WM_APP + 101;
+constexpr UINT kWmWakeInstance = WM_APP + 102;
+constexpr UINT kWmIpcQueue = WM_APP + 103;
+constexpr UINT kWmInstallerExit = WM_APP + 104;
+constexpr int kAssistantHotkeyId = 1;
+constexpr UINT_PTR kTrayCmdShowMain = 1001;
+constexpr UINT_PTR kTrayCmdAssistant = 1002;
+constexpr UINT_PTR kTrayCmdLock = 1003;
+constexpr UINT_PTR kTrayCmdExit = 1004;
+
+bool ReadBoolArg(const flutter::EncodableMap* args, const char* key,
+                 bool fallback) {
+  if (!args) return fallback;
+  auto it = args->find(flutter::EncodableValue(key));
+  if (it != args->end()) {
+    if (const auto* b = std::get_if<bool>(&it->second)) {
+      return *b;
+    }
+  }
+  return fallback;
+}
+
+std::string ReadStringArg(const flutter::EncodableMap* args, const char* key) {
+  if (!args) return "";
+  auto it = args->find(flutter::EncodableValue(key));
+  if (it != args->end()) {
+    if (const auto* s = std::get_if<std::string>(&it->second)) {
+      return *s;
+    }
+  }
+  return "";
+}
+
+}  // namespace
+
+FlutterWindow::FlutterWindow(const flutter::DartProject& project)
+    : project_(project) {}
+
+FlutterWindow::~FlutterWindow() {}
+
+void FlutterWindow::ApplyScreenCaptureProtection(bool enabled) {
+  HWND hwnd = GetHandle();
+  if (!hwnd) return;
+  if (enabled) {
+    if (!::SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)) {
+      ::SetWindowDisplayAffinity(hwnd, WDA_MONITOR);
+    }
+  } else {
+    ::SetWindowDisplayAffinity(hwnd, WDA_NONE);
+  }
+}
+
+void FlutterWindow::InitSystemTray() {
+  HWND hwnd = GetHandle();
+  if (!hwnd || tray_added_) return;
+
+  ZeroMemory(&tray_icon_, sizeof(tray_icon_));
+  tray_icon_.cbSize = sizeof(NOTIFYICONDATAW);
+  tray_icon_.hWnd = hwnd;
+  tray_icon_.uID = 1;
+  tray_icon_.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+  tray_icon_.uCallbackMessage = kWmTrayCallback;
+  tray_icon_.hIcon =
+      ::LoadIconW(::GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON));
+  wcscpy_s(tray_icon_.szTip, L"VaultPass");
+  tray_added_ = ::Shell_NotifyIconW(NIM_ADD, &tray_icon_) != FALSE;
+}
+
+void FlutterWindow::RemoveSystemTray() {
+  if (!tray_added_) return;
+  ::Shell_NotifyIconW(NIM_DELETE, &tray_icon_);
+  tray_added_ = false;
+}
+
+void FlutterWindow::ShowTrayMenu() {
+  HWND hwnd = GetHandle();
+  if (!hwnd) return;
+
+  HMENU menu = ::CreatePopupMenu();
+  if (!menu) return;
+
+  ::AppendMenuW(menu, MF_STRING, kTrayCmdShowMain,
+                L"\u6253\u5F00 VaultPass \u4E3B\u7A97\u53E3");
+  ::AppendMenuW(
+      menu, MF_STRING, kTrayCmdAssistant,
+      L"\u60AC\u6D6E\u5FEB\u6377\u52A9\u624B (Ctrl+Alt+V)");
+  ::AppendMenuW(menu, MF_STRING, kTrayCmdLock,
+                L"\u7ACB\u5373\u9501\u5B9A\u4FDD\u9669\u5E93");
+  ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  ::AppendMenuW(menu, MF_STRING, kTrayCmdExit, L"\u9000\u51FA VaultPass");
+
+  POINT pt{};
+  ::GetCursorPos(&pt);
+  ::SetForegroundWindow(hwnd);
+  const UINT cmd = ::TrackPopupMenu(
+      menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, pt.x, pt.y, 0, hwnd,
+      nullptr);
+  ::PostMessageW(hwnd, WM_NULL, 0, 0);
+  ::DestroyMenu(menu);
+
+  switch (cmd) {
+    case kTrayCmdShowMain:
+      ShowMainWindow();
+      break;
+    case kTrayCmdAssistant:
+      SetAssistantMode(true, false);
+      break;
+    case kTrayCmdLock:
+      if (windows_channel_) {
+        windows_channel_->InvokeMethod("onTrayLockRequested", nullptr);
+      }
+      break;
+    case kTrayCmdExit:
+      allow_real_close_ = true;
+      ::PostMessageW(hwnd, WM_CLOSE, 0, 0);
+      break;
+  }
+}
+
+bool FlutterWindow::SetAssistantHotkeyEnabled(bool enabled) {
+  HWND hwnd = GetHandle();
+  if (!hwnd) return false;
+  if (enabled) {
+    if (hotkey_registered_) return true;
+    hotkey_registered_ =
+        ::RegisterHotKey(hwnd, kAssistantHotkeyId,
+                         MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'V') != FALSE;
+    return hotkey_registered_;
+  }
+  if (hotkey_registered_) {
+    ::UnregisterHotKey(hwnd, kAssistantHotkeyId);
+    hotkey_registered_ = false;
+  }
+  return true;
+}
+
+void FlutterWindow::NotifyWindowVisibility(bool visible) {
+  if (window_visible_ == visible) return;
+  window_visible_ = visible;
+  if (windows_channel_) {
+    windows_channel_->InvokeMethod(
+        "onWindowVisibilityChanged",
+        std::make_unique<flutter::EncodableValue>(visible));
+  }
+}
+
+void FlutterWindow::TrimWorkingSet() {
+  ::SetProcessWorkingSetSize(::GetCurrentProcess(), static_cast<SIZE_T>(-1),
+                             static_cast<SIZE_T>(-1));
+}
+
+void FlutterWindow::SaveNormalPlacement() {
+  HWND hwnd = GetHandle();
+  if (!hwnd || window_in_assistant_bounds_) return;
+  WINDOWPLACEMENT wp{};
+  wp.length = sizeof(WINDOWPLACEMENT);
+  if (::GetWindowPlacement(hwnd, &wp)) {
+    if (wp.showCmd == SW_HIDE) {
+      wp.showCmd = SW_SHOWNORMAL;
+    }
+    normal_placement_ = wp;
+    has_saved_placement_ = true;
+  }
+}
+
+void FlutterWindow::RestoreNormalPlacement() {
+  HWND hwnd = GetHandle();
+  if (!hwnd) return;
+  ::SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+  if (has_saved_placement_) {
+    WINDOWPLACEMENT wp = normal_placement_;
+    if (wp.showCmd == SW_HIDE) {
+      wp.showCmd = SW_SHOWNORMAL;
+    }
+    ::SetWindowPlacement(hwnd, &wp);
+  }
+  window_in_assistant_bounds_ = false;
+}
+
+HWND FlutterWindow::GetImeTargetWindow() {
+  if (flutter_controller_ && flutter_controller_->view()) {
+    HWND child = flutter_controller_->view()->GetNativeWindow();
+    if (child) return child;
+  }
+  return GetHandle();
+}
+
+void FlutterWindow::PushEnglishImeMode() {
+  HWND ime_hwnd = GetImeTargetWindow();
+  SavedImeState saved{};
+  if (ime_hwnd) {
+    HIMC himc = ::ImmGetContext(ime_hwnd);
+    if (himc) {
+      saved.valid = true;
+      saved.open = ::ImmGetOpenStatus(himc) != FALSE;
+      saved.has_conversion =
+          ::ImmGetConversionStatus(himc, &saved.conversion, &saved.sentence) !=
+          FALSE;
+      if (saved.has_conversion) {
+        const DWORD english_conv =
+            saved.conversion &
+            ~static_cast<DWORD>(IME_CMODE_NATIVE | IME_CMODE_FULLSHAPE);
+        ::ImmSetConversionStatus(himc, english_conv, saved.sentence);
+      }
+      ::ImmSetOpenStatus(himc, FALSE);
+      ::ImmReleaseContext(ime_hwnd, himc);
+    }
+  }
+  ime_stack_.push_back(saved);
+}
+
+void FlutterWindow::PopImeMode() {
+  if (ime_stack_.empty()) return;
+  const SavedImeState saved = ime_stack_.back();
+  ime_stack_.pop_back();
+  if (!saved.valid) return;
+
+  HWND ime_hwnd = GetImeTargetWindow();
+  if (!ime_hwnd) return;
+  HIMC himc = ::ImmGetContext(ime_hwnd);
+  if (!himc) return;
+  ::ImmSetOpenStatus(himc, saved.open ? TRUE : FALSE);
+  if (saved.has_conversion) {
+    ::ImmSetConversionStatus(himc, saved.conversion, saved.sentence);
+  }
+  ::ImmReleaseContext(ime_hwnd, himc);
+}
+
+void FlutterWindow::SetAssistantMode(bool active, bool hide_if_inactive) {
+  HWND hwnd = GetHandle();
+  if (!hwnd) return;
+
+  if (active) {
+    if (!window_in_assistant_bounds_) {
+      SaveNormalPlacement();
+    }
+    if (::IsZoomed(hwnd) || ::IsIconic(hwnd)) {
+      ::ShowWindow(hwnd, SW_RESTORE);
+    }
+
+    int x = 0;
+    int y = 0;
+    int width = 420;
+    int height = 560;
+    if (has_assistant_rect_) {
+      HMONITOR monitor =
+          ::MonitorFromRect(&assistant_rect_, MONITOR_DEFAULTTONEAREST);
+      MONITORINFO mi{};
+      mi.cbSize = sizeof(MONITORINFO);
+      ::GetMonitorInfoW(monitor, &mi);
+      const int work_w = mi.rcWork.right - mi.rcWork.left;
+      const int work_h = mi.rcWork.bottom - mi.rcWork.top;
+      width = std::max(
+          300, std::min(work_w - 16,
+                        static_cast<int>(assistant_rect_.right -
+                                         assistant_rect_.left)));
+      height = std::max(
+          360, std::min(work_h - 16,
+                        static_cast<int>(assistant_rect_.bottom -
+                                         assistant_rect_.top)));
+      x = std::clamp(static_cast<int>(assistant_rect_.left),
+                     static_cast<int>(mi.rcWork.left),
+                     static_cast<int>(mi.rcWork.right) - width);
+      y = std::clamp(static_cast<int>(assistant_rect_.top),
+                     static_cast<int>(mi.rcWork.top),
+                     static_cast<int>(mi.rcWork.bottom) - height);
+    } else {
+      HMONITOR monitor = ::MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+      MONITORINFO mi{};
+      mi.cbSize = sizeof(MONITORINFO);
+      ::GetMonitorInfoW(monitor, &mi);
+      const UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
+      const double scale = dpi > 0 ? static_cast<double>(dpi) / 96.0 : 1.0;
+
+      const int work_w = mi.rcWork.right - mi.rcWork.left;
+      const int work_h = mi.rcWork.bottom - mi.rcWork.top;
+      width = std::min(work_w - 16, static_cast<int>(420.0 * scale));
+      height = std::min(work_h - 16, static_cast<int>(560.0 * scale));
+      const int margin = static_cast<int>(18.0 * scale);
+      x = std::max(mi.rcWork.left, mi.rcWork.right - width - margin);
+      y = std::max(mi.rcWork.top, mi.rcWork.top + margin);
+    }
+
+    ::SetWindowPos(hwnd, HWND_TOPMOST, x, y, width, height, SWP_SHOWWINDOW);
+    ::ShowWindow(hwnd, SW_SHOW);
+    ::SetForegroundWindow(hwnd);
+    in_assistant_mode_ = true;
+    window_in_assistant_bounds_ = true;
+    NotifyWindowVisibility(true);
+
+    if (windows_channel_) {
+      windows_channel_->InvokeMethod(
+          "onAssistantModeChanged",
+          std::make_unique<flutter::EncodableValue>(true));
+    }
+    return;
+  }
+
+  if (window_in_assistant_bounds_) {
+    RECT rc{};
+    if (::GetWindowRect(hwnd, &rc)) {
+      assistant_rect_ = rc;
+      has_assistant_rect_ = true;
+    }
+  }
+
+  in_assistant_mode_ = false;
+  ::SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+
+  if (hide_if_inactive) {
+    ::ShowWindow(hwnd, SW_HIDE);
+    NotifyWindowVisibility(false);
+    TrimWorkingSet();
+  } else {
+    RestoreNormalPlacement();
+    ::ShowWindow(hwnd, SW_SHOW);
+    ::SetForegroundWindow(hwnd);
+    NotifyWindowVisibility(true);
+  }
+
+  if (windows_channel_) {
+    windows_channel_->InvokeMethod(
+        "onAssistantModeChanged",
+        std::make_unique<flutter::EncodableValue>(false));
+  }
+}
+
+void FlutterWindow::ToggleAssistantMode() {
+  HWND hwnd = GetHandle();
+  if (!hwnd) return;
+  if (in_assistant_mode_ && ::IsWindowVisible(hwnd)) {
+    SetAssistantMode(false, true);
+  } else {
+    SetAssistantMode(true, false);
+  }
+}
+
+void FlutterWindow::ShowMainWindow() {
+  HWND hwnd = GetHandle();
+  if (!hwnd) return;
+  if (in_assistant_mode_) {
+    SetAssistantMode(false, false);
+    return;
+  }
+  if (window_in_assistant_bounds_) {
+    RestoreNormalPlacement();
+  }
+  if (::IsIconic(hwnd)) {
+    ::ShowWindow(hwnd, SW_RESTORE);
+  } else {
+    ::ShowWindow(hwnd, SW_SHOW);
+  }
+  ::SetForegroundWindow(hwnd);
+  NotifyWindowVisibility(true);
+}
+
+void FlutterWindow::HideToTray() {
+  HWND hwnd = GetHandle();
+  if (!hwnd) return;
+  if (in_assistant_mode_) {
+    SetAssistantMode(false, true);
+  } else {
+    SaveNormalPlacement();
+    ::ShowWindow(hwnd, SW_HIDE);
+    NotifyWindowVisibility(false);
+    TrimWorkingSet();
+  }
+}
+
+bool FlutterWindow::OnCreate() {
+  if (!Win32Window::OnCreate()) {
+    return false;
+  }
+
+  RECT frame = GetClientArea();
+
+  // The size here must match the window dimensions to avoid unnecessary surface
+  // creation / destruction in the startup path.
+  flutter_controller_ = std::make_unique<flutter::FlutterViewController>(
+      frame.right - frame.left, frame.bottom - frame.top, project_);
+  // Ensure that basic setup of the controller was successful.
+  if (!flutter_controller_->engine() || !flutter_controller_->view()) {
+    return false;
+  }
+  RegisterPlugins(flutter_controller_->engine());
+
+  windows_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(),
+          "com.vaultpass.app/windows_native",
+          &flutter::StandardMethodCodec::GetInstance());
+  windows_channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<flutter::EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
+                 result) {
+        const auto* args =
+            std::get_if<flutter::EncodableMap>(call.arguments());
+
+        if (call.method_name() == "setScreenCaptureProtection") {
+          ApplyScreenCaptureProtection(ReadBoolArg(args, "enabled", true));
+          result->Success();
+        } else if (call.method_name() == "setTrayBehavior") {
+          minimize_to_tray_on_close_ = ReadBoolArg(args, "minimizeToTray", true);
+          result->Success();
+        } else if (call.method_name() == "setAssistantHotkey") {
+          const bool ok =
+              SetAssistantHotkeyEnabled(ReadBoolArg(args, "enabled", true));
+          result->Success(flutter::EncodableValue(ok));
+        } else if (call.method_name() == "setAssistantMode") {
+          const bool active = ReadBoolArg(args, "active", false);
+          const bool hide_if_inactive =
+              ReadBoolArg(args, "hideIfInactive", false);
+          SetAssistantMode(active, hide_if_inactive);
+          result->Success();
+        } else if (call.method_name() == "showMainWindow") {
+          ShowMainWindow();
+          result->Success();
+        } else if (call.method_name() == "hideToTray") {
+          HideToTray();
+          result->Success();
+        } else if (call.method_name() == "pushEnglishImeMode") {
+          PushEnglishImeMode();
+          result->Success();
+        } else if (call.method_name() == "popImeMode") {
+          PopImeMode();
+          result->Success();
+        } else if (call.method_name() == "sendIpcMessage") {
+          int64_t conn_id = 0;
+          if (args) {
+            auto it = args->find(flutter::EncodableValue("connectionId"));
+            if (it != args->end()) {
+              conn_id = it->second.LongValue();
+            }
+          }
+          const std::string payload = ReadStringArg(args, "payload");
+          ipc_pipe_.SendMessageToClient(conn_id, payload);
+          result->Success();
+        } else if (call.method_name() == "hardwareKeyCapability") {
+          const auto cap = VaultPassTpmKeystore::GetHardwareCapability();
+          flutter::EncodableMap reply;
+          reply[flutter::EncodableValue("supported")] =
+              flutter::EncodableValue(cap.supported);
+          reply[flutter::EncodableValue("backing")] =
+              flutter::EncodableValue(cap.backing);
+          result->Success(flutter::EncodableValue(reply));
+        } else if (call.method_name() == "sealDekHardware") {
+          const std::string vault_id = ReadStringArg(args, "vaultId");
+          std::string dek_base64 = ReadStringArg(args, "dekBase64");
+          const auto sealed =
+              VaultPassTpmKeystore::SealDek(vault_id, dek_base64);
+          if (!dek_base64.empty()) {
+            ::SecureZeroMemory(dek_base64.data(), dek_base64.size());
+          }
+          if (sealed.ok) {
+            flutter::EncodableMap reply;
+            reply[flutter::EncodableValue("wrappedBase64")] =
+                flutter::EncodableValue(sealed.wrapped_base64);
+            reply[flutter::EncodableValue("ivBase64")] =
+                flutter::EncodableValue("");
+            reply[flutter::EncodableValue("backing")] =
+                flutter::EncodableValue(sealed.backing);
+            result->Success(flutter::EncodableValue(reply));
+          } else {
+            result->Error(sealed.error_code, sealed.error_message);
+          }
+        } else if (call.method_name() == "unsealDekHardware") {
+          const std::string vault_id = ReadStringArg(args, "vaultId");
+          const std::string wrapped_base64 = ReadStringArg(args, "wrappedBase64");
+          const std::string backing = ReadStringArg(args, "backing");
+          auto unsealed = VaultPassTpmKeystore::UnsealDek(
+              vault_id, wrapped_base64, backing);
+          if (unsealed.ok) {
+            flutter::EncodableMap reply;
+            reply[flutter::EncodableValue("dekBase64")] =
+                flutter::EncodableValue(unsealed.dek_base64);
+            if (!unsealed.dek_base64.empty()) {
+              ::SecureZeroMemory(unsealed.dek_base64.data(),
+                                 unsealed.dek_base64.size());
+            }
+            result->Success(flutter::EncodableValue(reply));
+          } else {
+            result->Error(unsealed.error_code, unsealed.error_message);
+          }
+        } else if (call.method_name() == "deleteHardwareKey") {
+          VaultPassTpmKeystore::DeleteKey(ReadStringArg(args, "vaultId"));
+          result->Success();
+        } else if (call.method_name() == "launchExternalUrl") {
+          const std::string url = ReadStringArg(args, "url");
+          const bool is_http =
+              url.rfind("http://", 0) == 0 || url.rfind("https://", 0) == 0;
+          bool has_unsafe_char = url.empty() || url.size() > 4096;
+          if (!has_unsafe_char) {
+            for (const unsigned char ch : url) {
+              if (ch <= 0x20 || ch == 0x7F) {
+                has_unsafe_char = true;
+                break;
+              }
+            }
+          }
+          if (!is_http || has_unsafe_char) {
+            result->Success(flutter::EncodableValue(false));
+          } else {
+            const int wide_len = ::MultiByteToWideChar(
+                CP_UTF8, 0, url.c_str(), -1, nullptr, 0);
+            if (wide_len <= 1) {
+              result->Success(flutter::EncodableValue(false));
+            } else {
+              std::wstring url_wide(static_cast<size_t>(wide_len), L'\0');
+              ::MultiByteToWideChar(
+                  CP_UTF8, 0, url.c_str(), -1, url_wide.data(), wide_len);
+              HINSTANCE exec_res = ::ShellExecuteW(
+                  GetHandle(), L"open", url_wide.c_str(), nullptr, nullptr,
+                  SW_SHOWNORMAL);
+              const bool launched =
+                  reinterpret_cast<INT_PTR>(exec_res) > 32;
+              result->Success(flutter::EncodableValue(launched));
+            }
+          }
+        } else {
+          result->NotImplemented();
+        }
+      });
+
+  SetChildContent(flutter_controller_->view()->GetNativeWindow());
+
+  // Enable tray icon, global assistant hotkey, and session lock events.
+  // Screen capture affinity is controlled by Dart settings once loaded so
+  // remote/virtual display adapters are never blacked out unintentionally.
+  taskbar_created_msg_ = ::RegisterWindowMessageW(L"TaskbarCreated");
+  InitSystemTray();
+  SetAssistantHotkeyEnabled(true);
+  ipc_pipe_.Start(GetHandle(), kWmIpcQueue);
+  wts_registered_ =
+      ::WTSRegisterSessionNotification(GetHandle(), NOTIFY_FOR_THIS_SESSION) !=
+      FALSE;
+
+  flutter_controller_->engine()->SetNextFrameCallback([&]() {
+    this->Show();
+  });
+
+  // Flutter can complete the first frame before the "show window" callback is
+  // registered. The following call ensures a frame is pending to ensure the
+  // window is shown. It is a no-op if the first frame hasn't completed yet.
+  flutter_controller_->ForceRedraw();
+
+  return true;
+}
+
+void FlutterWindow::OnDestroy() {
+  ime_stack_.clear();
+  ipc_pipe_.Stop();
+  SetAssistantHotkeyEnabled(false);
+  RemoveSystemTray();
+  if (wts_registered_) {
+    HWND hwnd = GetHandle();
+    if (hwnd) {
+      ::WTSUnRegisterSessionNotification(hwnd);
+    }
+    wts_registered_ = false;
+  }
+  windows_channel_ = nullptr;
+  if (flutter_controller_) {
+    flutter_controller_ = nullptr;
+  }
+
+  Win32Window::OnDestroy();
+}
+
+LRESULT
+FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
+                              WPARAM const wparam,
+                              LPARAM const lparam) noexcept {
+  // Give Flutter, including plugins, an opportunity to handle window messages.
+  if (flutter_controller_) {
+    std::optional<LRESULT> result =
+        flutter_controller_->HandleTopLevelWindowProc(hwnd, message, wparam,
+                                                      lparam);
+    if (result) {
+      return *result;
+    }
+  }
+
+  if (taskbar_created_msg_ != 0 && message == taskbar_created_msg_) {
+    tray_added_ = false;
+    InitSystemTray();
+    return 0;
+  }
+
+  switch (message) {
+    case WM_CLOSE:
+      if (minimize_to_tray_on_close_ && !allow_real_close_) {
+        HideToTray();
+        return 0;
+      }
+      break;
+    case WM_SIZE:
+      if (wparam == SIZE_MINIMIZED) {
+        NotifyWindowVisibility(false);
+        TrimWorkingSet();
+      } else if ((wparam == SIZE_RESTORED || wparam == SIZE_MAXIMIZED) &&
+                 ::IsWindowVisible(hwnd)) {
+        NotifyWindowVisibility(true);
+      }
+      break;
+    case WM_HOTKEY:
+      if (static_cast<int>(wparam) == kAssistantHotkeyId) {
+        ToggleAssistantMode();
+        return 0;
+      }
+      break;
+    case kWmWakeInstance:
+      ShowMainWindow();
+      return 0;
+    case kWmInstallerExit:
+      allow_real_close_ = true;
+      ::PostMessageW(hwnd, WM_CLOSE, 0, 0);
+      return 0;
+    case WM_QUERYENDSESSION:
+      return TRUE;
+    case WM_ENDSESSION:
+      if (wparam != FALSE) {
+        allow_real_close_ = true;
+        ::DestroyWindow(hwnd);
+      }
+      return 0;
+    case kWmIpcQueue: {
+      const auto events = ipc_pipe_.DrainEvents();
+      if (windows_channel_) {
+        for (const auto& ev : events) {
+          if (ev.disconnected) {
+            windows_channel_->InvokeMethod(
+                "onIpcDisconnected",
+                std::make_unique<flutter::EncodableValue>(ev.connection_id));
+          } else {
+            flutter::EncodableMap m;
+            m[flutter::EncodableValue("connectionId")] =
+                flutter::EncodableValue(ev.connection_id);
+            m[flutter::EncodableValue("payload")] =
+                flutter::EncodableValue(ev.payload);
+            windows_channel_->InvokeMethod(
+                "onIpcMessage",
+                std::make_unique<flutter::EncodableValue>(m));
+          }
+        }
+      }
+      return 0;
+    }
+    case kWmTrayCallback:
+      switch (lparam) {
+        case WM_LBUTTONUP:
+        case WM_LBUTTONDBLCLK:
+          ShowMainWindow();
+          return 0;
+        case WM_RBUTTONUP:
+        case WM_CONTEXTMENU:
+          ShowTrayMenu();
+          return 0;
+      }
+      break;
+    case WM_FONTCHANGE:
+      flutter_controller_->engine()->ReloadSystemFonts();
+      break;
+    case WM_WTSSESSION_CHANGE:
+      if (windows_channel_ &&
+          (wparam == WTS_SESSION_LOCK || wparam == WTS_CONSOLE_DISCONNECT ||
+           wparam == WTS_REMOTE_DISCONNECT)) {
+        windows_channel_->InvokeMethod("onSystemSessionLocked", nullptr);
+      }
+      break;
+    case WM_POWERBROADCAST:
+      if (windows_channel_ && wparam == PBT_APMSUSPEND) {
+        windows_channel_->InvokeMethod("onSystemSuspend", nullptr);
+      }
+      break;
+  }
+
+  return Win32Window::MessageHandler(hwnd, message, wparam, lparam);
+}

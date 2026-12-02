@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>VaultPass 浏览器助手</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header class="header">
+    <div class="brand">
+      <div class="logo">V</div>
+      <div>
+        <div class="title">VaultPass 助手</div>
+        <div id="siteHost" class="subtitle">正在读取当前站点…</div>
+      </div>
+    </div>
+    <span id="statusBadge" class="badge badge-neutral">连接中</span>
+  </header>
+
+  <main class="main">
+    <div id="banner" class="banner hidden"></div>
+
+    <!-- 6 位配对码视图 -->
+    <section id="pairSection" class="card hidden">
+      <div class="card-title">首次安全配对验证</div>
+      <p class="card-desc">
+        请在 VaultPass 桌面端弹窗中查看 6 位配对码，并在下方输入以建立端到端加密通道：
+      </p>
+      <div class="pair-row">
+        <input
+          id="pairCodeInput"
+          type="text"
+          inputmode="numeric"
+          maxlength="6"
+          placeholder="6 位数字"
+          autocomplete="one-time-code"
+        />
+        <button id="pairSubmitBtn" class="btn btn-primary">确认配对</button>
+      </div>
+    </section>
+
+    <!-- 凭据列表视图 -->
+    <section id="credentialsSection" class="card hidden">
+      <div class="section-header">
+        <span class="card-title">匹配凭据</span>
+        <button id="refreshBtn" class="btn-link">刷新</button>
+      </div>
+      <div id="credentialsList" class="credentials-list"></div>
+    </section>
+
+    <!-- 快速生成密码 -->
+    <section id="generatorSection" class="card hidden">
+      <div class="section-header">
+        <span class="card-title">快速生成强密码</span>
+        <button id="generateBtn" class="btn-link">生成并复制</button>
+      </div>
+      <div id="generatedPwdBox" class="generated-box hidden">
+        <code id="generatedPwdText"></code>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <button id="reconnectBtn" class="btn btn-secondary">重新连接</button>
+    <button id="unpairBtn" class="btn btn-danger hidden">解除配对</button>
+  </footer>
+
+  <script src="popup.js"></script>
+</body>
+</html>
