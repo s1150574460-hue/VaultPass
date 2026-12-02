@@ -362,6 +362,24 @@ class WebDavSyncService {
 
   final http.Client _client;
 
+  /// Decodes an HTTP response body as UTF-8 regardless of whether the server
+  /// omitted `charset=` in `Content-Type` (otherwise `package:http` falls back
+  /// to Latin-1 and corrupts non-ASCII metadata like Chinese vault names).
+  static String _decodeUtf8Body(http.Response response) {
+    final bytes = response.bodyBytes;
+    if (bytes.isEmpty) return '';
+    String text;
+    try {
+      text = utf8.decode(bytes);
+    } on FormatException {
+      text = response.body;
+    }
+    if (text.startsWith('\uFEFF')) {
+      text = text.substring(1);
+    }
+    return text;
+  }
+
   Future<void> testConnection(WebDavConfig config) async {
     config.validate();
     final uri = Uri.parse('${config._normalizedBaseUrl}/');
@@ -386,10 +404,10 @@ class WebDavSyncService {
       throw WebDavSyncException('WebDAV 连接异常: HTTP ${response.statusCode}');
     }
     // Verify XML response is readable when present
-    if (response.body.trim().isNotEmpty &&
-        response.body.trim().startsWith('<')) {
+    final bodyText = _decodeUtf8Body(response).trim();
+    if (bodyText.isNotEmpty && bodyText.startsWith('<')) {
       try {
-        XmlDocument.parse(response.body);
+        XmlDocument.parse(bodyText);
       } catch (_) {
         // Some servers return HTML or minimal DAV XML; status 2xx/207 is still valid.
       }
@@ -447,7 +465,7 @@ class WebDavSyncService {
       throw WebDavSyncException('扫描远程目录失败: HTTP ${response.statusCode}');
     }
 
-    final body = response.body.trim();
+    final body = _decodeUtf8Body(response).trim();
     if (body.isEmpty) return const [];
 
     final XmlDocument doc;
@@ -572,10 +590,11 @@ class WebDavSyncService {
     if (resp.statusCode == 404) {
       throw WebDavSyncException('远端未找到保险库文件 $cleanId.vpx');
     }
-    if (resp.statusCode != 200 || resp.body.trim().isEmpty) {
+    final body = _decodeUtf8Body(resp);
+    if (resp.statusCode != 200 || body.trim().isEmpty) {
       throw WebDavSyncException('下载远程保险库失败: HTTP ${resp.statusCode}');
     }
-    return resp.body;
+    return body;
   }
 
   /// Restores either a v2 incremental remote vault (`<vaultId>_v2/manifest.json` + `.vpi` + `.vpa`)
@@ -600,11 +619,12 @@ class WebDavSyncService {
       throw WebDavSyncException('WebDAV 认证失败 (${manifestResp.statusCode})');
     }
 
-    if (manifestResp.statusCode == 200 && manifestResp.body.trim().isNotEmpty) {
+    final manifestBody = _decodeUtf8Body(manifestResp);
+    if (manifestResp.statusCode == 200 && manifestBody.trim().isNotEmpty) {
       final RemoteSyncManifest manifest;
       try {
         manifest = RemoteSyncManifest.fromJson(
-          jsonDecode(manifestResp.body) as Map<String, dynamic>,
+          jsonDecode(manifestBody) as Map<String, dynamic>,
         );
       } catch (_) {
         throw WebDavSyncException('远程 manifest.json 解析失败');
@@ -645,13 +665,14 @@ class WebDavSyncService {
                   headers: config.authHeaders(),
                 )
                 .timeout(const Duration(seconds: 20));
-            if (resp.statusCode != 200 || resp.body.trim().isEmpty) {
+            final itemBody = _decodeUtf8Body(resp);
+            if (resp.statusCode != 200 || itemBody.trim().isEmpty) {
               throw WebDavSyncException(
                 '下载条目 $itemId.vpi 失败: HTTP ${resp.statusCode}',
               );
             }
             return _decryptItemEnvelope(
-              resp.body,
+              itemBody,
               vaultId: cleanId,
               expectedItemId: itemId,
               dek: dek,
@@ -901,11 +922,12 @@ class WebDavSyncService {
       var workingLocalData = localData;
       var downloadedCount = 0;
 
-      if (getManifest.statusCode == 200 && getManifest.body.trim().isNotEmpty) {
+      final manifestBodyText = _decodeUtf8Body(getManifest);
+      if (getManifest.statusCode == 200 && manifestBodyText.trim().isNotEmpty) {
         etag = _extractEtag(getManifest.headers);
         try {
           remoteManifest = RemoteSyncManifest.fromJson(
-            jsonDecode(getManifest.body) as Map<String, dynamic>,
+            jsonDecode(manifestBodyText) as Map<String, dynamic>,
           );
         } catch (_) {
           throw WebDavSyncException('远端同步清单 manifest.json 解析失败');
@@ -919,9 +941,10 @@ class WebDavSyncService {
         final legacyGet = await _client
             .get(config.vaultFileUri(vaultId), headers: config.authHeaders())
             .timeout(const Duration(seconds: 20));
-        if (legacyGet.statusCode == 200 && legacyGet.body.trim().isNotEmpty) {
+        final legacyBody = _decodeUtf8Body(legacyGet);
+        if (legacyGet.statusCode == 200 && legacyBody.trim().isNotEmpty) {
           final legacyDecrypted = await VaultCrypto.decryptVaultContainer(
-            legacyGet.body,
+            legacyBody,
             dek: dek,
           );
           if (legacyDecrypted.data.vaultId == vaultId) {
@@ -963,13 +986,14 @@ class WebDavSyncService {
           final resp = await _client
               .get(config.v2ItemUri(vaultId, itemId), headers: config.authHeaders())
               .timeout(const Duration(seconds: 20));
-          if (resp.statusCode != 200 || resp.body.trim().isEmpty) {
+          final itemBody = _decodeUtf8Body(resp);
+          if (resp.statusCode != 200 || itemBody.trim().isEmpty) {
             throw WebDavSyncException(
               '下载增量条目 $itemId.vpi 失败: HTTP ${resp.statusCode}',
             );
           }
           return _decryptItemEnvelope(
-            resp.body,
+            itemBody,
             vaultId: vaultId,
             expectedItemId: itemId,
             dek: dek,
@@ -1026,7 +1050,7 @@ class WebDavSyncService {
                     ...config.authHeaders(),
                     'Content-Type': 'application/json; charset=utf-8',
                   },
-                  body: env,
+                  body: utf8.encode(env),
                 )
                 .timeout(const Duration(seconds: 25));
             if (resp.statusCode < 200 || resp.statusCode >= 300) {
@@ -1179,9 +1203,9 @@ class WebDavSyncService {
         optimisticLockUsed = true;
       }
 
-      final manifestBody = jsonEncode(nextManifest.toJson());
+      final manifestBytes = utf8.encode(jsonEncode(nextManifest.toJson()));
       var putResp = await _client
-          .put(manifestUri, headers: putHeaders, body: manifestBody)
+          .put(manifestUri, headers: putHeaders, body: manifestBytes)
           .timeout(const Duration(seconds: 25));
 
       if (remoteMissing &&
@@ -1196,7 +1220,7 @@ class WebDavSyncService {
                 ...config.authHeaders(),
                 'Content-Type': 'application/json; charset=utf-8',
               },
-              body: manifestBody,
+              body: manifestBytes,
             )
             .timeout(const Duration(seconds: 25));
       }
@@ -1281,10 +1305,11 @@ class WebDavSyncService {
       String? etag;
       var remoteMissing = false;
 
-      if (getResp.statusCode == 200 && getResp.body.trim().isNotEmpty) {
+      final getBody = _decodeUtf8Body(getResp);
+      if (getResp.statusCode == 200 && getBody.trim().isNotEmpty) {
         etag = _extractEtag(getResp.headers);
         final remoteDecrypted = await VaultCrypto.decryptVaultContainer(
-          getResp.body,
+          getBody,
           dek: dek,
         );
         if (remoteDecrypted.data.vaultId != localData.vaultId) {
@@ -1305,10 +1330,12 @@ class WebDavSyncService {
         throw WebDavSyncException('拉取远程保险库失败: HTTP ${getResp.statusCode}');
       }
 
-      final encrypted = await VaultCrypto.encryptVaultContainer(
-        data: mergedData,
-        header: header,
-        dek: dek,
+      final encryptedBytes = utf8.encode(
+        await VaultCrypto.encryptVaultContainer(
+          data: mergedData,
+          header: header,
+          dek: dek,
+        ),
       );
 
       final putHeaders = <String, String>{
@@ -1328,7 +1355,7 @@ class WebDavSyncService {
           .put(
             fileUri,
             headers: putHeaders,
-            body: encrypted,
+            body: encryptedBytes,
           )
           .timeout(const Duration(seconds: 25));
 
@@ -1346,7 +1373,7 @@ class WebDavSyncService {
             .put(
               fileUri,
               headers: fallbackHeaders,
-              body: encrypted,
+              body: encryptedBytes,
             )
             .timeout(const Duration(seconds: 25));
       }

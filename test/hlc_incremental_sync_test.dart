@@ -534,5 +534,179 @@ void main() {
       );
       VaultCrypto.zeroize(keys.dek);
     });
+
+    test(
+        'restoring v2 incremental vault preserves Chinese/Unicode vaultName when server omits charset',
+        () async {
+      const expectedName = '主保险库 · 工作🔑';
+      final tmpDirA = await Directory.systemTemp.createTemp('vp_utf8_v2_a_');
+      final tmpDirB = await Directory.systemTemp.createTemp('vp_utf8_v2_b_');
+      final repoA = VaultRepository(
+        keyStore: _MemKeyStore(),
+        rootDirProvider: () async => tmpDirA,
+      );
+      final repoB = VaultRepository(
+        keyStore: _MemKeyStore(),
+        rootDirProvider: () async => tmpDirB,
+      );
+
+      try {
+        final server = _MemDavServer();
+        final baseClient = server.buildClient();
+        // Simulate real WebDAV servers returning `Content-Type: application/json`
+        // without `; charset=utf-8`, which causes package:http `response.body`
+        // to default to Latin-1.
+        final clientNoCharset = MockClient((req) async {
+          final fwd = http.Request(req.method, req.url)
+            ..headers.addAll(req.headers)
+            ..bodyBytes = req.bodyBytes;
+          final resp = await baseClient.send(fwd);
+          final bodyBytes = await resp.stream.toBytes();
+          final headers = Map<String, String>.from(resp.headers);
+          if (req.method == 'GET') {
+            headers['content-type'] = 'application/json';
+          }
+          return http.Response.bytes(
+            bodyBytes,
+            resp.statusCode,
+            headers: headers,
+          );
+        });
+        final service = WebDavSyncService(client: clientNoCharset);
+
+        final vaultA = await repoA.createVault(
+          name: expectedName,
+          masterPassword: 'Utf8Master#2026',
+        );
+        final vaultId = vaultA.summary.id;
+        final t0 = DateTime.utc(2026, 12, 2, 10, 0);
+        final item = VaultItem(
+          id: 'item-cn-1',
+          vaultId: vaultId,
+          category: ItemCategory.login,
+          title: '微信账号',
+          fields: const [
+            ItemField(
+              id: 'username',
+              label: '用户名',
+              value: 'zhangsan',
+              type: FieldType.text,
+            ),
+          ],
+          createdAt: t0,
+          updatedAt: t0,
+        );
+
+        await service.syncVaultIncremental(
+          localData: VaultData(vaultId: vaultId, items: [item], updatedAt: t0),
+          header: vaultA.header,
+          dek: vaultA.dek,
+          config: davCfg,
+        );
+
+        final bundle = await service.downloadRemoteVaultBundle(
+          config: davCfg,
+          vaultId: vaultId,
+          masterPassword: 'Utf8Master#2026',
+          useIsolate: false,
+        );
+        expect(bundle.fromV2Incremental, isTrue);
+        expect(bundle.header.vaultName, expectedName);
+
+        final restoredB = await repoB.importRestoredRemoteVault(
+          restored: bundle,
+          masterPassword: 'Utf8Master#2026',
+          preserveVaultId: true,
+        );
+        expect(restoredB.header.vaultName, expectedName);
+        expect(restoredB.summary.name, expectedName);
+        expect(restoredB.data.items.single.title, '微信账号');
+
+        VaultCrypto.zeroize(vaultA.dek);
+        VaultCrypto.zeroize(restoredB.dek);
+      } finally {
+        repoA.closeAllStores();
+        repoB.closeAllStores();
+        if (await tmpDirA.exists()) await tmpDirA.delete(recursive: true);
+        if (await tmpDirB.exists()) await tmpDirB.delete(recursive: true);
+      }
+    });
+
+    test(
+        'restoring legacy .vpx vault preserves Chinese vaultName with octet-stream and UTF-8 BOM',
+        () async {
+      const expectedName = '个人密码库';
+      final tmpDirB = await Directory.systemTemp.createTemp('vp_utf8_vpx_b_');
+      final repoB = VaultRepository(
+        keyStore: _MemKeyStore(),
+        rootDirProvider: () async => tmpDirB,
+      );
+
+      try {
+        final keys = await VaultCrypto.createNewVaultKeys(
+          vaultId: 'legacy-cn-vault',
+          vaultName: expectedName,
+          masterPassword: 'LegacyMaster#2026',
+          useIsolate: false,
+          memoryKiB: 4096,
+          iterations: 1,
+        );
+        final t0 = DateTime.utc(2026, 12, 2, 11, 0);
+        final vpxJson = await VaultCrypto.encryptVaultContainer(
+          data: VaultData(
+            vaultId: 'legacy-cn-vault',
+            items: const [],
+            updatedAt: t0,
+          ),
+          header: keys.header,
+          dek: keys.dek,
+        );
+        final bomPrefixedBytes = Uint8List.fromList([
+          0xEF,
+          0xBB,
+          0xBF,
+          ...utf8.encode(vpxJson),
+        ]);
+
+        final client = MockClient((req) async {
+          if (req.method == 'GET' && req.url.path.endsWith('/manifest.json')) {
+            return http.Response('', 404);
+          }
+          if (req.method == 'GET' &&
+              req.url.path.endsWith('/legacy-cn-vault.vpx')) {
+            return http.Response.bytes(
+              bomPrefixedBytes,
+              200,
+              headers: {'content-type': 'application/octet-stream'},
+            );
+          }
+          return http.Response('', 404);
+        });
+
+        final service = WebDavSyncService(client: client);
+        final bundle = await service.downloadRemoteVaultBundle(
+          config: davCfg,
+          vaultId: 'legacy-cn-vault',
+          masterPassword: 'LegacyMaster#2026',
+          useIsolate: false,
+        );
+        expect(bundle.fromV2Incremental, isFalse);
+        expect(bundle.header.vaultName, expectedName);
+
+        final restoredB = await repoB.importRestoredRemoteVault(
+          restored: bundle,
+          masterPassword: 'LegacyMaster#2026',
+          preserveVaultId: true,
+        );
+        expect(restoredB.header.vaultName, expectedName);
+        expect(restoredB.summary.name, expectedName);
+
+        VaultCrypto.zeroize(keys.dek);
+        VaultCrypto.zeroize(restoredB.dek);
+      } finally {
+        repoB.closeAllStores();
+        if (await tmpDirB.exists()) await tmpDirB.delete(recursive: true);
+      }
+    });
   });
 }
