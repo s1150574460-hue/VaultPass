@@ -83,7 +83,6 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
     ref.listen<bool>(
       appWindowVisibleProvider,
       (prev, next) {
-        if (!mounted) return;
         if (next && prev == false) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) _inputFocus.requestFocus();

@@ -323,7 +323,6 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   }
 
   bool _onHardwareKey(KeyEvent event) {
-    if (!mounted) return false;
     if (_desktopEditorDraft != null) return false;
     if (event is! KeyDownEvent) return false;
     if (MediaQuery.sizeOf(context).width < 960) return false;

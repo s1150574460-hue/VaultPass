@@ -28,15 +28,6 @@ class HlcMergeEngine {
     return HlcTimestamp.tryParse(item.fieldHlcs[key]) ?? effectiveItemHlc(item);
   }
 
-  static int compareHlcStrings(String a, String b) {
-    final ha = HlcTimestamp.tryParse(a);
-    final hb = HlcTimestamp.tryParse(b);
-    if (ha != null && hb != null) return ha.compareTo(hb);
-    if (ha != null) return 1;
-    if (hb != null) return -1;
-    return a.compareTo(b);
-  }
-
   /// Stamps [next.itemHlc] and updates [next.fieldHlcs] ONLY for properties/fields
   /// that changed relative to [previous] (or all fields when [previous] is null).
   static VaultItem stampItemChanges({

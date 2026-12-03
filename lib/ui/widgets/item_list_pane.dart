@@ -67,7 +67,6 @@ class _ItemListPaneState extends ConsumerState<ItemListPane> {
   }
 
   bool _onHardwareKey(KeyEvent event) {
-    if (!mounted) return false;
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) return false;
     final key = event.logicalKey;
     if (key != LogicalKeyboardKey.arrowDown &&
