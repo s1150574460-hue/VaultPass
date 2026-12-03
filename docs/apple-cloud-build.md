@@ -21,22 +21,17 @@ git push -u origin main
 
 ---
 
-## 2. 触发云端打包
+## 2. 触发云端打包（仅手动触发）
 
-### 方式 A：手动触发（推荐先用此方式验证）
+> 工作流已配置为**仅手动触发（`workflow_dispatch`）**，推送代码或创建 Release / `v*` 标签不会自动启动苹果云端构建。
+
 1. 打开 GitHub 仓库页面 → **Actions** → 左侧选择 **Build Apple Packages (iOS & macOS)**。
 2. 点击右侧 **Run workflow**：
-   - `target`：选择 `both`（默认同时打 iOS + macOS）、`ios` 或 `macos`。
+   - `target`：选择 `both`（同时打 iOS + macOS）、`ios` 或 `macos`。
+   - `macos_runner`：默认 `macos-15-intel`（Intel 机器池更稳定，也可按需切换 `macos-26-intel` / `macos-15` 等）。
    - `flutter_version`：默认 `3.50.1`（与当前工程一致）。
-   - `create_release`：勾选后会在构建成功时自动生成 Release。
+   - `create_release`：勾选后会在构建成功时自动生成 Release 并附带 `SHA256SUMS-apple.txt`。
 3. 等待构建完成后，在工作流详情页底部 **Artifacts** 中下载 `vaultpass-ios` / `vaultpass-macos`。
-
-### 方式 B：打 Tag 自动发布 Release
-```powershell
-git tag v2.2.0
-git push origin v2.2.0
-```
-推送 `v*` 标签会自动触发云端编译，并将产物与 `SHA256SUMS-apple.txt` 上传至 GitHub Releases。
 
 ---
 
