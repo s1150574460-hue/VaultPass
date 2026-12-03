@@ -41,6 +41,7 @@ class PairedBrowserClient {
         clientName: json['clientName'] as String? ?? 'VaultPass Extension',
         origin: json['origin'] as String? ?? '',
         pairingSecretBase64: json['pairingSecretBase64'] as String? ?? '',
+        // Display-only UI metadata; does not participate in crypto auth or replay checks.
         pairedAt:
             DateTime.tryParse(json['pairedAt'] as String? ?? '')?.toUtc() ??
                 DateTime.now().toUtc(),
@@ -228,6 +229,7 @@ class BrowserIpcServer {
     try {
       msg = jsonDecode(rawJson) as Map<String, dynamic>;
     } catch (_) {
+      // T1 Fail-Closed IPC boundary: reject malformed Named Pipe JSON without crashing loop.
       await _sendJson(connectionId, {
         'type': 'error',
         'code': 'BAD_JSON',
@@ -284,6 +286,7 @@ class BrowserIpcServer {
         throw const FormatException('Invalid X25519 public key length');
       }
     } catch (_) {
+      // T1 Fail-Closed IPC boundary: return explicit key error frame.
       await _sendJson(session.connectionId, {
         'type': 'error',
         'code': 'INVALID_PUBKEY',
@@ -346,6 +349,7 @@ class BrowserIpcServer {
             throw const FormatException('Bad nonce/mac length');
           }
         } catch (_) {
+          // T1 Fail-Closed IPC boundary: return explicit auth format error frame.
           await _sendJson(session.connectionId, {
             'type': 'error',
             'code': 'AUTH_FAILED',
@@ -484,6 +488,7 @@ class BrowserIpcServer {
     try {
       proofBytes = Uint8List.fromList(base64Decode(proofB64));
     } catch (_) {
+      // T1 Fail-Closed IPC boundary: treat invalid Base64 proof as mismatch -> attempt counter.
       proofBytes = null;
     }
 
@@ -607,6 +612,7 @@ class BrowserIpcServer {
         aad: aad,
       );
     } catch (_) {
+      // T1 Fail-Closed IPC boundary: reject invalid ciphertexts/envelopes explicitly.
       await _sendJson(session.connectionId, {
         'type': 'error',
         'code': 'DECRYPT_FAILED',
@@ -620,6 +626,7 @@ class BrowserIpcServer {
     try {
       rpc = jsonDecode(utf8.decode(plainBytes)) as Map<String, dynamic>;
     } catch (_) {
+      // T1 Fail-Closed IPC boundary: return encrypted BAD_RPC error frame.
       await _sendEncrypted(session, {
         'id': '',
         'ok': false,

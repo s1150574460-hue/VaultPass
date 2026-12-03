@@ -24,7 +24,8 @@ class QrImageDecoder {
     img.Image? image;
     try {
       image = img.decodeImage(bytes);
-    } catch (_) {
+    } on Exception {
+      // T7 untrusted image input boundary: malformed image bytes return null cleanly.
       return null;
     }
     if (image == null || image.width <= 0 || image.height <= 0) {
@@ -68,8 +69,8 @@ class QrImageDecoder {
         if (result.text.isNotEmpty) {
           return result.text;
         }
-      } catch (_) {
-        // Try next binarizer / polarity
+      } on Exception {
+        // T7 untrusted image decode: fall through to next binarizer / polarity candidate.
       }
     }
     return null;

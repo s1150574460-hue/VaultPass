@@ -2285,6 +2285,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     List<VaultItem>? upsertItems,
     List<String>? deleteItemIds,
   }) async {
+    // Pre-await lock check: avoid opening/writing SQLCipher using a DEK zeroized by auto-lock.
     if (state.phase != VaultScreenPhase.unlocked ||
         !state.unlockedVaults.containsKey(nextVault.summary.id)) {
       return;
@@ -2304,6 +2305,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     } else {
       await _repo.saveUnlockedVault(nextVault);
     }
+    // Post-await lock check: auto-lock may have locked & cleared memory during the async write.
     if (state.phase != VaultScreenPhase.unlocked ||
         !state.unlockedVaults.containsKey(nextVault.summary.id)) {
       return;
