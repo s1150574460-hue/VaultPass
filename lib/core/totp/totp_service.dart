@@ -5,6 +5,7 @@ import 'package:cryptography/cryptography.dart';
 
 import '../crypto/native_crypto.dart';
 import '../crypto/vault_crypto.dart';
+import '../diagnostics/app_diagnostics.dart';
 
 enum TotpAlgorithm { sha1, sha256, sha512 }
 
@@ -65,9 +66,18 @@ class TotpConfig {
       final secret = uri.queryParameters['secret'] ?? '';
       if (secret.trim().isEmpty) return null;
 
-      final pathLabel = uri.pathSegments.isNotEmpty
-          ? Uri.decodeComponent(uri.pathSegments.first)
-          : '';
+      final String pathLabel;
+      if (uri.pathSegments.isNotEmpty) {
+        try {
+          pathLabel = Uri.decodeComponent(uri.pathSegments.first);
+        } on ArgumentError {
+          return null;
+        } on FormatException {
+          return null;
+        }
+      } else {
+        pathLabel = '';
+      }
       var issuer = uri.queryParameters['issuer'] ?? '';
       var account = pathLabel;
       if (pathLabel.contains(':')) {
@@ -76,17 +86,46 @@ class TotpConfig {
         account = pathLabel.substring(idx + 1).trim();
       }
 
-      final digits =
-          int.tryParse(uri.queryParameters['digits'] ?? '') ?? 6;
-      final period =
-          int.tryParse(uri.queryParameters['period'] ?? '') ?? 30;
-      final algoRaw =
-          (uri.queryParameters['algorithm'] ?? 'SHA1').toUpperCase();
-      final algorithm = switch (algoRaw) {
-        'SHA256' => TotpAlgorithm.sha256,
-        'SHA512' => TotpAlgorithm.sha512,
-        _ => TotpAlgorithm.sha1,
-      };
+      final digitsParam = uri.queryParameters['digits']?.trim();
+      final int digits;
+      if (digitsParam == null || digitsParam.isEmpty) {
+        digits = 6;
+      } else {
+        final parsedDigits = int.tryParse(digitsParam);
+        if (parsedDigits == null || parsedDigits < 6 || parsedDigits > 8) {
+          return null;
+        }
+        digits = parsedDigits;
+      }
+
+      final periodParam = uri.queryParameters['period']?.trim();
+      final int period;
+      if (periodParam == null || periodParam.isEmpty) {
+        period = 30;
+      } else {
+        final parsedPeriod = int.tryParse(periodParam);
+        if (parsedPeriod == null || parsedPeriod <= 0) {
+          return null;
+        }
+        period = parsedPeriod;
+      }
+
+      final algoParam = uri.queryParameters['algorithm']?.trim();
+      final TotpAlgorithm algorithm;
+      if (algoParam == null || algoParam.isEmpty) {
+        algorithm = TotpAlgorithm.sha1;
+      } else {
+        switch (algoParam.toUpperCase()) {
+          case 'SHA1':
+            algorithm = TotpAlgorithm.sha1;
+          case 'SHA256':
+            algorithm = TotpAlgorithm.sha256;
+          case 'SHA512':
+            algorithm = TotpAlgorithm.sha512;
+          default:
+            return null;
+        }
+      }
 
       final normalized = normalizeBase32(secret);
       if (!_isValidBase32(normalized)) return null;
@@ -95,8 +134,8 @@ class TotpConfig {
         secret: normalized,
         issuer: issuer,
         account: account,
-        digits: digits.clamp(6, 8),
-        period: period <= 0 ? 30 : period,
+        digits: digits,
+        period: period,
         algorithm: algorithm,
       );
     }
@@ -289,7 +328,12 @@ class TotpService {
           rawData.trim().replaceAll(' ', '+').replaceAll('-', '+').replaceAll('_', '/');
       normalized = base64.normalize(normalized);
       bytes = Uint8List.fromList(base64Decode(normalized));
-    } catch (_) {
+    } on FormatException catch (e) {
+      AppDiagnostics.record(
+        'totp.migration',
+        'Invalid Base64 in migration URI',
+        error: e,
+      );
       return null;
     }
 
@@ -321,7 +365,19 @@ class TotpService {
         isMigrationBatch: true,
         skippedHotpCount: skippedHotp,
       );
-    } catch (_) {
+    } on FormatException catch (e) {
+      AppDiagnostics.record(
+        'totp.migration',
+        'Malformed protobuf in migration URI',
+        error: e,
+      );
+      return null;
+    } on RangeError catch (e) {
+      AppDiagnostics.record(
+        'totp.migration',
+        'Malformed protobuf length in migration URI',
+        error: e,
+      );
       return null;
     }
   }

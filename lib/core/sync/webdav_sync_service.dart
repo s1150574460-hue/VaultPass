@@ -11,6 +11,7 @@ import '../diagnostics/app_diagnostics.dart';
 import '../models/vault_models.dart';
 import '../storage/attachment_store.dart';
 import '../utils/text_encoding_repair.dart';
+import 'hlc.dart';
 import 'hlc_merge.dart';
 
 class WebDavConfig {
@@ -941,6 +942,14 @@ class WebDavSyncService {
       throw WebDavSyncException('增量条目 $expectedItemId 元数据校验失败');
     }
     final itemHlc = decoded['itemHlc'] as String? ?? '';
+    if (itemHlc.isNotEmpty && HlcTimestamp.tryParse(itemHlc) == null) {
+      AppDiagnostics.record(
+        'webdav.vpi',
+        'Malformed envelope itemHlc in .vpi',
+        level: AppDiagnosticLevel.warning,
+      );
+      throw WebDavSyncException('增量条目 $expectedItemId HLC 时间戳格式损坏');
+    }
     final EncryptedBlob blob;
     try {
       blob = EncryptedBlob.fromJson(decoded['blob'] as Map<String, dynamic>);
@@ -970,6 +979,7 @@ class WebDavSyncService {
       if (item.id != expectedItemId || item.vaultId != vaultId) {
         throw WebDavSyncException('增量条目 $expectedItemId 内部身份不匹配');
       }
+      HlcMergeEngine.validateItemHlcs(item);
       return item;
     } on FormatException catch (e) {
       AppDiagnostics.record(

@@ -3,6 +3,8 @@ import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../diagnostics/app_diagnostics.dart';
+
 typedef _AbiVersionNative = Uint32 Function();
 typedef _AbiVersionDart = int Function();
 
@@ -152,9 +154,11 @@ class NativeCrypto {
   static const int errAuthFailed = -3;
   static const int errCryptoFailed = -4;
 
+  static String? _loadFailureReason;
   static final _NativeBindings? _bindings = _loadBindings();
 
   static bool get isAvailable => _bindings != null;
+  static String? get loadFailureReason => _loadFailureReason;
 
   static _NativeBindings? _loadBindings() {
     final DynamicLibrary? lib = _openPlatformLibrary();
@@ -164,9 +168,19 @@ class NativeCrypto {
       final abiFn = lib.lookupFunction<_AbiVersionNative, _AbiVersionDart>(
         'vp_crypto_abi_version',
       );
-      if (abiFn() != expectedAbiVersion) return null;
+      final actualAbi = abiFn();
+      if (actualAbi != expectedAbiVersion) {
+        _loadFailureReason =
+            'Native crypto ABI mismatch (expected $expectedAbiVersion, got $actualAbi)';
+        AppDiagnostics.record(
+          'crypto.native',
+          _loadFailureReason!,
+          level: AppDiagnosticLevel.error,
+        );
+        return null;
+      }
 
-      return _NativeBindings(
+      final bindings = _NativeBindings(
         alloc: lib.lookupFunction<_VpAllocNative, _VpAllocDart>('vp_alloc'),
         freeZeroize:
             lib.lookupFunction<_VpFreeZeroizeNative, _VpFreeZeroizeDart>(
@@ -192,32 +206,44 @@ class NativeCrypto {
           'vp_zxcvbn_evaluate',
         ),
       );
-    } catch (_) {
+      _loadFailureReason = null;
+      return bindings;
+    } on ArgumentError catch (e) {
+      _loadFailureReason = 'Native crypto symbol lookup failed: $e';
+      AppDiagnostics.record(
+        'crypto.native',
+        'Native crypto symbol lookup failed',
+        error: e,
+        level: AppDiagnosticLevel.error,
+      );
       return null;
     }
   }
 
   static DynamicLibrary? _openPlatformLibrary() {
+    final errors = <String>[];
     if (Platform.isAndroid) {
       try {
         return DynamicLibrary.open('libvaultpass_crypto.so');
-      } catch (_) {
-        return null;
+      } on ArgumentError catch (e) {
+        errors.add('libvaultpass_crypto.so: $e');
       }
-    }
-    if (Platform.isIOS) {
+    } else if (Platform.isIOS) {
       try {
         return DynamicLibrary.open('VaultPassCrypto.framework/VaultPassCrypto');
-      } catch (_) {}
+      } on ArgumentError catch (e) {
+        errors.add('VaultPassCrypto.framework: $e');
+      }
       try {
         final proc = DynamicLibrary.process();
         if (proc.providesSymbol('vp_crypto_abi_version')) {
           return proc;
         }
-      } catch (_) {}
-      return null;
-    }
-    if (Platform.isMacOS) {
+        errors.add('process: vp_crypto_abi_version symbol not found');
+      } on ArgumentError catch (e) {
+        errors.add('process: $e');
+      }
+    } else if (Platform.isMacOS) {
       final sep = Platform.pathSeparator;
       final exeDir = File(Platform.resolvedExecutable).parent.path;
       final candidates = <String>[
@@ -233,11 +259,13 @@ class NativeCrypto {
           if (!isFilePath || File(path).existsSync()) {
             return DynamicLibrary.open(path);
           }
-        } catch (_) {}
+        } on ArgumentError catch (e) {
+          errors.add('$path: $e');
+        } on FileSystemException catch (e) {
+          errors.add('$path: $e');
+        }
       }
-      return null;
-    }
-    if (Platform.isWindows) {
+    } else if (Platform.isWindows) {
       final sep = Platform.pathSeparator;
       final exeDir = File(Platform.resolvedExecutable).parent.path;
       final candidates = <String>[
@@ -250,10 +278,32 @@ class NativeCrypto {
           if (path == 'vaultpass_crypto.dll' || File(path).existsSync()) {
             return DynamicLibrary.open(path);
           }
-        } catch (_) {}
+        } on ArgumentError catch (e) {
+          errors.add('$path: $e');
+        } on FileSystemException catch (e) {
+          errors.add('$path: $e');
+        }
       }
     }
+    _loadFailureReason = errors.isEmpty
+        ? 'Native crypto library not found for ${Platform.operatingSystem}'
+        : errors.join('; ');
+    AppDiagnostics.record(
+      'crypto.native',
+      'Native crypto library unavailable; falling back to pure Dart',
+      error: _loadFailureReason,
+      level: AppDiagnosticLevel.warning,
+    );
     return null;
+  }
+
+  static Pointer<Uint8> _allocBytes(_NativeBindings b, int length) {
+    if (length <= 0) return nullptr;
+    final ptr = b.alloc(length);
+    if (ptr == nullptr) {
+      throw StateError('Native crypto allocation failed ($length B)');
+    }
+    return ptr;
   }
 
   static Pointer<Uint8> _allocCopy(
@@ -261,10 +311,7 @@ class NativeCrypto {
     Uint8List? bytes,
   ) {
     if (bytes == null || bytes.isEmpty) return nullptr;
-    final ptr = b.alloc(bytes.length);
-    if (ptr == nullptr) {
-      throw StateError('Native crypto allocation failed (${bytes.length} B)');
-    }
+    final ptr = _allocBytes(b, bytes.length);
     ptr.asTypedList(bytes.length).setAll(0, bytes);
     return ptr;
   }
@@ -286,8 +333,7 @@ class NativeCrypto {
     try {
       pwdPtr = _allocCopy(b, passwordBytes);
       saltPtr = _allocCopy(b, saltBytes);
-      outPtr = b.alloc(hashLength);
-      if (outPtr == nullptr) return null;
+      outPtr = _allocBytes(b, hashLength);
 
       final rc = b.deriveKek(
         pwdPtr,
@@ -332,8 +378,8 @@ class NativeCrypto {
       noncePtr = _allocCopy(b, nonce);
       aadPtr = _allocCopy(b, aadBytes);
       plainPtr = _allocCopy(b, plaintext);
-      cipherPtr = plaintext.isEmpty ? nullptr : b.alloc(plaintext.length);
-      tagPtr = b.alloc(16);
+      cipherPtr = _allocBytes(b, plaintext.length);
+      tagPtr = _allocBytes(b, 16);
 
       final rc = b.aesEncrypt(
         keyPtr,
@@ -389,7 +435,7 @@ class NativeCrypto {
       aadPtr = _allocCopy(b, aadBytes);
       cipherPtr = _allocCopy(b, ciphertext);
       tagPtr = _allocCopy(b, tag);
-      plainPtr = ciphertext.isEmpty ? nullptr : b.alloc(ciphertext.length);
+      plainPtr = _allocBytes(b, ciphertext.length);
 
       final rc = b.aesDecrypt(
         keyPtr,
@@ -439,7 +485,7 @@ class NativeCrypto {
     Pointer<Uint8> outRaw = nullptr;
     try {
       secretPtr = _allocCopy(b, secretBytes);
-      outRaw = b.alloc(4);
+      outRaw = _allocBytes(b, 4);
       final outCode = outRaw.cast<Uint32>();
       final rc = b.totpGenerate(
         secretPtr,

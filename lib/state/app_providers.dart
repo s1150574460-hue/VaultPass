@@ -2366,7 +2366,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
 
   Future<void> copySensitive(String value) async {
     final seconds = ref.read(settingsProvider).clipboardClearSeconds;
-    await PlatformBridge.copySensitiveToClipboard(
+    final nativeClearScheduled = await PlatformBridge.copySensitiveToClipboard(
       value,
       clearAfterSeconds: seconds,
     );
@@ -2380,7 +2380,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
           timer.cancel();
           _lastCopiedSensitiveValue = null;
           state = state.copyWith(clipboardCountdown: 0);
-          if (!PlatformBridge.isAndroid) {
+          if (!nativeClearScheduled) {
             unawaited(
               PlatformBridge.clearSensitiveClipboardIfMatches(value),
             );
@@ -2458,19 +2458,18 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
               dek: vault.dek,
               reason: '绑定硬件密钥',
             );
-            if (sealed != null) {
-              await _repo.saveHardwareBiometricDek(
-                vault.summary,
-                HardwareKeyEnvelope(
-                  platform: PlatformBridge.isWindows ? 'windows' : 'android',
-                  backing: sealed.backing,
-                  wrappedBase64: sealed.wrappedBase64,
-                  ivBase64: sealed.ivBase64,
-                ),
-              );
-            } else {
-              await _repo.setBiometricEnabled(vault, true);
+            if (sealed == null) {
+              return '硬件密钥绑定不可用';
             }
+            await _repo.saveHardwareBiometricDek(
+              vault.summary,
+              HardwareKeyEnvelope(
+                platform: PlatformBridge.isWindows ? 'windows' : 'android',
+                backing: sealed.backing,
+                wrappedBase64: sealed.wrappedBase64,
+                ivBase64: sealed.ivBase64,
+              ),
+            );
           } on HardwareKeyException catch (e) {
             return e.message;
           }

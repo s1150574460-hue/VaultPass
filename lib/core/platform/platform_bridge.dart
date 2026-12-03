@@ -486,39 +486,82 @@ class PlatformBridge {
     );
   }
 
-  static Future<void> copySensitiveToClipboard(
+  /// Copies sensitive text to the clipboard.
+  /// Returns `true` if the host OS scheduled native timed clearing (Android),
+  /// or `false` if the Dart timer must clear the clipboard.
+  static Future<bool> copySensitiveToClipboard(
     String text, {
     int clearAfterSeconds = 30,
   }) async {
     if (isAndroid) {
       try {
-        await _channel.invokeMethod('copySensitive', {
+        await _channel.invokeMethod<void>('copySensitive', {
           'text': text,
           'clearAfterSeconds': clearAfterSeconds,
         });
-        return;
-      } catch (_) {}
+        return true;
+      } on MissingPluginException catch (e) {
+        AppDiagnostics.record(
+          'platform.clipboard',
+          'Android native copySensitive unavailable; falling back to Flutter clipboard',
+          error: e,
+          level: AppDiagnosticLevel.warning,
+        );
+      } on PlatformException catch (e) {
+        AppDiagnostics.record(
+          'platform.clipboard',
+          'Android native copySensitive failed (${e.code}); falling back to Flutter clipboard',
+          error: e,
+          level: AppDiagnosticLevel.error,
+        );
+      } on FlutterError catch (e) {
+        if (!e.message.contains('Binding has not yet been initialized')) {
+          rethrow;
+        }
+        AppDiagnostics.record(
+          'platform.clipboard',
+          'Android native copySensitive skipped (binding unavailable)',
+          error: e,
+          level: AppDiagnosticLevel.info,
+        );
+      }
     }
     if (isWindows) {
       final ok = await WindowsClipboard.setSensitiveText(text);
-      if (ok) return;
+      if (ok) return false;
     }
     await Clipboard.setData(ClipboardData(text: text));
+    return false;
   }
 
   static Future<void> clearSensitiveClipboardIfMatches(String expected) async {
     if (isAndroid) {
-      await _invokeOrNull<void>(
-        _channel,
-        'copySensitive',
-        arguments: {
+      try {
+        await _channel.invokeMethod<void>('copySensitive', {
           'text': '',
           'clearAfterSeconds': 0,
-        },
-        tag: 'platform.clipboard',
-        platformErrorLevel: AppDiagnosticLevel.error,
-      );
-      return;
+        });
+        return;
+      } on MissingPluginException catch (e) {
+        AppDiagnostics.record(
+          'platform.clipboard',
+          'Android native clipboard clear unavailable; falling back to Flutter clipboard',
+          error: e,
+          level: AppDiagnosticLevel.warning,
+        );
+      } on PlatformException catch (e) {
+        AppDiagnostics.record(
+          'platform.clipboard',
+          'Android native clipboard clear failed (${e.code}); falling back to Flutter clipboard',
+          error: e,
+          level: AppDiagnosticLevel.error,
+        );
+      } on FlutterError catch (e) {
+        if (!e.message.contains('Binding has not yet been initialized')) {
+          rethrow;
+        }
+        return;
+      }
     }
     if (isWindows) {
       final cleared = await WindowsClipboard.clearIfMatches(expected);

@@ -19,13 +19,47 @@ class HlcMergeEngine {
 
   static String fieldKey(String fieldId) => 'field:$fieldId';
 
+  static void validateItemHlcs(VaultItem item) {
+    if (item.itemHlc.isNotEmpty && HlcTimestamp.tryParse(item.itemHlc) == null) {
+      throw FormatException(
+        'Malformed itemHlc for item ${item.id}: ${item.itemHlc}',
+      );
+    }
+    for (final entry in item.fieldHlcs.entries) {
+      if (entry.value.isNotEmpty &&
+          HlcTimestamp.tryParse(entry.value) == null) {
+        throw FormatException(
+          'Malformed fieldHlc for item ${item.id} (${entry.key}): ${entry.value}',
+        );
+      }
+    }
+  }
+
   static HlcTimestamp effectiveItemHlc(VaultItem item) {
-    return HlcTimestamp.tryParse(item.itemHlc) ??
-        HlcTimestamp.fromLegacyDateTime(item.updatedAt);
+    if (item.itemHlc.isEmpty) {
+      return HlcTimestamp.fromLegacyDateTime(item.updatedAt);
+    }
+    final parsed = HlcTimestamp.tryParse(item.itemHlc);
+    if (parsed == null) {
+      throw FormatException(
+        'Malformed itemHlc for item ${item.id}: ${item.itemHlc}',
+      );
+    }
+    return parsed;
   }
 
   static HlcTimestamp effectiveFieldHlc(VaultItem item, String key) {
-    return HlcTimestamp.tryParse(item.fieldHlcs[key]) ?? effectiveItemHlc(item);
+    final raw = item.fieldHlcs[key];
+    if (raw == null || raw.isEmpty) {
+      return effectiveItemHlc(item);
+    }
+    final parsed = HlcTimestamp.tryParse(raw);
+    if (parsed == null) {
+      throw FormatException(
+        'Malformed fieldHlc for item ${item.id} ($key): $raw',
+      );
+    }
+    return parsed;
   }
 
   /// Stamps [next.itemHlc] and updates [next.fieldHlcs] ONLY for properties/fields

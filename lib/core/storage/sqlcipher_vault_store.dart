@@ -175,7 +175,14 @@ class SqlcipherVaultStore {
 
   void verifyHeaderAadHash(String expectedSha256Hex) {
     final stored = getMeta('header_aad_sha256');
-    if (stored != null && stored.isNotEmpty && stored != expectedSha256Hex) {
+    if (stored == null || stored.isEmpty || stored != expectedSha256Hex) {
+      AppDiagnostics.record(
+        'storage.sqlcipher',
+        stored == null || stored.isEmpty
+            ? 'Missing header_aad_sha256 metadata in SQLCipher vault'
+            : 'Header AAD hash mismatch in SQLCipher vault',
+        level: AppDiagnosticLevel.error,
+      );
       throw VaultDecryptionException('保险库头部参数与加密数据库不匹配，可能已被篡改');
     }
   }
