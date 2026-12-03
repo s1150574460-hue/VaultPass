@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'core/diagnostics/app_diagnostics.dart';
 import 'core/ipc/browser_ipc_protocol.dart';
 import 'core/platform/platform_bridge.dart';
 import 'l10n/l10n.dart';
@@ -78,7 +81,16 @@ class _VaultPassAppState extends ConsumerState<VaultPassApp>
       if (_pausedAt != null && autoLockMin > 0) {
         final diff = DateTime.now().difference(_pausedAt!);
         if (diff >= Duration(minutes: autoLockMin)) {
-          ref.read(vaultSessionProvider.notifier).lockAll();
+          unawaited(
+            ref.read(vaultSessionProvider.notifier).lockAll().catchError((Object e) {
+              AppDiagnostics.record(
+                'lifecycle.lock',
+                'Failed to lock vaults after background timeout',
+                error: e,
+                level: AppDiagnosticLevel.error,
+              );
+            }),
+          );
         }
       }
       _pausedAt = null;

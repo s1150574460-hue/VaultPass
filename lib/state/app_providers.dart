@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
 import '../core/crypto/vault_crypto.dart';
+import '../core/diagnostics/app_diagnostics.dart';
 import '../core/import_export/backup_service.dart';
 import '../core/ipc/browser_extension_registrar.dart';
 import '../core/ipc/browser_ipc_protocol.dart';
@@ -196,57 +197,74 @@ class SettingsNotifier extends Notifier<AppSettingsState> {
   static const _kLaunchAtStartup = 'settings_launch_at_startup';
   static const _kRequireMasterOnStart = 'settings_require_master_on_start';
 
+  bool _disposed = false;
+
   @override
   AppSettingsState build() {
-    _load();
+    ref.onDispose(() => _disposed = true);
+    unawaited(_load());
     return AppSettingsState();
   }
 
   Future<void> _load() async {
-    final prefs = await SharedPreferences.getInstance();
-    final themeIdx = prefs.getInt(_kTheme) ?? ThemeMode.system.index;
-    final language = AppLanguage.fromStorageKey(prefs.getString(_kLanguage));
-    final autoLock = prefs.getInt(_kAutoLock) ?? 5;
-    final clipClear = prefs.getInt(_kClipClear) ?? 30;
-    final flagSecure =
-        prefs.getBool(_kFlagSecure) ?? AppSettingsState.defaultFlagSecure;
-    final lockOnSystemLock = prefs.getBool(_kLockOnSystemLock) ?? true;
-    final minimizeToTray = prefs.getBool(_kMinimizeToTray) ?? true;
-    final assistantHotkey = prefs.getBool(_kAssistantHotkey) ?? true;
-    var launchAtStartup = prefs.getBool(_kLaunchAtStartup) ?? false;
-    final requireMasterOnStart = prefs.getBool(_kRequireMasterOnStart) ??
-        AppSettingsState.defaultRequireMasterOnAppStart;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final themeIdx = prefs.getInt(_kTheme) ?? ThemeMode.system.index;
+      final language = AppLanguage.fromStorageKey(prefs.getString(_kLanguage));
+      final autoLock = prefs.getInt(_kAutoLock) ?? 5;
+      final clipClear = prefs.getInt(_kClipClear) ?? 30;
+      final flagSecure =
+          prefs.getBool(_kFlagSecure) ?? AppSettingsState.defaultFlagSecure;
+      final lockOnSystemLock = prefs.getBool(_kLockOnSystemLock) ?? true;
+      final minimizeToTray = prefs.getBool(_kMinimizeToTray) ?? true;
+      final assistantHotkey = prefs.getBool(_kAssistantHotkey) ?? true;
+      var launchAtStartup = prefs.getBool(_kLaunchAtStartup) ?? false;
+      final requireMasterOnStart = prefs.getBool(_kRequireMasterOnStart) ??
+          AppSettingsState.defaultRequireMasterOnAppStart;
 
-    if (PlatformBridge.isWindows) {
-      final osStartup = await PlatformBridge.getWindowsLaunchAtStartup();
-      if (osStartup != null) {
-        if (osStartup != launchAtStartup) {
-          await prefs.setBool(_kLaunchAtStartup, osStartup);
-        }
-        launchAtStartup = osStartup;
-        if (osStartup) {
-          await PlatformBridge.setWindowsLaunchAtStartup(true);
+      if (PlatformBridge.isWindows) {
+        final osStartup = await PlatformBridge.getWindowsLaunchAtStartup();
+        if (osStartup != null) {
+          if (osStartup != launchAtStartup) {
+            await prefs.setBool(_kLaunchAtStartup, osStartup);
+          }
+          launchAtStartup = osStartup;
+          if (osStartup) {
+            await PlatformBridge.setWindowsLaunchAtStartup(true);
+          }
         }
       }
-    }
 
-    state = AppSettingsState(
-      themeMode: ThemeMode.values[themeIdx.clamp(0, ThemeMode.values.length - 1)],
-      language: language,
-      autoLockMinutes: autoLock,
-      clipboardClearSeconds: clipClear,
-      flagSecure: flagSecure,
-      lockOnSystemLock: lockOnSystemLock,
-      minimizeToTrayOnClose: minimizeToTray,
-      enableGlobalAssistantHotkey: assistantHotkey,
-      launchAtStartup: launchAtStartup,
-      requireMasterPasswordOnAppStart: requireMasterOnStart,
-      loaded: true,
-    );
-    await PlatformBridge.setFlagSecure(flagSecure);
-    if (PlatformBridge.isWindows) {
-      await PlatformBridge.setWindowsTrayBehavior(minimizeToTray);
-      await PlatformBridge.setWindowsAssistantHotkey(assistantHotkey);
+      if (_disposed) return;
+      state = AppSettingsState(
+        themeMode:
+            ThemeMode.values[themeIdx.clamp(0, ThemeMode.values.length - 1)],
+        language: language,
+        autoLockMinutes: autoLock,
+        clipboardClearSeconds: clipClear,
+        flagSecure: flagSecure,
+        lockOnSystemLock: lockOnSystemLock,
+        minimizeToTrayOnClose: minimizeToTray,
+        enableGlobalAssistantHotkey: assistantHotkey,
+        launchAtStartup: launchAtStartup,
+        requireMasterPasswordOnAppStart: requireMasterOnStart,
+        loaded: true,
+      );
+      await PlatformBridge.setFlagSecure(flagSecure);
+      if (PlatformBridge.isWindows) {
+        await PlatformBridge.setWindowsTrayBehavior(minimizeToTray);
+        await PlatformBridge.setWindowsAssistantHotkey(assistantHotkey);
+      }
+    } catch (e) {
+      AppDiagnostics.record(
+        'settings.load',
+        'Failed to load app settings',
+        error: e,
+        level: AppDiagnosticLevel.error,
+      );
+      if (!_disposed) {
+        state = state.copyWith(loaded: true);
+      }
     }
   }
 
@@ -971,6 +989,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       (_, _) => recordUserActivity(),
     );
     ref.onDispose(() {
+      _disposed = true;
       _autoLockTimer?.cancel();
       _windowsIdleCheckTimer?.cancel();
       _clipboardTimer?.cancel();
@@ -984,126 +1003,182 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       _autoSyncTimers.clear();
       _lastCopiedSensitiveValue = null;
     });
-    _init();
+    unawaited(_init());
     return const VaultSessionState();
   }
 
+  bool _disposed = false;
+
   VaultRepository get repository => _repo;
 
+  void _triggerLockAll(String reason) {
+    unawaited(
+      lockAll().catchError((Object e) {
+        AppDiagnostics.record(
+          'session.lock',
+          'Failed to lock vaults ($reason)',
+          error: e,
+          level: AppDiagnosticLevel.error,
+        );
+      }),
+    );
+  }
+
   Future<void> _init() async {
-    await _hlcClock.ensurePersistentNodeId();
-    PlatformBridge.setWindowsSystemLockListener(() {
-      if (state.phase == VaultScreenPhase.unlocked &&
-          ref.read(settingsProvider).lockOnSystemLock) {
-        unawaited(lockAll());
-      }
-    });
-    PlatformBridge.setWindowsAssistantModeListener((active) {
-      state = state.copyWith(assistantMode: active);
-      recordUserActivity();
-    });
-    PlatformBridge.setWindowsTrayLockListener(() {
-      if (state.phase == VaultScreenPhase.unlocked) {
-        unawaited(lockAll());
-      }
-    });
-    if (PlatformBridge.isWindows) {
-      final server = BrowserIpcServer(
-        sendRaw: PlatformBridge.sendWindowsIpcMessage,
-        loadPairedClients: _repo.keyStore.listPairedBrowsers,
-        savePairedClients: _repo.keyStore.savePairedBrowsers,
-        isVaultUnlocked: () => state.phase == VaultScreenPhase.unlocked,
-        getActiveItems: () => state.unlockedVaults.values
-            .expand((v) => v.data.items)
-            .where((i) => !i.isDeleted && !i.isArchived)
-            .toList(),
-        onPendingPairingChanged: (pairing) {
-          state = pairing == null
-              ? state.copyWith(clearPendingBrowserPairing: true)
-              : state.copyWith(pendingBrowserPairing: pairing);
-          if (pairing != null) {
-            unawaited(PlatformBridge.showWindowsMainWindow());
-          }
-        },
-        onPairedClientsChanged: (clients) {
-          state = state.copyWith(pairedBrowsers: clients);
-        },
-        onSaveCredentialRequested: ({
-          required String url,
-          required String title,
-          required String username,
-          required String password,
-        }) {
-          final host = BrowserIpcServer.extractHost(url) ?? title;
-          state = state.copyWith(
-            pendingAutofillSave: PendingAutofillSave(
-              username: username,
-              password: password,
-              webDomain: host,
-              packageName: '',
-            ),
-          );
-          unawaited(PlatformBridge.showWindowsMainWindow());
-        },
-      );
-      _ipcServer = server;
-      await server.init();
-      PlatformBridge.setWindowsIpcListeners(
-        onMessage: (cid, payload) =>
-            unawaited(server.handleIncomingMessage(cid, payload)),
-        onDisconnected: (cid) => unawaited(server.handleDisconnected(cid)),
-      );
-    }
-    // Only start the Windows OS idle timer when a vault is actually unlocked.
-    _syncWindowsIdleTimer();
-    PlatformBridge.setPendingAutofillListener((req) {
-      if (req == null) {
-        state = state.copyWith(clearPendingAutofill: true);
-      } else {
-        state = state.copyWith(
-          pendingAutofill: req,
-          searchQuery:
-              req.webDomain.isNotEmpty ? req.webDomain : state.searchQuery,
-        );
-      }
-    });
-    PlatformBridge.setPendingAutofillSaveListener((save) {
-      if (save == null) {
-        state = state.copyWith(clearPendingAutofillSave: true);
-      } else {
-        state = state.copyWith(pendingAutofillSave: save);
-      }
-    });
-    final vaults = await _repo.listVaults();
-    final autofillReq = await PlatformBridge.getPendingAutofillRequest();
-    final autofillSave = await PlatformBridge.getPendingAutofillSave();
-    final bootUnlockedIds = await _bootSession.getUnlockedVaultIdsInCurrentBoot(
-      vaults.map((v) => v.id),
-    );
-    var savedSortOrder = ItemSortOrder.title;
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final savedName = prefs.getString(_kSortOrder);
-      if (savedName != null) {
-        savedSortOrder = ItemSortOrder.values.firstWhere(
-          (o) => o.name == savedName,
-          orElse: () => ItemSortOrder.title,
+      await _hlcClock.ensurePersistentNodeId();
+      PlatformBridge.setWindowsSystemLockListener(() {
+        if (state.phase == VaultScreenPhase.unlocked &&
+            ref.read(settingsProvider).lockOnSystemLock) {
+          _triggerLockAll('system_lock');
+        }
+      });
+      PlatformBridge.setWindowsAssistantModeListener((active) {
+        state = state.copyWith(assistantMode: active);
+        recordUserActivity();
+      });
+      PlatformBridge.setWindowsTrayLockListener(() {
+        if (state.phase == VaultScreenPhase.unlocked) {
+          _triggerLockAll('tray_lock');
+        }
+      });
+      if (PlatformBridge.isWindows) {
+        final server = BrowserIpcServer(
+          sendRaw: PlatformBridge.sendWindowsIpcMessage,
+          loadPairedClients: _repo.keyStore.listPairedBrowsers,
+          savePairedClients: _repo.keyStore.savePairedBrowsers,
+          isVaultUnlocked: () => state.phase == VaultScreenPhase.unlocked,
+          getActiveItems: () => state.unlockedVaults.values
+              .expand((v) => v.data.items)
+              .where((i) => !i.isDeleted && !i.isArchived)
+              .toList(),
+          onPendingPairingChanged: (pairing) {
+            state = pairing == null
+                ? state.copyWith(clearPendingBrowserPairing: true)
+                : state.copyWith(pendingBrowserPairing: pairing);
+            if (pairing != null) {
+              unawaited(PlatformBridge.showWindowsMainWindow());
+            }
+          },
+          onPairedClientsChanged: (clients) {
+            state = state.copyWith(pairedBrowsers: clients);
+          },
+          onSaveCredentialRequested: ({
+            required String url,
+            required String title,
+            required String username,
+            required String password,
+          }) {
+            final host = BrowserIpcServer.extractHost(url) ?? title;
+            state = state.copyWith(
+              pendingAutofillSave: PendingAutofillSave(
+                username: username,
+                password: password,
+                webDomain: host,
+                packageName: '',
+              ),
+            );
+            unawaited(PlatformBridge.showWindowsMainWindow());
+          },
+        );
+        _ipcServer = server;
+        await server.init();
+        PlatformBridge.setWindowsIpcListeners(
+          onMessage: (cid, payload) => unawaited(
+            server.handleIncomingMessage(cid, payload).catchError((Object e) {
+              AppDiagnostics.record(
+                'ipc.server',
+                'Failed handling incoming IPC message',
+                error: e,
+                level: AppDiagnosticLevel.error,
+              );
+            }),
+          ),
+          onDisconnected: (cid) => unawaited(
+            server.handleDisconnected(cid).catchError((Object e) {
+              AppDiagnostics.record(
+                'ipc.server',
+                'Failed handling IPC disconnect',
+                error: e,
+                level: AppDiagnosticLevel.error,
+              );
+            }),
+          ),
         );
       }
-    } catch (_) {}
-    state = state.copyWith(
-      vaults: vaults,
-      selectedVaultId: vaults.isNotEmpty ? vaults.first.id : null,
-      phase: vaults.isEmpty
-          ? VaultScreenPhase.onboarding
-          : VaultScreenPhase.locked,
-      sortOrder: savedSortOrder,
-      pendingAutofill: autofillReq,
-      pendingAutofillSave: autofillSave,
-      searchQuery: autofillReq?.webDomain ?? '',
-      masterUnlockedVaultIdsThisAppRun: const {},
-      masterUnlockedVaultIdsThisOsBoot: bootUnlockedIds,
-    );
+      // Only start the Windows OS idle timer when a vault is actually unlocked.
+      _syncWindowsIdleTimer();
+      PlatformBridge.setPendingAutofillListener((req) {
+        if (req == null) {
+          state = state.copyWith(clearPendingAutofill: true);
+        } else {
+          state = state.copyWith(
+            pendingAutofill: req,
+            searchQuery:
+                req.webDomain.isNotEmpty ? req.webDomain : state.searchQuery,
+          );
+        }
+      });
+      PlatformBridge.setPendingAutofillSaveListener((save) {
+        if (save == null) {
+          state = state.copyWith(clearPendingAutofillSave: true);
+        } else {
+          state = state.copyWith(pendingAutofillSave: save);
+        }
+      });
+      final vaults = await _repo.listVaults();
+      final autofillReq = await PlatformBridge.getPendingAutofillRequest();
+      final autofillSave = await PlatformBridge.getPendingAutofillSave();
+      final bootUnlockedIds =
+          await _bootSession.getUnlockedVaultIdsInCurrentBoot(
+        vaults.map((v) => v.id),
+      );
+      var savedSortOrder = ItemSortOrder.title;
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final savedName = prefs.getString(_kSortOrder);
+        if (savedName != null) {
+          savedSortOrder = ItemSortOrder.values.firstWhere(
+            (o) => o.name == savedName,
+            orElse: () => ItemSortOrder.title,
+          );
+        }
+      } on Exception catch (e) {
+        AppDiagnostics.record(
+          'session.prefs',
+          'Failed to load sortOrder preference',
+          error: e,
+        );
+      }
+      if (_disposed) return;
+      state = state.copyWith(
+        vaults: vaults,
+        selectedVaultId: vaults.isNotEmpty ? vaults.first.id : null,
+        phase: vaults.isEmpty
+            ? VaultScreenPhase.onboarding
+            : VaultScreenPhase.locked,
+        sortOrder: savedSortOrder,
+        pendingAutofill: autofillReq,
+        pendingAutofillSave: autofillSave,
+        searchQuery: autofillReq?.webDomain ?? '',
+        masterUnlockedVaultIdsThisAppRun: const {},
+        masterUnlockedVaultIdsThisOsBoot: bootUnlockedIds,
+      );
+    } catch (e) {
+      AppDiagnostics.record(
+        'session.init',
+        'Failed to initialize vault session',
+        error: e,
+        level: AppDiagnosticLevel.error,
+      );
+      if (!_disposed) {
+        state = state.copyWith(
+          phase: VaultScreenPhase.locked,
+          errorMessage:
+              '初始化保险库会话失败: ${e.toString().replaceFirst('VaultDecryptionException: ', '')}',
+        );
+      }
+    }
   }
 
   void _syncWindowsIdleTimer() {
@@ -1138,7 +1213,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     final appIdle = DateTime.now().difference(_lastActivityAt);
     final osIdle = WindowsIdleMonitor.getSystemIdleDuration();
     if (appIdle >= threshold && (osIdle == null || osIdle >= threshold)) {
-      unawaited(lockAll());
+      _triggerLockAll('windows_idle');
     }
   }
 
@@ -1260,7 +1335,19 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       final supported = await _localAuth.isDeviceSupported();
       final canCheck = await _localAuth.canCheckBiometrics;
       return supported || canCheck;
-    } catch (_) {
+    } on MissingPluginException catch (e) {
+      AppDiagnostics.record(
+        'auth.biometric',
+        'Biometric availability check failed',
+        error: e,
+      );
+      return false;
+    } on PlatformException catch (e) {
+      AppDiagnostics.record(
+        'auth.biometric',
+        'Biometric availability check failed',
+        error: e,
+      );
       return false;
     }
   }
@@ -1283,6 +1370,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
         masterPassword: masterPassword,
         enableBiometric: useImmediateLegacySave,
       );
+      String? bioBindWarning;
       if (bioOk && cap != null && cap.supported) {
         try {
           final sealed = await PlatformBridge.sealDekHardware(
@@ -1302,8 +1390,24 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
               summary: unlocked.summary.copyWith(biometricEnabled: true),
             );
           }
-        } catch (_) {
-          // User may cancel biometric binding during onboarding; keep vault created safely.
+        } on HardwareKeyException catch (e) {
+          if (e.code != 'AUTH_CANCELLED') {
+            AppDiagnostics.record(
+              'auth.hw_bind',
+              'Hardware key binding failed during onboarding',
+              error: e,
+              level: AppDiagnosticLevel.error,
+            );
+            bioBindWarning = '保险库已创建，但硬件生物识别绑定失败: ${e.message}';
+          }
+        } on Exception catch (e) {
+          AppDiagnostics.record(
+            'auth.hw_bind',
+            'Unexpected error during onboarding hardware binding',
+            error: e,
+            level: AppDiagnosticLevel.error,
+          );
+          bioBindWarning = '保险库已创建，但硬件生物识别绑定失败';
         }
       }
       await _bootSession.markMasterPasswordUnlocked(unlocked.summary.id);
@@ -1314,6 +1418,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
         unlockedVaults: {unlocked.summary.id: unlocked},
         selectedVaultId: unlocked.summary.id,
         isBusy: false,
+        errorMessage: bioBindWarning,
         masterUnlockedVaultIdsThisAppRun: {
           ...state.masterUnlockedVaultIdsThisAppRun,
           unlocked.summary.id,
@@ -1566,7 +1671,19 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
                 );
               }
             }
-          } catch (_) {}
+          } on HardwareKeyException catch (e) {
+            AppDiagnostics.record(
+              'auth.hw_upgrade',
+              'Opportunistic Windows hardware DEK upgrade failed',
+              error: e,
+            );
+          } on Exception catch (e) {
+            AppDiagnostics.record(
+              'auth.hw_upgrade',
+              'Opportunistic Windows hardware DEK upgrade failed',
+              error: e,
+            );
+          }
         }
       }
 
@@ -1657,7 +1774,13 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_kSortOrder, order.name);
-    } catch (_) {}
+    } on Exception catch (e) {
+      AppDiagnostics.record(
+        'session.prefs',
+        'Failed to save sortOrder preference',
+        error: e,
+      );
+    }
   }
 
   Future<void> checkBreachesOnline() async {
@@ -1892,14 +2015,27 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     }
   }
 
+  Future<void> _deleteAttachmentBestEffort(
+    String vaultId,
+    String attachmentId,
+  ) async {
+    try {
+      await _repo.attachmentStore.deleteAttachment(vaultId, attachmentId);
+    } on FileSystemException catch (e) {
+      AppDiagnostics.record(
+        'storage.attachment',
+        'Failed to delete local attachment file',
+        error: e,
+      );
+    }
+  }
+
   Future<void> _cleanupClonedAttachments(
     String vaultId,
     List<VaultAttachment> attachments,
   ) async {
     for (final att in attachments) {
-      try {
-        await _repo.attachmentStore.deleteAttachment(vaultId, att.id);
-      } catch (_) {}
+      await _deleteAttachmentBestEffort(vaultId, att.id);
     }
   }
 
@@ -2016,9 +2152,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     );
     await _persistUnlockedVault(nextVault, deleteItemIds: [item.id]);
     for (final att in item.attachments) {
-      try {
-        await _repo.attachmentStore.deleteAttachment(item.vaultId, att.id);
-      } catch (_) {}
+      await _deleteAttachmentBestEffort(item.vaultId, att.id);
     }
     if (state.selectedItemId == item.id) {
       state = state.copyWith(clearSelectedItemId: true);
@@ -2043,9 +2177,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
         );
         for (final item in trashedItems) {
           for (final att in item.attachments) {
-            try {
-              await _repo.attachmentStore.deleteAttachment(item.vaultId, att.id);
-            } catch (_) {}
+            await _deleteAttachmentBestEffort(item.vaultId, att.id);
           }
         }
       }
@@ -2099,9 +2231,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
         item.attachments.where((a) => a.id != attachment.id).toList();
     final updatedItem = item.copyWith(attachments: nextAttachments);
     await saveItem(updatedItem);
-    try {
-      await _repo.attachmentStore.deleteAttachment(item.vaultId, attachment.id);
-    } catch (_) {}
+    await _deleteAttachmentBestEffort(item.vaultId, attachment.id);
     return updatedItem;
   }
 
@@ -2200,11 +2330,16 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       _scheduleAutoSync(vaultId);
       return;
     }
-    final config = await _repo.keyStore.readWebDavConfig(vaultId);
-    if (config == null || !config.autoSyncOnChange) return;
     try {
+      final config = await _repo.keyStore.readWebDavConfig(vaultId);
+      if (config == null || !config.autoSyncOnChange) return;
       await syncVaultWithWebDav(vault);
     } catch (e) {
+      AppDiagnostics.record(
+        'webdav.auto_sync',
+        'Auto sync failed',
+        error: e,
+      );
       if (state.phase == VaultScreenPhase.unlocked) {
         state = state.copyWith(
           lastSyncMessage:
@@ -2490,10 +2625,17 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     _autoSyncTimers[vaultId]?.cancel();
     _autoSyncTimers.remove(vaultId);
 
-    final future = _executeSyncVaultWithWebDav(vaultId);
+    final future = _runTrackedSync(vaultId);
     _activeSyncFutures[vaultId] = future;
-    future.whenComplete(() => _activeSyncFutures.remove(vaultId));
     return future;
+  }
+
+  Future<WebDavSyncResult> _runTrackedSync(String vaultId) async {
+    try {
+      return await _executeSyncVaultWithWebDav(vaultId);
+    } finally {
+      _activeSyncFutures.remove(vaultId);
+    }
   }
 
   Future<WebDavSyncResult> _executeSyncVaultWithWebDav(String vaultId) async {
@@ -2696,7 +2838,14 @@ class AppWindowVisibilityNotifier extends Notifier<bool> {
       try {
         PaintingBinding.instance.imageCache.clear();
         PaintingBinding.instance.imageCache.clearLiveImages();
-      } catch (_) {}
+      } on StateError catch (e) {
+        AppDiagnostics.record(
+          'ui.visibility',
+          'Image cache clear skipped (binding unavailable)',
+          error: e,
+          level: AppDiagnosticLevel.info,
+        );
+      }
     }
   }
 }
