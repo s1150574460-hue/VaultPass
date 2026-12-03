@@ -13,6 +13,11 @@ data class AutofillEntry(
     val totpUri: String = "",
 )
 
+data class AutofillMatch(
+    val entry: AutofillEntry,
+    val isStrongDomainMatch: Boolean,
+)
+
 data class PendingSaveCredential(
     val username: String,
     val password: String,
@@ -64,37 +69,70 @@ object AutofillSessionStore {
     private val ignoredPackageSegments = setOf(
         "com", "org", "net", "io", "cn", "gov", "edu",
         "app", "android", "mobile", "client",
+        "pro", "plus", "lite", "free", "beta", "main",
+        "login", "auth", "browser",
     )
 
     private val publicMultiLevelSuffixes = setOf(
+        "co.uk", "org.uk", "ac.uk", "gov.uk",
         "com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn",
-        "co.uk", "org.uk", "ac.uk",
-        "co.jp", "ne.jp",
-        "com.hk", "com.tw", "com.au", "com.br", "co.kr", "co.in",
+        "com.hk", "com.tw", "org.tw",
+        "com.au", "net.au", "org.au",
+        "co.jp", "ne.jp", "or.jp", "go.jp",
+        "co.kr", "com.sg", "com.br", "com.mx",
+        "co.in", "co.nz", "co.za",
+        "github.io", "gitlab.io", "pages.dev",
+        "vercel.app", "netlify.app", "herokuapp.com",
+        "appspot.com", "azurewebsites.net", "amazonaws.com",
+        "cloudfront.net", "workers.dev",
     )
 
-    private fun isStrictDomainMatch(requestDomain: String, entryDomain: String): Boolean {
-        if (requestDomain == entryDomain) return true
-        if (requestDomain.endsWith(".$entryDomain") &&
-            entryDomain.contains('.') &&
-            entryDomain.length >= 4 &&
-            !publicMultiLevelSuffixes.contains(entryDomain)
-        ) {
-            return true
+    private val ipv4Regex = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
+
+    private fun normalizeHost(host: String): String {
+        var clean = host.lowercase().trim()
+        while (clean.endsWith('.')) {
+            clean = clean.substring(0, clean.length - 1)
         }
-        if (entryDomain.endsWith(".$requestDomain") &&
-            requestDomain.contains('.') &&
-            requestDomain.length >= 4 &&
-            !publicMultiLevelSuffixes.contains(requestDomain)
-        ) {
-            return true
+        if (clean.startsWith('[') && clean.endsWith(']') && clean.length > 2) {
+            clean = clean.substring(1, clean.length - 1)
         }
-        return false
+        return clean
     }
 
-    fun findMatches(webDomain: String?, packageName: String?): List<AutofillEntry> {
+    private fun isIpLiteral(host: String): Boolean {
+        if (host.isEmpty()) return false
+        return ipv4Regex.matches(host) || host.contains(':')
+    }
+
+    private fun registrableBase(host: String): String? {
+        val clean = normalizeHost(host)
+        if (clean.isEmpty()) return null
+        val parts = clean.split('.').filter { it.isNotEmpty() }
+        if (parts.size < 2) return clean
+        val lastTwo = "${parts[parts.size - 2]}.${parts[parts.size - 1]}"
+        if (publicMultiLevelSuffixes.contains(lastTwo)) {
+            if (parts.size < 3) return null
+            return "${parts[parts.size - 3]}.$lastTwo"
+        }
+        return lastTwo
+    }
+
+    private fun isStrictDomainMatch(requestDomain: String, entryDomain: String): Boolean {
+        val cleanReq = normalizeHost(requestDomain)
+        val cleanEntry = normalizeHost(entryDomain)
+        if (cleanReq.isEmpty() || cleanEntry.isEmpty()) return false
+        if (cleanReq == cleanEntry) return true
+        // IPv4/IPv6 literals never match across different addresses or suffix rules.
+        if (isIpLiteral(cleanReq) || isIpLiteral(cleanEntry)) return false
+        val reqBase = registrableBase(cleanReq) ?: return false
+        val entryBase = registrableBase(cleanEntry) ?: return false
+        return reqBase == entryBase
+    }
+
+    fun findMatches(webDomain: String?, packageName: String?): List<AutofillMatch> {
         if (!unlocked) return emptyList()
-        val domain = (webDomain ?: "").lowercase().trim()
+        val domain = normalizeHost(webDomain ?: "")
         val pkg = (packageName ?: "").lowercase().trim()
 
         if (domain.isEmpty() && pkg.isEmpty()) {
@@ -102,24 +140,31 @@ object AutofillSessionStore {
         }
 
         val scored = entries.mapNotNull { entry ->
-            val eDomain = entry.domain.lowercase().trim()
+            val eDomain = normalizeHost(entry.domain)
             val eTitle = entry.title.lowercase().trim()
-            var score = 0
             if (domain.isNotEmpty() && eDomain.isNotEmpty()) {
                 if (isStrictDomainMatch(domain, eDomain)) {
-                    score += if (domain == eDomain) 12 else 10
+                    val score = if (domain == eDomain) 12 else 10
+                    Triple(score, true, entry)
+                } else {
+                    null
                 }
             } else if (domain.isEmpty() && pkg.isNotEmpty()) {
                 val pkgParts = pkg.split('.').filter {
-                    it.length >= 3 && !ignoredPackageSegments.contains(it)
+                    it.length >= 4 && !ignoredPackageSegments.contains(it)
                 }
                 if (pkgParts.any { eTitle.contains(it) || eDomain.contains(it) }) {
-                    score += 4
+                    Triple(4, false, entry)
+                } else {
+                    null
                 }
+            } else {
+                null
             }
-            if (score > 0) Pair(score, entry) else null
         }.sortedByDescending { it.first }
 
-        return scored.map { it.second }
+        return scored.map { (_, strongDomain, entry) ->
+            AutofillMatch(entry = entry, isStrongDomainMatch = strongDomain)
+        }
     }
 }

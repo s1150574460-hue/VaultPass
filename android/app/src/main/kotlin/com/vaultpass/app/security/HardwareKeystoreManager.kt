@@ -7,6 +7,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
+import android.util.Log
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
@@ -31,6 +32,7 @@ data class HardwareSealResult(
  * invalidated if biometric enrollments change.
  */
 object HardwareKeystoreManager {
+    private const val TAG = "VaultPassHWKeystore"
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
     private const val KEY_ALIAS_PREFIX = "vaultpass_hw_dek_"
@@ -98,10 +100,17 @@ object HardwareKeystoreManager {
         if (tryStrongBox) {
             try {
                 return Pair(buildAndGenerate(true), "strongbox")
-            } catch (_: StrongBoxUnavailableException) {
-                // Fall back to TEE when StrongBox slot is unavailable
-            } catch (_: ProviderException) {
-                // Vendor HAL may throw ProviderException when StrongBox is unavailable
+            } catch (e: StrongBoxUnavailableException) {
+                Log.w(TAG, "StrongBox unavailable; falling back to hardware TEE", e)
+            } catch (e: ProviderException) {
+                val isStrongBoxUnavailable =
+                    e is StrongBoxUnavailableException ||
+                        e.cause is StrongBoxUnavailableException ||
+                        (e.message?.contains("StrongBox", ignoreCase = true) == true)
+                if (!isStrongBoxUnavailable) {
+                    throw e
+                }
+                Log.w(TAG, "StrongBox HAL provider unavailable; falling back to hardware TEE", e)
             }
         }
         return Pair(buildAndGenerate(false), "tee")
@@ -179,7 +188,12 @@ object HardwareKeystoreManager {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     if (!finished.compareAndSet(false, true)) return
                     try {
-                        val authCipher = result.cryptoObject?.cipher ?: cipher
+                        val authCipher = result.cryptoObject?.cipher
+                        if (authCipher == null) {
+                            deleteKey(vaultId)
+                            onError("CRYPTO_ERROR", "生物识别未返回已授权的硬件加密对象")
+                            return
+                        }
                         val sealed = authCipher.doFinal(dek)
                         val iv = authCipher.iv ?: ByteArray(0)
                         onSuccess(HardwareSealResult(sealed, iv, backing))
@@ -267,7 +281,11 @@ object HardwareKeystoreManager {
                     if (!finished.compareAndSet(false, true)) return
                     var plainDek: ByteArray? = null
                     try {
-                        val authCipher = result.cryptoObject?.cipher ?: cipher
+                        val authCipher = result.cryptoObject?.cipher
+                        if (authCipher == null) {
+                            onError("CRYPTO_ERROR", "生物识别未返回已授权的硬件解密对象")
+                            return
+                        }
                         plainDek = authCipher.doFinal(wrapped)
                         onSuccess(plainDek)
                     } catch (e: Exception) {

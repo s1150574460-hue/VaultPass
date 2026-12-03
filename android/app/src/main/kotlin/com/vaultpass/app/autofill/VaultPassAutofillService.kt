@@ -111,9 +111,41 @@ class VaultPassAutofillService : AutofillService() {
         val maxInlineMatches = if (maxInline > 1) maxInline - 1 else 0
         var inlineUsed = 0
 
-        for ((idx, entry) in matches.withIndex()) {
+        for ((idx, match) in matches.withIndex()) {
+            val entry = match.entry
             val subtitleBase = entry.username.ifEmpty { "点击填充凭据" }
-            if (entry.totpUri.isNotEmpty()) {
+            if (!match.isStrongDomainMatch) {
+                // Weak package-name heuristic matches must never release plaintext credentials
+                // without explicit user confirmation in AutofillAuthActivity.
+                val dropdown = buildPresentation(entry.title, "$subtitleBase · 需在 VaultPass 确认")
+                val inlinePres = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                    inlineUsed < maxInlineMatches
+                ) {
+                    InlineSuggestionHelper.buildInlinePresentation(
+                        context = this,
+                        request = request,
+                        index = inlineUsed,
+                        title = entry.title,
+                        subtitle = "$subtitleBase · 确认",
+                        attributionIntent = attributionIntent,
+                    )?.also { inlineUsed++ }
+                } else {
+                    null
+                }
+
+                val fieldPairs = mutableListOf<Pair<AutofillId, AutofillValue>>()
+                if (parsed.usernameId != null) {
+                    fieldPairs.add(parsed.usernameId to AutofillValue.forText(""))
+                }
+                if (parsed.passwordId != null) {
+                    fieldPairs.add(parsed.passwordId to AutofillValue.forText(""))
+                }
+                if (fieldPairs.isNotEmpty()) {
+                    val dsBuilder = buildDatasetBuilder(dropdown, inlinePres, fieldPairs)
+                    dsBuilder.setAuthentication(sender)
+                    responseBuilder.addDataset(dsBuilder.build())
+                }
+            } else if (entry.totpUri.isNotEmpty()) {
                 val totpIntent = Intent(this, AutofillTotpBridgeActivity::class.java).apply {
                     putExtra(AutofillTotpBridgeActivity.EXTRA_ENTRY_ID, entry.id)
                     putExtra(AutofillAuthActivity.EXTRA_USERNAME_ID, parsed.usernameId)
