@@ -12,6 +12,17 @@ on:
           - both
           - ios
           - macos
+      macos_runner:
+        description: 'GitHub-hosted macOS runner image (use *-intel if arm64 pool is congested)'
+        required: false
+        default: 'macos-15-intel'
+        type: choice
+        options:
+          - macos-15-intel
+          - macos-26-intel
+          - macos-15
+          - macos-26
+          - macos-latest
       flutter_version:
         description: 'Flutter SDK version'
         required: false
@@ -37,7 +48,7 @@ jobs:
   build-ios:
     name: Build iOS (.ipa)
     if: github.event_name == 'push' || inputs.target == 'both' || inputs.target == 'ios'
-    runs-on: macos-latest
+    runs-on: ${{ inputs.macos_runner || 'macos-15-intel' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -79,7 +90,7 @@ jobs:
   build-macos:
     name: Build macOS (.dmg)
     if: github.event_name == 'push' || inputs.target == 'both' || inputs.target == 'macos'
-    runs-on: macos-latest
+    runs-on: ${{ inputs.macos_runner || 'macos-15-intel' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
