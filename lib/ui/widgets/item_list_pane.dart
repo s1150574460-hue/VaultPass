@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/vault_models.dart';
 import '../../core/utils/chinese_sort.dart';
+import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
 import '../theme/app_theme.dart';
 import 'category_icon.dart';
@@ -146,20 +147,23 @@ class _ItemListPaneState extends ConsumerState<ItemListPane> {
   Future<void> _confirmEmptyTrash(VaultSessionNotifier notifier) async {
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('确认清空已丢弃项目？'),
-        content: const Text('清空后，已丢弃列表中的所有条目将被永久删除且无法恢复。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('永久删除'),
-          ),
-        ],
-      ),
+      builder: (ctx) {
+        final l10n = ctx.l10n;
+        return AlertDialog(
+          title: Text(l10n.listEmptyTrashTitle),
+          content: Text(l10n.listEmptyTrashBody),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(l10n.actionCancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(l10n.listEmptyTrashConfirm),
+            ),
+          ],
+        );
+      },
     );
     if (ok == true) {
       await notifier.emptyTrash();
@@ -236,6 +240,7 @@ class _ItemListPaneState extends ConsumerState<ItemListPane> {
         ),
       ),
     );
+    final l10n = context.l10n;
     final session = ref.read(vaultSessionProvider);
     final notifier = ref.read(vaultSessionProvider.notifier);
     final items = session.filteredItems;
@@ -260,7 +265,9 @@ class _ItemListPaneState extends ConsumerState<ItemListPane> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      '自动填充：${session.pendingAutofill!.displayTarget}',
+                      l10n.listAutofillBanner(
+                        session.pendingAutofill!.displayTarget,
+                      ),
                       style: const TextStyle(fontSize: 12.5),
                     ),
                   ),
@@ -277,7 +284,7 @@ class _ItemListPaneState extends ConsumerState<ItemListPane> {
                 onChanged: notifier.setSearchQuery,
                 style: const TextStyle(fontSize: 13.5),
                 decoration: InputDecoration(
-                  hintText: '搜索',
+                  hintText: l10n.actionSearch,
                   hintStyle: const TextStyle(fontSize: 13.5),
                   contentPadding: const EdgeInsets.symmetric(vertical: 0),
                   prefixIcon: const Icon(Icons.search_rounded, size: 18),
@@ -306,71 +313,85 @@ class _ItemListPaneState extends ConsumerState<ItemListPane> {
             padding: const EdgeInsets.fromLTRB(14, 2, 10, 6),
             child: Row(
               children: [
-                PopupMenuButton<ItemSortOrder>(
-                  tooltip: '更改排序方式',
-                  initialValue: session.sortOrder,
-                  onSelected: notifier.setSortOrder,
-                  itemBuilder: (_) => ItemSortOrder.values
-                      .map(
-                        (order) => PopupMenuItem(
-                          value: order,
-                          child: Text(order.label),
+                Flexible(
+                  child: PopupMenuButton<ItemSortOrder>(
+                    tooltip: l10n.listSortTooltip,
+                    initialValue: session.sortOrder,
+                    onSelected: notifier.setSortOrder,
+                    itemBuilder: (_) => ItemSortOrder.values
+                        .map(
+                          (order) => PopupMenuItem(
+                            value: order,
+                            child: Text(order.localizedLabel(l10n)),
+                          ),
+                        )
+                        .toList(),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          l10n.listSortPrefix,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
+                              ),
                         ),
-                      )
-                      .toList(),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        '排序依据: ',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color:
-                                  Theme.of(context).colorScheme.onSurfaceVariant,
-                            ),
-                      ),
-                      Text(
-                        session.sortOrder.label,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
-                      ),
-                      const SizedBox(width: 2),
-                      const Icon(Icons.keyboard_arrow_down_rounded, size: 16),
-                    ],
+                        Flexible(
+                          child: Text(
+                            session.sortOrder.localizedLabel(l10n),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style:
+                                Theme.of(context).textTheme.bodySmall?.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                          ),
+                        ),
+                        const SizedBox(width: 2),
+                        const Icon(Icons.keyboard_arrow_down_rounded, size: 16),
+                      ],
+                    ),
                   ),
                 ),
                 const Spacer(),
                 if (session.filter.kind != BrowseFilterKind.all)
-                  InkWell(
-                    borderRadius: BorderRadius.circular(12),
-                    onTap: () {
-                      notifier.setFilter(
-                        const BrowseFilter(kind: BrowseFilterKind.all),
-                      );
-                      widget.onClearFilter?.call();
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppTheme.selectedTileBg(context),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            session.filter.label,
-                            style: const TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
+                  Flexible(
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () {
+                        notifier.setFilter(
+                          const BrowseFilter(kind: BrowseFilterKind.all),
+                        );
+                        widget.onClearFilter?.call();
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppTheme.selectedTileBg(context),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                session.filter.localizedLabel(l10n),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 4),
-                          const Icon(Icons.close_rounded, size: 13),
-                        ],
+                            const SizedBox(width: 4),
+                            const Icon(Icons.close_rounded, size: 13),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -382,7 +403,10 @@ class _ItemListPaneState extends ConsumerState<ItemListPane> {
                       minimumSize: const Size(0, 26),
                     ),
                     onPressed: () => _confirmEmptyTrash(notifier),
-                    child: const Text('清空', style: TextStyle(fontSize: 12)),
+                    child: Text(
+                      l10n.actionClear,
+                      style: const TextStyle(fontSize: 12),
+                    ),
                   ),
               ],
             ),
@@ -404,12 +428,16 @@ class _ItemListPaneState extends ConsumerState<ItemListPane> {
                           const SizedBox(height: 10),
                           Text(
                             switch (session.filter.kind) {
-                              BrowseFilterKind.trash => '已丢弃列表为空',
-                              BrowseFilterKind.archived => '暂无已归档条目',
-                              BrowseFilterKind.attachments => '暂无包含附件的条目',
-                              BrowseFilterKind.passkey => '暂无密钥条目',
-                              BrowseFilterKind.totp => '暂无一次性代码条目',
-                              _ => '暂无匹配条目',
+                              BrowseFilterKind.trash =>
+                                l10n.listEmptyTrashState,
+                              BrowseFilterKind.archived =>
+                                l10n.listEmptyArchivedState,
+                              BrowseFilterKind.attachments =>
+                                l10n.listEmptyAttachmentsState,
+                              BrowseFilterKind.passkey =>
+                                l10n.listEmptyPasskeyState,
+                              BrowseFilterKind.totp => l10n.listEmptyTotpState,
+                              _ => l10n.listEmptyGenericState,
                             },
                             style: Theme.of(context).textTheme.bodyMedium,
                           ),
@@ -503,8 +531,12 @@ class _ItemListPaneState extends ConsumerState<ItemListPane> {
                                       Text(
                                         session.filter.kind ==
                                                 BrowseFilterKind.attachments
-                                            ? '${item.attachments.length} 个附件'
-                                            : item.derivedSubtitle,
+                                            ? l10n.itemAttachmentCount(
+                                                item.attachments.length,
+                                              )
+                                            : item.localizedDerivedSubtitle(
+                                                l10n,
+                                              ),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: Theme.of(context)
@@ -532,11 +564,11 @@ class _ItemListPaneState extends ConsumerState<ItemListPane> {
                                     ),
                                     onPressed: () =>
                                         notifier.fulfillAutofill(item),
-                                    child: const Text('填充'),
+                                    child: Text(l10n.actionFill),
                                   )
                                 else if (pwd != null && pwd.isNotEmpty)
                                   IconButton(
-                                    tooltip: '复制密码',
+                                    tooltip: l10n.listCopyPasswordTooltip,
                                     iconSize: 16,
                                     visualDensity: VisualDensity.compact,
                                     color: Theme.of(context)
@@ -548,8 +580,10 @@ class _ItemListPaneState extends ConsumerState<ItemListPane> {
                                       if (!context.mounted) return;
                                       ScaffoldMessenger.of(context)
                                           .showSnackBar(
-                                        const SnackBar(
-                                          content: Text('已复制密码到剪贴板'),
+                                        SnackBar(
+                                          content: Text(
+                                            l10n.listCopiedPasswordToast,
+                                          ),
                                         ),
                                       );
                                     },

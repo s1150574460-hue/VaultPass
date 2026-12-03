@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
 import '../theme/app_theme.dart';
 
@@ -18,11 +19,11 @@ class DashboardPane extends ConsumerWidget {
   final VoidCallback onOpenTotp;
   final bool showHeader;
 
-  String _scoreLabel(int score) {
-    if (score >= 85) return '优';
-    if (score >= 70) return '良';
-    if (score >= 50) return '中';
-    return '低';
+  String _scoreLabel(AppLocalizations l10n, int score) {
+    if (score >= 85) return l10n.dashboardScoreExcellent;
+    if (score >= 70) return l10n.dashboardScoreGood;
+    if (score >= 50) return l10n.dashboardScoreFair;
+    return l10n.dashboardScoreLow;
   }
 
   Color _scoreColor(int score) {
@@ -34,20 +35,19 @@ class DashboardPane extends ConsumerWidget {
   void _showScoreDialog(BuildContext context) {
     showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('安全分数计算说明'),
-        content: const Text(
-          '安全分数基于所有活跃密码条目的综合安全性计算：\n\n'
-          '• 弱密码、重复或高度相似密码、超过 180 天未更新密码以及未启用两步验证 (2FA) 都会降低分数。\n'
-          '• 点击「已外泄」卡片可按需通过 HaveIBeenPwned k-匿名协议在线检测密码是否出现在公开数据泄露库中（仅发送 SHA-1 哈希前 5 位前缀，明文密码与完整哈希永不离开本地设备）。',
-        ),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('知道了'),
-          ),
-        ],
-      ),
+      builder: (ctx) {
+        final l10n = ctx.l10n;
+        return AlertDialog(
+          title: Text(l10n.dashboardScoreDialogTitle),
+          content: Text(l10n.dashboardScoreDialogBody),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(l10n.actionGotIt),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -60,7 +60,7 @@ class DashboardPane extends ConsumerWidget {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('关闭'),
+            child: Text(ctx.l10n.actionClose),
           ),
         ],
       ),
@@ -69,11 +69,35 @@ class DashboardPane extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final session = ref.watch(vaultSessionProvider);
+    final l10n = context.l10n;
+    final (
+      report,
+      activeCount,
+      breachedCount,
+      totpCount,
+      isCheckingBreaches,
+      breachCheckCompleted,
+      breachCheckTotal,
+      breachCheckedAt,
+      breachError,
+    ) = ref.watch(
+      vaultSessionProvider.select(
+        (s) => (
+          s.auditReport,
+          s.activeItems.length,
+          s.breachedItems.length,
+          s.totpItems.length,
+          s.isCheckingBreaches,
+          s.breachCheckCompleted,
+          s.breachCheckTotal,
+          s.breachCheckedAt,
+          s.breachError,
+        ),
+      ),
+    );
     final notifier = ref.read(vaultSessionProvider.notifier);
-    final report = session.auditReport;
     final scoreColor = _scoreColor(report.healthScore);
-    final scoreRating = _scoreLabel(report.healthScore);
+    final scoreRating = _scoreLabel(l10n, report.healthScore);
 
     return Container(
       color: AppTheme.canvasBg(context),
@@ -86,25 +110,24 @@ class DashboardPane extends ConsumerWidget {
             _MetricCard(
               count: report.strongItems.length,
               countColor: const Color(0xFF16A34A),
-              label: '非常好',
-              suffix: '项目',
+              label: AuditFilterType.strong.localizedLabel(l10n),
+              suffix: l10n.dashboardCardSuffix,
               onInfo: () => _showMetricInfo(
                 context,
-                '非常好项目',
-                AuditFilterType.strong.description,
+                l10n.dashboardStrongDialogTitle,
+                AuditFilterType.strong.localizedDescription(l10n),
               ),
               onTap: () => onSelectAuditFilter(AuditFilterType.strong),
             ),
             _MetricCard(
-              count: session.breachedItems.length,
+              count: breachedCount,
               countColor: const Color(0xFFDC2626),
-              label: '已外泄',
-              suffix: '项目',
+              label: AuditFilterType.breached.localizedLabel(l10n),
+              suffix: l10n.dashboardCardSuffix,
               trailing: InkWell(
                 borderRadius: BorderRadius.circular(14),
-                onTap: session.isCheckingBreaches
-                    ? null
-                    : notifier.checkBreachesOnline,
+                onTap:
+                    isCheckingBreaches ? null : notifier.checkBreachesOnline,
                 child: Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -115,7 +138,7 @@ class DashboardPane extends ConsumerWidget {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (session.isCheckingBreaches) ...[
+                      if (isCheckingBreaches) ...[
                         const SizedBox(
                           width: 12,
                           height: 12,
@@ -123,9 +146,12 @@ class DashboardPane extends ConsumerWidget {
                         ),
                         const SizedBox(width: 6),
                         Text(
-                          session.breachCheckTotal > 0
-                              ? '检测 ${session.breachCheckCompleted}/${session.breachCheckTotal}'
-                              : '检测中...',
+                          breachCheckTotal > 0
+                              ? l10n.dashboardCheckProgress(
+                                  breachCheckCompleted,
+                                  breachCheckTotal,
+                                )
+                              : l10n.dashboardChecking,
                           style: const TextStyle(fontSize: 11.5),
                         ),
                       ] else ...[
@@ -136,7 +162,9 @@ class DashboardPane extends ConsumerWidget {
                         ),
                         const SizedBox(width: 5),
                         Text(
-                          session.breachCheckedAt == null ? '联网检测' : '重新检测',
+                          breachCheckedAt == null
+                              ? l10n.dashboardCheckOnline
+                              : l10n.dashboardRecheck,
                           style: const TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w600,
@@ -150,14 +178,13 @@ class DashboardPane extends ConsumerWidget {
               ),
               onInfo: () => _showMetricInfo(
                 context,
-                '已外泄项目（k-匿名在线检测）',
-                '${AuditFilterType.breached.description}。\n\n'
-                    '隐私保障：仅向 HaveIBeenPwned 发送密码 SHA-1 哈希的前 5 位字符，在本地完成完整比对，服务器无法得知您的密码。'
-                    '${session.breachCheckedAt != null ? '\n\n上次检测：${DateFormat('yyyy-MM-dd HH:mm').format(session.breachCheckedAt!.toLocal())}' : ''}',
+                l10n.dashboardBreachedDialogTitle,
+                '${AuditFilterType.breached.localizedDescription(l10n)}.\n\n'
+                    '${l10n.dashboardBreachedDialogPrivacy}'
+                    '${breachCheckedAt != null ? '\n\n${l10n.dashboardLastCheckTime(DateFormat('yyyy-MM-dd HH:mm').format(breachCheckedAt.toLocal()))}' : ''}',
               ),
               onTap: () {
-                if (session.breachCheckedAt == null &&
-                    !session.isCheckingBreaches) {
+                if (breachCheckedAt == null && !isCheckingBreaches) {
                   notifier.checkBreachesOnline();
                 }
                 onSelectAuditFilter(AuditFilterType.breached);
@@ -166,72 +193,72 @@ class DashboardPane extends ConsumerWidget {
             _MetricCard(
               count: report.weakItems.length,
               countColor: const Color(0xFFF97316),
-              label: '弱',
-              suffix: '项目',
+              label: AuditFilterType.weak.localizedLabel(l10n),
+              suffix: l10n.dashboardCardSuffix,
               onInfo: () => _showMetricInfo(
                 context,
-                '弱密码项目',
-                AuditFilterType.weak.description,
+                l10n.dashboardWeakDialogTitle,
+                AuditFilterType.weak.localizedDescription(l10n),
               ),
               onTap: () => onSelectAuditFilter(AuditFilterType.weak),
             ),
             _MetricCard(
               count: report.similarItems.length,
               countColor: const Color(0xFFD97706),
-              label: '相似',
-              suffix: '项目',
+              label: AuditFilterType.similar.localizedLabel(l10n),
+              suffix: l10n.dashboardCardSuffix,
               onInfo: () => _showMetricInfo(
                 context,
-                '相似 / 重复项目',
-                AuditFilterType.similar.description,
+                l10n.dashboardSimilarDialogTitle,
+                AuditFilterType.similar.localizedDescription(l10n),
               ),
               onTap: () => onSelectAuditFilter(AuditFilterType.similar),
             ),
             _MetricCard(
               count: report.missing2faItems.length,
               countColor: AppTheme.brandBlue,
-              label: '缺失 2FA',
-              suffix: '项目',
+              label: AuditFilterType.missing2fa.localizedLabel(l10n),
+              suffix: l10n.dashboardCardSuffix,
               onInfo: () => _showMetricInfo(
                 context,
-                '未开启两步验证',
-                AuditFilterType.missing2fa.description,
+                l10n.dashboardMissing2faDialogTitle,
+                AuditFilterType.missing2fa.localizedDescription(l10n),
               ),
               onTap: () => onSelectAuditFilter(AuditFilterType.missing2fa),
             ),
             _MetricCard(
               count: report.oldItems.length,
               countColor: const Color(0xFF0284C7),
-              label: '长期未换',
-              suffix: '项目',
+              label: AuditFilterType.old.localizedLabel(l10n),
+              suffix: l10n.dashboardCardSuffix,
               onInfo: () => _showMetricInfo(
                 context,
-                '长期未更换密码',
-                AuditFilterType.old.description,
+                l10n.dashboardOldDialogTitle,
+                AuditFilterType.old.localizedDescription(l10n),
               ),
               onTap: () => onSelectAuditFilter(AuditFilterType.old),
             ),
             _MetricCard(
               count: report.expiringCards.length,
               countColor: const Color(0xFF7C3AED),
-              label: '已过期',
-              suffix: '项目',
+              label: AuditFilterType.expiring.localizedLabel(l10n),
+              suffix: l10n.dashboardCardSuffix,
               onInfo: () => _showMetricInfo(
                 context,
-                '即将过期卡证',
-                AuditFilterType.expiring.description,
+                l10n.dashboardExpiringDialogTitle,
+                AuditFilterType.expiring.localizedDescription(l10n),
               ),
               onTap: () => onSelectAuditFilter(AuditFilterType.expiring),
             ),
             _MetricCard(
-              count: session.totpItems.length,
+              count: totpCount,
               countColor: const Color(0xFF0D9488),
-              label: '动态验证码',
-              suffix: '项目',
+              label: l10n.dashboardTotpCardLabel,
+              suffix: l10n.dashboardCardSuffix,
               onInfo: () => _showMetricInfo(
                 context,
-                '支持 TOTP 2FA',
-                '已绑定 RFC 6238 动态验证码密钥，可点击查看实时 6/8 位一次性口令。',
+                l10n.dashboardTotpDialogTitle,
+                l10n.dashboardTotpDialogBody,
               ),
               onTap: onOpenTotp,
             ),
@@ -248,9 +275,9 @@ class DashboardPane extends ConsumerWidget {
               if (showHeader) ...[
                 Row(
                   children: [
-                    const Text(
-                      '主页',
-                      style: TextStyle(
+                    Text(
+                      l10n.sidebarHome,
+                      style: const TextStyle(
                         fontSize: 22,
                         fontWeight: FontWeight.w700,
                       ),
@@ -277,7 +304,7 @@ class DashboardPane extends ConsumerWidget {
                           ),
                           const SizedBox(width: 6),
                           Text(
-                            'VaultPass 离线加密版',
+                            l10n.dashboardBadge,
                             style:
                                 Theme.of(context).textTheme.bodySmall?.copyWith(
                                       fontWeight: FontWeight.w600,
@@ -290,7 +317,7 @@ class DashboardPane extends ConsumerWidget {
                 ),
                 const SizedBox(height: 16),
               ],
-              if (session.breachError != null) ...[
+              if (breachError != null) ...[
                 Container(
                   margin: const EdgeInsets.only(bottom: 12),
                   padding: const EdgeInsets.all(12),
@@ -307,7 +334,7 @@ class DashboardPane extends ConsumerWidget {
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          session.breachError!,
+                          breachError,
                           style: TextStyle(
                             color:
                                 Theme.of(context).colorScheme.onErrorContainer,
@@ -333,9 +360,9 @@ class DashboardPane extends ConsumerWidget {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const Text(
-                                  '安全分数',
-                                  style: TextStyle(
+                                Text(
+                                  l10n.dashboardSecurityScore,
+                                  style: const TextStyle(
                                     fontSize: 18,
                                     fontWeight: FontWeight.w600,
                                   ),
@@ -358,7 +385,7 @@ class DashboardPane extends ConsumerWidget {
                                 InkWell(
                                   onTap: () => _showScoreDialog(context),
                                   child: Text(
-                                    '这个分数是什么意思?',
+                                    l10n.dashboardScoreExplainLink,
                                     style: TextStyle(
                                       fontSize: 12.5,
                                       color: Theme.of(context)
@@ -405,7 +432,7 @@ class DashboardPane extends ConsumerWidget {
                         textBaseline: TextBaseline.alphabetic,
                         children: [
                           Text(
-                            '${session.activeItems.length}',
+                            '$activeCount',
                             style: TextStyle(
                               fontSize: 26,
                               fontWeight: FontWeight.w700,
@@ -414,7 +441,7 @@ class DashboardPane extends ConsumerWidget {
                           ),
                           const SizedBox(width: 8),
                           Text(
-                            '项目总数',
+                            l10n.dashboardTotalItems,
                             style: TextStyle(
                               fontSize: 14,
                               color: Theme.of(context)
@@ -423,9 +450,13 @@ class DashboardPane extends ConsumerWidget {
                             ),
                           ),
                           const Spacer(),
-                          if (session.breachCheckedAt != null)
+                          if (breachCheckedAt != null)
                             Text(
-                              '泄露检测: ${DateFormat('MM-dd HH:mm').format(session.breachCheckedAt!.toLocal())}',
+                              l10n.dashboardBreachCheckedAt(
+                                DateFormat('MM-dd HH:mm').format(
+                                  breachCheckedAt.toLocal(),
+                                ),
+                              ),
                               style: Theme.of(context)
                                   .textTheme
                                   .bodySmall
@@ -497,11 +528,15 @@ class _MetricCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 10),
-              Text(
-                label,
-                style: const TextStyle(
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.w600,
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
               const SizedBox(width: 4),
@@ -525,8 +560,10 @@ class _MetricCard extends StatelessWidget {
                   ),
                 ),
               ),
-              const Spacer(),
-              ?trailing,
+              if (trailing != null) ...[
+                const SizedBox(width: 8),
+                trailing!,
+              ],
             ],
           ),
         ),

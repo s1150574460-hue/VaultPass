@@ -7,6 +7,7 @@ import '../../core/ipc/browser_extension_registrar.dart';
 import '../../core/models/vault_models.dart';
 import '../../core/platform/platform_bridge.dart';
 import '../../core/storage/vault_repository.dart';
+import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
 import '../theme/app_theme.dart';
 import '../widgets/english_ime_guard.dart';
@@ -17,16 +18,23 @@ import 'password_generator_screen.dart';
 import 'webdav_config_screen.dart';
 
 enum _SettingsSection {
-  securityAndAutofill('安全与自动填充', Icons.shield_outlined, AppTheme.brandBlue),
-  vaults('保险库管理', Icons.folder_special_outlined, Color(0xFF0284C7)),
-  browserIpc('浏览器扩展与安全 IPC', Icons.extension_outlined, Color(0xFF7C3AED)),
-  backupAndMigration('备份与迁移', Icons.sync_alt_rounded, AppTheme.brandEmerald),
-  appearanceAndAbout('外观与关于', Icons.palette_outlined, AppTheme.brandAmber);
+  securityAndAutofill(Icons.shield_outlined, AppTheme.brandBlue),
+  vaults(Icons.folder_special_outlined, Color(0xFF0284C7)),
+  browserIpc(Icons.extension_outlined, Color(0xFF7C3AED)),
+  backupAndMigration(Icons.sync_alt_rounded, AppTheme.brandEmerald),
+  appearanceAndAbout(Icons.palette_outlined, AppTheme.brandAmber);
 
-  const _SettingsSection(this.title, this.icon, this.accentColor);
-  final String title;
+  const _SettingsSection(this.icon, this.accentColor);
   final IconData icon;
   final Color accentColor;
+
+  String localizedTitle(AppLocalizations l10n) => switch (this) {
+        _SettingsSection.securityAndAutofill => l10n.settingsSectionSecurity,
+        _SettingsSection.vaults => l10n.settingsSectionVaults,
+        _SettingsSection.browserIpc => l10n.settingsSectionBrowserIpc,
+        _SettingsSection.backupAndMigration => l10n.settingsSectionBackup,
+        _SettingsSection.appearanceAndAbout => l10n.settingsSectionAppearance,
+      };
 }
 
 Future<void> showSettingsDialog(BuildContext context) {
@@ -95,37 +103,43 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     try {
       final ok = await showDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('新建保险库'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nameCtrl,
-                decoration:
-                    const InputDecoration(labelText: '保险库名称（如：工作、家庭）'),
-              ),
-              const SizedBox(height: 12),
-              EnglishImeGuard(
-                child: TextField(
-                  controller: pwdCtrl,
-                  obscureText: true,
-                  decoration: const InputDecoration(labelText: '主密码（至少 8 位）'),
+        builder: (ctx) {
+          final l10n = ctx.l10n;
+          return AlertDialog(
+            title: Text(l10n.settingsCreateVaultTitle),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nameCtrl,
+                  decoration: InputDecoration(
+                    labelText: l10n.settingsCreateVaultNameHint,
+                  ),
                 ),
+                const SizedBox(height: 12),
+                EnglishImeGuard(
+                  child: TextField(
+                    controller: pwdCtrl,
+                    obscureText: true,
+                    decoration: InputDecoration(
+                      labelText: l10n.settingsMasterPwdMin8,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(l10n.actionCancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(l10n.actionCreate),
               ),
             ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('创建'),
-            ),
-          ],
-        ),
+          );
+        },
       );
       if (ok == true) {
         final name = nameCtrl.text;
@@ -137,7 +151,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               );
         } else if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('主密码至少需要 8 位字符')),
+            SnackBar(content: Text(context.l10n.settingsMasterPwdMin8Error)),
           );
         }
       }
@@ -155,55 +169,67 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     try {
       final ok = await showDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text('修改「${vault.summary.name}」主密码'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              EnglishImeGuard(
-                child: TextField(
-                  controller: oldCtrl,
-                  obscureText: true,
-                  decoration: const InputDecoration(labelText: '当前主密码'),
+        builder: (ctx) {
+          final l10n = ctx.l10n;
+          return AlertDialog(
+            title: Text(
+              l10n.settingsChangeMasterPasswordTitle(vault.summary.name),
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                EnglishImeGuard(
+                  child: TextField(
+                    controller: oldCtrl,
+                    obscureText: true,
+                    decoration: InputDecoration(
+                      labelText: l10n.settingsCurrentMasterPassword,
+                    ),
+                  ),
                 ),
+                const SizedBox(height: 10),
+                EnglishImeGuard(
+                  child: TextField(
+                    controller: newCtrl,
+                    obscureText: true,
+                    decoration: InputDecoration(
+                      labelText: l10n.settingsNewMasterPassword,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                EnglishImeGuard(
+                  child: TextField(
+                    controller: confirmCtrl,
+                    obscureText: true,
+                    decoration: InputDecoration(
+                      labelText: l10n.settingsConfirmNewMasterPassword,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(l10n.actionCancel),
               ),
-              const SizedBox(height: 10),
-              EnglishImeGuard(
-                child: TextField(
-                  controller: newCtrl,
-                  obscureText: true,
-                  decoration: const InputDecoration(labelText: '新主密码（至少 8 位）'),
-                ),
-              ),
-              const SizedBox(height: 10),
-              EnglishImeGuard(
-                child: TextField(
-                  controller: confirmCtrl,
-                  obscureText: true,
-                  decoration: const InputDecoration(labelText: '确认新主密码'),
-                ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(l10n.settingsConfirmChange),
               ),
             ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('确认修改'),
-            ),
-          ],
-        ),
+          );
+        },
       );
       if (ok != true || !mounted) return;
+      final l10n = context.l10n;
       final oldPwd = oldCtrl.text;
       final newPwd = newCtrl.text;
       final confirmPwd = confirmCtrl.text;
       if (newPwd.length < 8 || newPwd != confirmPwd) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('新密码需至少 8 位且两次输入一致')),
+          SnackBar(content: Text(l10n.settingsNewPasswordMismatchError)),
         );
         return;
       }
@@ -215,7 +241,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(err ?? '主密码已更新')),
+        SnackBar(content: Text(err ?? l10n.settingsMasterPasswordUpdated)),
       );
     } finally {
       oldCtrl.clear();
@@ -240,16 +266,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         context: context,
         builder: (ctx) => StatefulBuilder(
           builder: (ctx, setDialogState) {
+            final l10n = ctx.l10n;
             Future<void> submit() async {
               if (saving) return;
               final pin = pinCtrl.text;
               final confirm = confirmCtrl.text;
               if (pin.length < 4 || pin.length > 16 || pin.trim().isEmpty) {
-                setDialogState(() => errMsg = 'PIN 码长度需为 4 至 16 位且不能全为空白');
+                setDialogState(() => errMsg = l10n.settingsQuickPinLengthError);
                 return;
               }
               if (pin != confirm) {
-                setDialogState(() => errMsg = '两次输入的 PIN 码不一致');
+                setDialogState(
+                  () => errMsg = l10n.settingsQuickPinMismatchError,
+                );
                 return;
               }
               setDialogState(() {
@@ -272,7 +301,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
             return AlertDialog(
               title: Text(
-                vault.summary.pinEnabled ? '修改快捷 PIN 码' : '设置快捷 PIN 码',
+                vault.summary.pinEnabled
+                    ? l10n.settingsQuickPinChangeTitle
+                    : l10n.settingsQuickPinSetupTitle,
               ),
               content: SizedBox(
                 width: 360,
@@ -288,7 +319,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         autofocus: true,
                         enabled: !saving,
                         decoration: InputDecoration(
-                          labelText: '输入新 PIN 码（4–16 位）',
+                          labelText: l10n.settingsQuickPinInputLabel,
                           suffixIcon: IconButton(
                             icon: Icon(
                               obscurePin
@@ -309,7 +340,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         enabled: !saving,
                         onSubmitted: (_) => submit(),
                         decoration: InputDecoration(
-                          labelText: '确认 PIN 码',
+                          labelText: l10n.settingsQuickPinConfirmLabel,
                           suffixIcon: IconButton(
                             icon: Icon(
                               obscureConfirm
@@ -338,11 +369,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               actions: [
                 TextButton(
                   onPressed: saving ? null : () => Navigator.pop(ctx, false),
-                  child: const Text('取消'),
+                  child: Text(l10n.actionCancel),
                 ),
                 FilledButton(
                   onPressed: saving ? null : submit,
-                  child: Text(saving ? '保存中...' : '确定'),
+                  child: Text(saving ? l10n.actionSaving : l10n.actionConfirm),
                 ),
               ],
             );
@@ -351,7 +382,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       );
       if (ok == true && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('快捷 PIN 码已保存')),
+          SnackBar(content: Text(context.l10n.settingsQuickPinSavedToast)),
         );
       }
     } finally {
@@ -367,37 +398,43 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     try {
       final ok = await showDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('重命名保险库'),
-          content: TextField(
-            controller: ctrl,
-            autofocus: true,
-            decoration: const InputDecoration(labelText: '新保险库名称'),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
+        builder: (ctx) {
+          final l10n = ctx.l10n;
+          return AlertDialog(
+            title: Text(l10n.settingsRenameVaultTitle),
+            content: TextField(
+              controller: ctrl,
+              autofocus: true,
+              decoration: InputDecoration(
+                labelText: l10n.settingsRenameVaultLabel,
+              ),
             ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('保存'),
-            ),
-          ],
-        ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(l10n.actionCancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(l10n.actionSave),
+              ),
+            ],
+          );
+        },
       );
       if (ok != true || !mounted) return;
+      final l10n = context.l10n;
       final newName = ctrl.text.trim();
       if (newName.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('保险库名称不能为空')),
+          SnackBar(content: Text(l10n.settingsVaultNameEmptyError)),
         );
         return;
       }
       await ref.read(vaultSessionProvider.notifier).renameVault(vault, newName);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('已重命名为「$newName」')),
+          SnackBar(content: Text(l10n.settingsVaultRenamedToast(newName))),
         );
       }
     } finally {
@@ -413,40 +450,40 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     try {
       final ok = await showDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('注册浏览器 Native Messaging Host'),
-          content: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 460),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  '• Firefox 扩展 (vaultpass@vaultpass.app) 将自动注册，无需额外 ID；\n'
-                  '• Chrome / Edge 请在扩展管理页面加载 browser_extension 目录后，复制 32 位扩展 ID 填入下方（可逗号分隔多个）。',
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: ctrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Chrome / Edge 扩展 ID（32 位字母，可选）',
-                    hintText: '例如：abcdefghijklmnopqrstuvwxyzabcdef',
+        builder: (ctx) {
+          final l10n = ctx.l10n;
+          return AlertDialog(
+            title: Text(l10n.settingsNmhDialogTitle),
+            content: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 460),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(l10n.settingsNmhDialogDesc),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: ctrl,
+                    decoration: InputDecoration(
+                      labelText: l10n.settingsNmhDialogFieldLabel,
+                      hintText: l10n.settingsNmhDialogFieldHint,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('写入配置并注册'),
-            ),
-          ],
-        ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(l10n.actionCancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(l10n.settingsNmhDialogSubmit),
+              ),
+            ],
+          );
+        },
       );
       if (ok != true || !mounted) return;
       final res = await ref
@@ -475,12 +512,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         context: context,
         builder: (ctx) => StatefulBuilder(
           builder: (ctx, setDialogState) {
+            final l10n = ctx.l10n;
             Future<void> submit() async {
               if (verifying) return;
               final input = confirmCtrl.text;
               if (needMasterPwd) {
                 if (input.isEmpty) {
-                  setDialogState(() => errMsg = '请输入主密码以确认删除');
+                  setDialogState(
+                    () => errMsg = l10n.settingsDeleteVaultEnterPwdRequired,
+                  );
                   return;
                 }
                 setDialogState(() {
@@ -494,7 +534,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 if (!ok) {
                   setDialogState(() {
                     verifying = false;
-                    errMsg = '主密码验证失败';
+                    errMsg = l10n.settingsDeleteVaultVerifyFailed;
                   });
                   return;
                 }
@@ -502,7 +542,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               } else {
                 if (input.trim() != summary.name) {
                   setDialogState(
-                    () => errMsg = '请准确输入保险库名称「${summary.name}」',
+                    () => errMsg =
+                        l10n.settingsDeleteVaultNameRequired(summary.name),
                   );
                   return;
                 }
@@ -511,7 +552,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             }
 
             return AlertDialog(
-              title: Text('删除保险库「${summary.name}」'),
+              title: Text(l10n.settingsDeleteVaultTitle(summary.name)),
               content: SizedBox(
                 width: 380,
                 child: Column(
@@ -519,7 +560,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Text(
-                      '此操作将永久删除本设备上的 .vpx 保险库文件与本地生物识别/WebDAV 凭据且无法恢复（若此前同步至 WebDAV，云端副本不会被删除）。',
+                      l10n.settingsDeleteVaultWarning,
                       style: TextStyle(
                         color: Theme.of(ctx).colorScheme.error,
                       ),
@@ -534,8 +575,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           autofocus: true,
                           enabled: !verifying,
                           onSubmitted: (_) => submit(),
-                          decoration: const InputDecoration(
-                            labelText: '输入主密码确认删除',
+                          decoration: InputDecoration(
+                            labelText: l10n.settingsDeleteVaultEnterPwd,
                           ),
                         ),
                       )
@@ -547,7 +588,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         enabled: !verifying,
                         onSubmitted: (_) => submit(),
                         decoration: InputDecoration(
-                          labelText: '输入「${summary.name}」确认删除',
+                          labelText:
+                              l10n.settingsDeleteVaultEnterName(summary.name),
                         ),
                       ),
                     if (errMsg != null) ...[
@@ -563,7 +605,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               actions: [
                 TextButton(
                   onPressed: verifying ? null : () => Navigator.pop(ctx, false),
-                  child: const Text('取消'),
+                  child: Text(l10n.actionCancel),
                 ),
                 FilledButton(
                   style: FilledButton.styleFrom(
@@ -571,7 +613,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     foregroundColor: Theme.of(ctx).colorScheme.onError,
                   ),
                   onPressed: verifying ? null : submit,
-                  child: Text(verifying ? '验证中...' : '确认删除'),
+                  child: Text(
+                    verifying
+                        ? l10n.settingsDeleteVaultVerifying
+                        : l10n.settingsDeleteVaultConfirm,
+                  ),
                 ),
               ],
             );
@@ -582,7 +628,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         await ref.read(vaultSessionProvider.notifier).deleteVault(summary);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('已删除保险库「${summary.name}」')),
+            SnackBar(
+              content: Text(context.l10n.settingsVaultDeletedToast(summary.name)),
+            ),
           );
         }
       }
@@ -592,19 +640,23 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
   }
 
-  String _backingSubtitle(String backing, bool enabled) {
+  String _backingSubtitle(
+    AppLocalizations l10n,
+    String backing,
+    bool enabled,
+  ) {
     if (!enabled) {
       return PlatformBridge.isAndroid
-          ? '开启后将通过 Keystore + 生物识别芯片强绑定密钥（重启后强制主密码）'
-          : '开启后将通过 TPM / CNG 不可导出密钥封存解锁凭据（重启后强制主密码）';
+          ? l10n.settingsBackingDisabledAndroid
+          : l10n.settingsBackingDisabledDesktop;
     }
     return switch (backing) {
-      'strongbox' => 'StrongBox 独立安全芯片绑定（重启系统后仍强制主密码）',
-      'tee' => 'Android TEE 硬件密钥库绑定（重启系统后仍强制主密码）',
-      'tpm_cng' => 'Windows TPM 2.0 硬件密钥绑定（重启系统后仍强制主密码）',
-      'software_cng' => 'Windows CNG 不可导出密钥保护（设备无可用 TPM；重启后强制主密码）',
-      'legacy' => '旧版兼容模式（建议关闭并重新开启以升级硬件加密绑定）',
-      _ => '重启系统后始终强制验证主密码',
+      'strongbox' => l10n.settingsBackingStrongbox,
+      'tee' => l10n.settingsBackingTee,
+      'tpm_cng' => l10n.settingsBackingTpmCng,
+      'software_cng' => l10n.settingsBackingSoftwareCng,
+      'legacy' => l10n.settingsBackingLegacy,
+      _ => l10n.settingsBackingDefault,
     };
   }
 
@@ -616,21 +668,34 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     try {
       final res = await vaultNotifier.syncVaultWithWebDav(activeVault);
       if (!mounted) return;
+      final l10n = context.l10n;
       final attText =
           (res.downloadedAttachments > 0 || res.uploadedAttachments > 0)
-              ? '，附件 ↓${res.downloadedAttachments}/↑${res.uploadedAttachments}'
+              ? l10n.settingsSyncAttachmentDelta(
+                  res.downloadedAttachments,
+                  res.uploadedAttachments,
+                )
               : '';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            '${res.incrementalUsed ? '增量同步完成' : '同步完成'}：下载 ${res.downloadedItems} 项，上传 ${res.uploadedItems} 项$attText',
+            l10n.settingsSyncResult(
+              res.incrementalUsed
+                  ? l10n.settingsSyncIncrementalDone
+                  : l10n.settingsSyncDone,
+              res.downloadedItems,
+              res.uploadedItems,
+              attText,
+            ),
           ),
         ),
       );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('同步失败: $e')),
+        SnackBar(
+          content: Text(context.l10n.settingsSyncFailed('$e')),
+        ),
       );
     } finally {
       if (mounted) setState(() => _syncing = false);
@@ -658,6 +723,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     required VaultSessionNotifier vaultNotifier,
     required UnlockedVault? activeVault,
   }) {
+    final l10n = context.l10n;
     final visibleSections = <_SettingsSection>[
       _SettingsSection.securityAndAutofill,
       _SettingsSection.vaults,
@@ -678,48 +744,67 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         case _SettingsSection.securityAndAutofill:
           return [
             if (PlatformBridge.isWindows || PlatformBridge.isAndroid)
-              _buildSubGroupHeader(context, '桌面与运行'),
+              _buildSubGroupHeader(context, l10n.settingsGroupDesktopRuntime),
             if (PlatformBridge.isAndroid)
               _SettingsActionCard(
-                title: 'Android 系统自动填充服务',
-                subtitle: _autofillEnabled ? '已启用' : '未启用（点击前往系统开启）',
+                title: l10n.settingsAndroidAutofillTitle,
+                subtitle: _autofillEnabled
+                    ? l10n.settingsAndroidAutofillEnabled
+                    : l10n.settingsAndroidAutofillDisabled,
                 trailing: TextButton(
                   onPressed: () async {
                     await PlatformBridge.requestEnableAutofillService();
                     await Future<void>.delayed(const Duration(seconds: 1));
                     _refreshAutofillStatus();
                   },
-                  child: Text(_autofillEnabled ? '刷新状态' : '去开启'),
+                  child: Text(
+                    _autofillEnabled
+                        ? l10n.settingsAndroidAutofillRefresh
+                        : l10n.settingsAndroidAutofillGoEnable,
+                  ),
                 ),
               ),
             if (PlatformBridge.isWindows) ...[
               _SettingsSwitchCard(
-                title: '关闭窗口时最小化到系统托盘',
-                subtitle: '保持后台托盘驻留，可通过托盘图标或 Ctrl+Alt+V 随时唤起',
+                title: l10n.settingsLaunchAtStartup,
+                subtitle: l10n.settingsLaunchAtStartupSubtitle,
+                value: settings.launchAtStartup,
+                onChanged: (v) async {
+                  final ok = await settingsNotifier.setLaunchAtStartup(v);
+                  if (!ok && context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(l10n.settingsLaunchAtStartupFailed),
+                      ),
+                    );
+                  }
+                },
+              ),
+              _SettingsSwitchCard(
+                title: l10n.settingsMinimizeToTray,
+                subtitle: l10n.settingsMinimizeToTraySubtitle,
                 value: settings.minimizeToTrayOnClose,
                 onChanged: settingsNotifier.setMinimizeToTrayOnClose,
               ),
               _SettingsSwitchCard(
-                title: '全局快捷键唤起悬浮助手 (Ctrl+Alt+V)',
-                subtitle: '任意桌面应用中按下 Ctrl+Alt+V 快速搜索并复制账号、密码与 2FA',
+                title: l10n.settingsGlobalHotkey,
+                subtitle: l10n.settingsGlobalHotkeySubtitle,
                 value: settings.enableGlobalAssistantHotkey,
                 onChanged: (v) async {
                   final ok = await settingsNotifier
                       .setEnableGlobalAssistantHotkey(v);
                   if (!ok && v && context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text(
-                          '全局快捷键 Ctrl+Alt+V 注册失败，可能已被其他软件占用',
-                        ),
+                      SnackBar(
+                        content: Text(l10n.settingsGlobalHotkeyFailed),
                       ),
                     );
                   }
                 },
               ),
               _SettingsActionCard(
-                title: '打开桌面悬浮快捷助手',
-                subtitle: '切换为置顶紧凑小窗模式（Esc 可快速隐藏回托盘）',
+                title: l10n.settingsOpenFloatingAssistant,
+                subtitle: l10n.settingsOpenFloatingAssistantSubtitle,
                 trailing: Icon(
                   Icons.chevron_right_rounded,
                   color: colorScheme.onSurfaceVariant,
@@ -730,41 +815,50 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 },
               ),
             ],
-            _buildSubGroupHeader(context, '安全与锁定'),
+            _buildSubGroupHeader(context, l10n.settingsGroupSecurityLock),
             if (PlatformBridge.isWindows)
               _SettingsSwitchCard(
-                title: '系统锁屏或休眠时自动锁定',
-                subtitle: '按下 Win+L 锁屏、切换桌面或系统进入睡眠/休眠时立即锁定保险库',
+                title: l10n.settingsLockOnSystemLock,
+                subtitle: l10n.settingsLockOnSystemLockSubtitle,
                 value: settings.lockOnSystemLock,
                 onChanged: settingsNotifier.setLockOnSystemLock,
               ),
             if (PlatformBridge.isAndroid || PlatformBridge.isWindows)
               _SettingsSwitchCard(
                 title: PlatformBridge.isAndroid
-                    ? '禁止截屏与最近任务预览'
-                    : '禁止截屏与屏幕录制保护',
+                    ? l10n.settingsFlagSecureAndroid
+                    : l10n.settingsFlagSecureWindows,
                 subtitle: PlatformBridge.isAndroid
-                    ? '开启 Android FLAG_SECURE 保护敏感界面'
-                    : '启用 Windows 窗口防捕获保护（使用远程桌面/虚拟显示器时请保持关闭，否则窗口不可见）',
+                    ? l10n.settingsFlagSecureAndroidSubtitle
+                    : l10n.settingsFlagSecureWindowsSubtitle,
                 value: settings.flagSecure,
                 onChanged: settingsNotifier.setFlagSecure,
               ),
             _SettingsSwitchCard(
-              title: '每次启动应用先验证主密码',
-              subtitle: '重新打开软件时禁止直接使用 PIN / 生物识别解锁（系统重启后始终强制主密码）',
+              title: l10n.settingsRequireMasterOnStart,
+              subtitle: l10n.settingsRequireMasterOnStartSubtitle,
               value: settings.requireMasterPasswordOnAppStart,
               onChanged: settingsNotifier.setRequireMasterPasswordOnAppStart,
             ),
             _SettingsActionCard(
-              title: '无操作自动锁定',
+              title: l10n.settingsAutoLockTitle,
               trailing: DropdownButton<int>(
                 value: settings.autoLockMinutes,
                 underline: const SizedBox.shrink(),
-                items: const [
-                  DropdownMenuItem(value: 1, child: Text('1 分钟')),
-                  DropdownMenuItem(value: 5, child: Text('5 分钟')),
-                  DropdownMenuItem(value: 15, child: Text('15 分钟')),
-                  DropdownMenuItem(value: 0, child: Text('从不')),
+                items: [
+                  DropdownMenuItem(
+                    value: 1,
+                    child: Text(l10n.settingsMinutesCount(1)),
+                  ),
+                  DropdownMenuItem(
+                    value: 5,
+                    child: Text(l10n.settingsMinutesCount(5)),
+                  ),
+                  DropdownMenuItem(
+                    value: 15,
+                    child: Text(l10n.settingsMinutesCount(15)),
+                  ),
+                  DropdownMenuItem(value: 0, child: Text(l10n.settingsNever)),
                 ],
                 onChanged: (v) {
                   if (v != null) settingsNotifier.setAutoLockMinutes(v);
@@ -772,15 +866,27 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
             ),
             _SettingsActionCard(
-              title: '剪贴板自动清除',
+              title: l10n.settingsClipboardClearTitle,
               trailing: DropdownButton<int>(
                 value: settings.clipboardClearSeconds,
                 underline: const SizedBox.shrink(),
-                items: const [
-                  DropdownMenuItem(value: 15, child: Text('15 秒')),
-                  DropdownMenuItem(value: 30, child: Text('30 秒')),
-                  DropdownMenuItem(value: 60, child: Text('60 秒')),
-                  DropdownMenuItem(value: 0, child: Text('关闭')),
+                items: [
+                  DropdownMenuItem(
+                    value: 15,
+                    child: Text(l10n.settingsSecondsCount(15)),
+                  ),
+                  DropdownMenuItem(
+                    value: 30,
+                    child: Text(l10n.settingsSecondsCount(30)),
+                  ),
+                  DropdownMenuItem(
+                    value: 60,
+                    child: Text(l10n.settingsSecondsCount(60)),
+                  ),
+                  DropdownMenuItem(
+                    value: 0,
+                    child: Text(l10n.settingsSwitchOff),
+                  ),
                 ],
                 onChanged: (v) {
                   if (v != null) {
@@ -796,15 +902,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             if (activeVault != null) ...[
               _buildSubGroupHeader(
                 context,
-                '当前保险库 (${activeVault.summary.name})',
+                l10n.settingsCurrentVault(activeVault.summary.name),
               ),
               FutureBuilder<String>(
                 future: _getBackingFuture(vaultNotifier, activeVault.summary),
                 builder: (ctx, snap) => _SettingsSwitchCard(
                   title: PlatformBridge.isDesktop
-                      ? 'Windows Hello 快捷解锁（含设备 PIN）'
-                      : '指纹 / 面容解锁',
+                      ? l10n.settingsBiometricDesktopTitle
+                      : l10n.settingsBiometricMobileTitle,
                   subtitle: _backingSubtitle(
+                    l10n,
                     snap.data ?? 'none',
                     activeVault.summary.biometricEnabled,
                   ),
@@ -821,10 +928,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ),
               ),
               _SettingsSwitchCard(
-                title: 'PIN 码快捷解锁',
+                title: l10n.settingsQuickPinTitle,
                 subtitle: activeVault.summary.pinEnabled
-                    ? '已启用（自动锁定后打开应用时可直接输入 PIN 码解锁）'
-                    : '设置 4–16 位应用内 PIN 码，自动锁定后无需系统弹窗直接输入解锁',
+                    ? l10n.settingsQuickPinEnabledSubtitle
+                    : l10n.settingsQuickPinDisabledSubtitle,
                 value: activeVault.summary.pinEnabled,
                 onChanged: (v) async {
                   if (v) {
@@ -833,7 +940,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     await vaultNotifier.disableQuickPin(activeVault);
                     if (context.mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('已关闭快捷 PIN 码解锁')),
+                        SnackBar(
+                          content: Text(l10n.settingsQuickPinDisabledToast),
+                        ),
                       );
                     }
                   }
@@ -841,7 +950,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
               if (activeVault.summary.pinEnabled)
                 _SettingsActionCard(
-                  title: '修改快捷 PIN 码',
+                  title: l10n.settingsQuickPinChange,
                   trailing: Icon(
                     Icons.chevron_right_rounded,
                     color: colorScheme.onSurfaceVariant,
@@ -849,7 +958,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   onTap: () => _setupQuickPinDialog(activeVault),
                 ),
               _SettingsActionCard(
-                title: '修改主密码',
+                title: l10n.settingsChangeMasterPassword,
                 trailing: Icon(
                   Icons.chevron_right_rounded,
                   color: colorScheme.onSurfaceVariant,
@@ -857,10 +966,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 onTap: () => _changeMasterPasswordDialog(activeVault),
               ),
               _SettingsActionCard(
-                title: 'WebDAV 云同步配置',
+                title: l10n.settingsWebDavConfig,
                 subtitle: activeVault.summary.lastSyncedAt == null
-                    ? '尚未同步'
-                    : '上次同步: ${activeVault.summary.lastSyncedAt!.toLocal()}',
+                    ? l10n.settingsWebDavNeverSynced
+                    : l10n.settingsWebDavLastSynced(
+                        '${activeVault.summary.lastSyncedAt!.toLocal()}',
+                      ),
                 trailing: Icon(
                   Icons.chevron_right_rounded,
                   color: colorScheme.onSurfaceVariant,
@@ -874,7 +985,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
               if (activeVault.summary.webDavEnabled)
                 _SettingsActionCard(
-                  title: '立即同步此保险库',
+                  title: l10n.settingsSyncNow,
                   trailing: _syncing
                       ? const SizedBox(
                           width: 20,
@@ -890,7 +1001,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       : () => _syncNow(vaultNotifier, activeVault),
                 ),
               _SettingsActionCard(
-                title: '创建新保险库（多库隔离）',
+                title: l10n.settingsCreateVaultMulti,
                 trailing: Icon(
                   Icons.add_box_outlined,
                   color: colorScheme.onSurfaceVariant,
@@ -898,7 +1009,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 onTap: _createNewVaultDialog,
               ),
               _SettingsActionCard(
-                title: '从 WebDAV 发现并恢复保险库',
+                title: l10n.settingsRestoreFromWebDav,
                 trailing: Icon(
                   Icons.cloud_download_outlined,
                   color: colorScheme.onSurfaceVariant,
@@ -909,11 +1020,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             if (session.vaults.isNotEmpty) ...[
               _buildSubGroupHeader(
                 context,
-                '全部保险库管理 (${session.vaults.length})',
+                l10n.settingsAllVaults(session.vaults.length),
               ),
               ...session.vaults.map((v) {
                 final unlocked = session.unlockedVaults[v.id];
                 final isUnlocked = unlocked != null;
+                final statusText = isUnlocked
+                    ? l10n.settingsVaultUnlockedStatus(
+                        unlocked.data.items.where((i) => !i.isDeleted).length,
+                      )
+                    : l10n.settingsVaultLockedStatus;
                 return _SettingsActionCard(
                   leading: Icon(
                     isUnlocked
@@ -922,33 +1038,31 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     color: isUnlocked ? colorScheme.primary : null,
                   ),
                   title: v.name,
-                  subtitle:
-                      '${isUnlocked ? '已解锁 (${unlocked.data.items.where((i) => !i.isDeleted).length} 项)' : '已锁定'}'
-                      '${v.webDavEnabled ? ' · WebDAV' : ''}',
+                  subtitle: '$statusText${v.webDavEnabled ? ' · WebDAV' : ''}',
                   trailing: Wrap(
                     spacing: 4,
                     children: [
                       if (!isUnlocked)
                         IconButton(
-                          tooltip: '解锁保险库',
+                          tooltip: l10n.settingsVaultUnlockTooltip,
                           icon: const Icon(Icons.key_rounded),
                           onPressed: () =>
                               showUnlockVaultDialog(context, ref, v),
                         )
                       else ...[
                         IconButton(
-                          tooltip: '切换为主视图',
+                          tooltip: l10n.settingsVaultSetPrimaryTooltip,
                           icon: const Icon(Icons.check_circle_outline_rounded),
                           onPressed: () => vaultNotifier.selectVault(v.id),
                         ),
                         IconButton(
-                          tooltip: '重命名',
+                          tooltip: l10n.settingsVaultRenameTooltip,
                           icon: const Icon(Icons.drive_file_rename_outline),
                           onPressed: () => _renameVaultDialog(unlocked),
                         ),
                       ],
                       IconButton(
-                        tooltip: '删除保险库',
+                        tooltip: l10n.settingsVaultDeleteTooltip,
                         icon: Icon(
                           Icons.delete_outline_rounded,
                           color: colorScheme.error,
@@ -964,24 +1078,24 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
         case _SettingsSection.browserIpc:
           return [
-            _buildSubGroupHeader(context, 'Native Messaging Host'),
+            _buildSubGroupHeader(context, l10n.settingsNmhGroup),
             _SettingsActionCard(
-              title: '配置 Chrome / Edge / Firefox 扩展通信',
+              title: l10n.settingsNmhTitle,
               subtitle:
                   BrowserExtensionRegistrar.resolveNmhExecutablePath() != null
-                      ? 'Same-SID Named Pipe + X25519 + AES-256-GCM 已就绪'
-                      : '未检测到 vaultpass-nmh.exe（请构建后注册）',
+                      ? l10n.settingsNmhReady
+                      : l10n.settingsNmhMissing,
               trailing: FilledButton.tonal(
                 onPressed: _registerBrowserHostDialog,
-                child: const Text('注册 Host'),
+                child: Text(l10n.settingsNmhButton),
               ),
             ),
-            _buildSubGroupHeader(context, '已配对浏览器'),
+            _buildSubGroupHeader(context, l10n.settingsPairedBrowsersGroup),
             if (session.pairedBrowsers.isEmpty)
-              const _SettingsActionCard(
-                leading: Icon(Icons.link_off_rounded),
-                title: '暂无已配对浏览器',
-                subtitle: '在浏览器扩展点击连接时，将弹出 6 位配对码进行首次绑定',
+              _SettingsActionCard(
+                leading: const Icon(Icons.link_off_rounded),
+                title: l10n.settingsNoPairedBrowsers,
+                subtitle: l10n.settingsNoPairedBrowsersSubtitle,
               )
             else
               ...session.pairedBrowsers.map(
@@ -995,7 +1109,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     onPressed: () =>
                         vaultNotifier.revokePairedBrowser(client.clientId),
                     child: Text(
-                      '撤销授权',
+                      l10n.settingsRevokeAuth,
                       style: TextStyle(color: colorScheme.error),
                     ),
                   ),
@@ -1005,11 +1119,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
         case _SettingsSection.backupAndMigration:
           return [
-            _buildSubGroupHeader(context, '导入与导出'),
+            _buildSubGroupHeader(context, l10n.settingsImportExportGroup),
             _SettingsActionCard(
               leading: const Icon(Icons.file_upload_outlined),
-              title: '导入密码文件（CSV / JSON / TXT）',
-              subtitle: '支持 Enpass、Chrome、Bitwarden 及 VaultPass 导出文件',
+              title: l10n.settingsImportPasswords,
+              subtitle: l10n.settingsImportPasswordsSubtitle,
               trailing: Icon(
                 Icons.chevron_right_rounded,
                 color: colorScheme.onSurfaceVariant,
@@ -1019,8 +1133,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             if (activeVault != null)
               _SettingsActionCard(
                 leading: const Icon(Icons.file_download_outlined),
-                title: '导出密码（选择文件格式）',
-                subtitle: '支持 .vpx 加密备份与 .json / .csv / .txt（需验证主密码）',
+                title: l10n.settingsExportPasswords,
+                subtitle: l10n.settingsExportPasswordsSubtitle,
                 trailing: Icon(
                   Icons.chevron_right_rounded,
                   color: colorScheme.onSurfaceVariant,
@@ -1031,25 +1145,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
         case _SettingsSection.appearanceAndAbout:
           return [
-            _buildSubGroupHeader(context, '外观与工具'),
+            _buildSubGroupHeader(context, l10n.settingsGroupAppearanceTools),
             _SettingsActionCard(
               leading: const Icon(Icons.brightness_6_outlined),
-              title: '界面主题',
+              title: l10n.settingsThemeTitle,
               trailing: DropdownButton<ThemeMode>(
                 value: settings.themeMode,
                 underline: const SizedBox.shrink(),
-                items: const [
+                items: [
                   DropdownMenuItem(
                     value: ThemeMode.system,
-                    child: Text('跟随系统'),
+                    child: Text(l10n.settingsThemeSystem),
                   ),
                   DropdownMenuItem(
                     value: ThemeMode.light,
-                    child: Text('浅色'),
+                    child: Text(l10n.settingsThemeLight),
                   ),
                   DropdownMenuItem(
                     value: ThemeMode.dark,
-                    child: Text('深色'),
+                    child: Text(l10n.settingsThemeDark),
                   ),
                 ],
                 onChanged: (v) {
@@ -1058,9 +1172,33 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
             ),
             _SettingsActionCard(
+              leading: const Icon(Icons.language_rounded),
+              title: l10n.settingsLanguage,
+              subtitle: l10n.settingsLanguageSubtitle,
+              trailing: DropdownButton<AppLanguage>(
+                value: settings.language,
+                underline: const SizedBox.shrink(),
+                items: AppLanguage.values
+                    .map(
+                      (lang) => DropdownMenuItem(
+                        value: lang,
+                        child: Text(
+                          lang == AppLanguage.system
+                              ? l10n.languageFollowSystem
+                              : lang.nativeName,
+                        ),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (v) {
+                  if (v != null) settingsNotifier.setLanguage(v);
+                },
+              ),
+            ),
+            _SettingsActionCard(
               leading: const Icon(Icons.password_rounded),
-              title: '强密码生成器',
-              subtitle: '随机高熵密码与易记短语生成',
+              title: l10n.settingsPasswordGeneratorTitle,
+              subtitle: l10n.settingsPasswordGeneratorSubtitle,
               trailing: Icon(
                 Icons.chevron_right_rounded,
                 color: colorScheme.onSurfaceVariant,
@@ -1072,13 +1210,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ),
               ),
             ),
-            _buildSubGroupHeader(context, '关于'),
+            _buildSubGroupHeader(context, l10n.settingsGroupAbout),
             _SettingsActionCard(
               leading: const Icon(Icons.info_outline_rounded),
-              title: 'VaultPass 跨平台密码管理器',
+              title: l10n.settingsAboutTitle,
               subtitle:
                   'v${AppInfo.version} · Argon2id + AES-256-GCM · SQLCipher (FTS5)\n'
-                  '${VaultCrypto.isNativeCryptoActive ? 'Rust 原生加密引擎 (mlock + zxcvbn)' : 'Dart 兼容加密引擎'}',
+                  '${VaultCrypto.isNativeCryptoActive ? l10n.settingsAboutEngineNative : l10n.settingsAboutEngineDart}',
             ),
           ];
       }
@@ -1102,11 +1240,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Padding(
-                  padding: EdgeInsets.fromLTRB(18, 18, 16, 12),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 18, 16, 12),
                   child: Text(
-                    '设置',
-                    style: TextStyle(
+                    l10n.settingsTitle,
+                    style: const TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w600,
                     ),
@@ -1206,7 +1344,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                   const SizedBox(width: 10),
                                   Expanded(
                                     child: Text(
-                                      sec.title,
+                                      sec.localizedTitle(l10n),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
@@ -1244,7 +1382,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     children: [
                       Expanded(
                         child: Text(
-                          activeSection.title,
+                          activeSection.localizedTitle(l10n),
                           style: const TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w600,
@@ -1262,9 +1400,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         child: InkWell(
                           borderRadius: BorderRadius.circular(8),
                           onTap: () => Navigator.of(context).pop(),
-                          child: const Tooltip(
-                            message: '关闭设置',
-                            child: SizedBox(
+                          child: Tooltip(
+                            message: l10n.settingsCloseTooltip,
+                            child: const SizedBox(
                               width: 34,
                               height: 34,
                               child: Icon(Icons.close_rounded, size: 18),
@@ -1318,9 +1456,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       );
     }
 
+    final l10n = context.l10n;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('设置与同步'),
+        title: Text(l10n.settingsTitleSync),
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),
@@ -1328,8 +1467,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           Card(
             child: ListTile(
               leading: const Icon(Icons.password_rounded),
-              title: const Text('强密码生成器'),
-              subtitle: const Text('随机高熵密码与易记短语生成'),
+              title: Text(l10n.settingsPasswordGeneratorTitle),
+              subtitle: Text(l10n.settingsPasswordGeneratorSubtitle),
               trailing: const Icon(Icons.chevron_right_rounded),
               onTap: () => Navigator.push(
                 context,
@@ -1342,7 +1481,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           const SizedBox(height: 14),
           if (activeVault != null) ...[
             Text(
-              '当前保险库 (${activeVault.summary.name})',
+              l10n.settingsCurrentVault(activeVault.summary.name),
               style: Theme.of(context).textTheme.labelLarge,
             ),
             const SizedBox(height: 6),
@@ -1358,11 +1497,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       secondary: const Icon(Icons.fingerprint_rounded),
                       title: Text(
                         PlatformBridge.isDesktop
-                            ? 'Windows Hello 快捷解锁（含设备 PIN）'
-                            : '指纹 / 面容解锁',
+                            ? l10n.settingsBiometricDesktopTitle
+                            : l10n.settingsBiometricMobileTitle,
                       ),
                       subtitle: Text(
                         _backingSubtitle(
+                          l10n,
                           snap.data ?? 'none',
                           activeVault.summary.biometricEnabled,
                         ),
@@ -1381,11 +1521,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ),
                   SwitchListTile(
                     secondary: const Icon(Icons.dialpad_rounded),
-                    title: const Text('PIN 码快捷解锁'),
+                    title: Text(l10n.settingsQuickPinTitle),
                     subtitle: Text(
                       activeVault.summary.pinEnabled
-                          ? '已启用（自动锁定后打开应用时可直接输入 PIN 码解锁）'
-                          : '设置 4–16 位应用内 PIN 码，自动锁定后无需系统弹窗直接输入解锁',
+                          ? l10n.settingsQuickPinEnabledSubtitle
+                          : l10n.settingsQuickPinDisabledSubtitle,
                     ),
                     value: activeVault.summary.pinEnabled,
                     onChanged: (v) async {
@@ -1395,7 +1535,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         await vaultNotifier.disableQuickPin(activeVault);
                         if (context.mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('已关闭快捷 PIN 码解锁')),
+                            SnackBar(
+                              content: Text(l10n.settingsQuickPinDisabledToast),
+                            ),
                           );
                         }
                       }
@@ -1404,23 +1546,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   if (activeVault.summary.pinEnabled)
                     ListTile(
                       leading: const Icon(Icons.password_outlined),
-                      title: const Text('修改快捷 PIN 码'),
+                      title: Text(l10n.settingsQuickPinChange),
                       trailing: const Icon(Icons.chevron_right_rounded),
                       onTap: () => _setupQuickPinDialog(activeVault),
                     ),
                   ListTile(
                     leading: const Icon(Icons.key_rounded),
-                    title: const Text('修改主密码'),
+                    title: Text(l10n.settingsChangeMasterPassword),
                     trailing: const Icon(Icons.chevron_right_rounded),
                     onTap: () => _changeMasterPasswordDialog(activeVault),
                   ),
                   ListTile(
                     leading: const Icon(Icons.cloud_sync_outlined),
-                    title: const Text('WebDAV 云同步配置'),
+                    title: Text(l10n.settingsWebDavConfig),
                     subtitle: Text(
                       activeVault.summary.lastSyncedAt == null
-                          ? '尚未同步'
-                          : '上次同步: ${activeVault.summary.lastSyncedAt!.toLocal()}',
+                          ? l10n.settingsWebDavNeverSynced
+                          : l10n.settingsWebDavLastSynced(
+                              '${activeVault.summary.lastSyncedAt!.toLocal()}',
+                            ),
                     ),
                     trailing: const Icon(Icons.chevron_right_rounded),
                     onTap: () => Navigator.push(
@@ -1439,44 +1583,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
                           : const Icon(Icons.sync_rounded),
-                      title: const Text('立即同步此保险库'),
+                      title: Text(l10n.settingsSyncNow),
                       onTap: _syncing
                           ? null
-                          : () async {
-                              setState(() => _syncing = true);
-                              try {
-                                final res = await vaultNotifier
-                                    .syncVaultWithWebDav(activeVault);
-                                if (!context.mounted) return;
-                                final attText = (res.downloadedAttachments > 0 ||
-                                        res.uploadedAttachments > 0)
-                                    ? '，附件 ↓${res.downloadedAttachments}/↑${res.uploadedAttachments}'
-                                    : '';
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                      '${res.incrementalUsed ? '增量同步完成' : '同步完成'}：下载 ${res.downloadedItems} 项，上传 ${res.uploadedItems} 项$attText',
-                                    ),
-                                  ),
-                                );
-                              } catch (e) {
-                                if (!context.mounted) return;
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text('同步失败: $e')),
-                                );
-                              } finally {
-                                if (mounted) setState(() => _syncing = false);
-                              }
-                            },
+                          : () => _syncNow(vaultNotifier, activeVault),
                     ),
                   ListTile(
                     leading: const Icon(Icons.add_box_outlined),
-                    title: const Text('创建新保险库（多库隔离）'),
+                    title: Text(l10n.settingsCreateVaultMulti),
                     onTap: _createNewVaultDialog,
                   ),
                   ListTile(
                     leading: const Icon(Icons.cloud_download_outlined),
-                    title: const Text('从 WebDAV 发现并恢复保险库'),
+                    title: Text(l10n.settingsRestoreFromWebDav),
                     onTap: () => showRestoreFromWebDavDialog(context, ref),
                   ),
                 ],
@@ -1486,7 +1605,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ],
           if (session.vaults.isNotEmpty) ...[
             Text(
-              '全部保险库管理 (${session.vaults.length})',
+              l10n.settingsAllVaults(session.vaults.length),
               style: Theme.of(context).textTheme.labelLarge,
             ),
             const SizedBox(height: 6),
@@ -1495,6 +1614,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 children: session.vaults.map((v) {
                   final unlocked = session.unlockedVaults[v.id];
                   final isUnlocked = unlocked != null;
+                  final statusText = isUnlocked
+                      ? l10n.settingsVaultUnlockedStatus(
+                          unlocked.data.items.where((i) => !i.isDeleted).length,
+                        )
+                      : l10n.settingsVaultLockedStatus;
                   return ListTile(
                     leading: Icon(
                       isUnlocked
@@ -1506,33 +1630,32 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ),
                     title: Text(v.name),
                     subtitle: Text(
-                      '${isUnlocked ? '已解锁 (${unlocked.data.items.where((i) => !i.isDeleted).length} 项)' : '已锁定'}'
-                      '${v.webDavEnabled ? ' · WebDAV' : ''}',
+                      '$statusText${v.webDavEnabled ? ' · WebDAV' : ''}',
                     ),
                     trailing: Wrap(
                       spacing: 4,
                       children: [
                         if (!isUnlocked)
                           IconButton(
-                            tooltip: '解锁保险库',
+                            tooltip: l10n.settingsVaultUnlockTooltip,
                             icon: const Icon(Icons.key_rounded),
                             onPressed: () =>
                                 showUnlockVaultDialog(context, ref, v),
                           )
                         else ...[
                           IconButton(
-                            tooltip: '切换为主视图',
+                            tooltip: l10n.settingsVaultSetPrimaryTooltip,
                             icon: const Icon(Icons.check_circle_outline_rounded),
                             onPressed: () => vaultNotifier.selectVault(v.id),
                           ),
                           IconButton(
-                            tooltip: '重命名',
+                            tooltip: l10n.settingsVaultRenameTooltip,
                             icon: const Icon(Icons.drive_file_rename_outline),
                             onPressed: () => _renameVaultDialog(unlocked),
                           ),
                         ],
                         IconButton(
-                          tooltip: '删除保险库',
+                          tooltip: l10n.settingsVaultDeleteTooltip,
                           icon: Icon(
                             Icons.delete_outline_rounded,
                             color: Theme.of(context).colorScheme.error,
@@ -1547,7 +1670,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
             const SizedBox(height: 14),
           ],
-          Text('安全与自动填充', style: Theme.of(context).textTheme.labelLarge),
+          Text(
+            l10n.settingsSectionSecurity,
+            style: Theme.of(context).textTheme.labelLarge,
+          ),
           const SizedBox(height: 6),
           Card(
             child: Column(
@@ -1555,15 +1681,23 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 if (PlatformBridge.isAndroid)
                   ListTile(
                     leading: const Icon(Icons.auto_fix_high_rounded),
-                    title: const Text('Android 系统自动填充服务'),
-                    subtitle: Text(_autofillEnabled ? '已启用' : '未启用（点击前往系统开启）'),
+                    title: Text(l10n.settingsAndroidAutofillTitle),
+                    subtitle: Text(
+                      _autofillEnabled
+                          ? l10n.settingsAndroidAutofillEnabled
+                          : l10n.settingsAndroidAutofillDisabled,
+                    ),
                     trailing: TextButton(
                       onPressed: () async {
                         await PlatformBridge.requestEnableAutofillService();
                         await Future<void>.delayed(const Duration(seconds: 1));
                         _refreshAutofillStatus();
                       },
-                      child: Text(_autofillEnabled ? '刷新状态' : '去开启'),
+                      child: Text(
+                        _autofillEnabled
+                            ? l10n.settingsAndroidAutofillRefresh
+                            : l10n.settingsAndroidAutofillGoEnable,
+                      ),
                     ),
                   ),
                 if (PlatformBridge.isAndroid || PlatformBridge.isWindows)
@@ -1571,52 +1705,60 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     secondary: const Icon(Icons.screenshot_monitor_outlined),
                     title: Text(
                       PlatformBridge.isAndroid
-                          ? '禁止截屏与最近任务预览'
-                          : '禁止截屏与屏幕录制保护',
+                          ? l10n.settingsFlagSecureAndroid
+                          : l10n.settingsFlagSecureWindows,
                     ),
                     subtitle: Text(
                       PlatformBridge.isAndroid
-                          ? '开启 Android FLAG_SECURE 保护敏感界面'
-                          : '启用 Windows 窗口防捕获保护（使用远程桌面/虚拟显示器时请保持关闭，否则窗口不可见）',
+                          ? l10n.settingsFlagSecureAndroidSubtitle
+                          : l10n.settingsFlagSecureWindowsSubtitle,
                     ),
                     value: settings.flagSecure,
                     onChanged: settingsNotifier.setFlagSecure,
                   ),
                 if (PlatformBridge.isWindows) ...[
                   SwitchListTile(
+                    secondary: const Icon(Icons.power_settings_new_rounded),
+                    title: Text(l10n.settingsLaunchAtStartup),
+                    subtitle: Text(l10n.settingsLaunchAtStartupSubtitle),
+                    value: settings.launchAtStartup,
+                    onChanged: (v) async {
+                      final ok = await settingsNotifier.setLaunchAtStartup(v);
+                      if (!ok && context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(l10n.settingsLaunchAtStartupFailed),
+                          ),
+                        );
+                      }
+                    },
+                  ),
+                  SwitchListTile(
                     secondary: const Icon(Icons.desktop_access_disabled_outlined),
-                    title: const Text('系统锁屏或休眠时自动锁定'),
-                    subtitle: const Text(
-                      '按下 Win+L 锁屏、切换桌面或系统进入睡眠/休眠时立即锁定保险库',
-                    ),
+                    title: Text(l10n.settingsLockOnSystemLock),
+                    subtitle: Text(l10n.settingsLockOnSystemLockSubtitle),
                     value: settings.lockOnSystemLock,
                     onChanged: settingsNotifier.setLockOnSystemLock,
                   ),
                   SwitchListTile(
                     secondary: const Icon(Icons.minimize_rounded),
-                    title: const Text('关闭窗口时最小化到系统托盘'),
-                    subtitle: const Text(
-                      '保持后台托盘驻留，可通过托盘图标或 Ctrl+Alt+V 随时唤起',
-                    ),
+                    title: Text(l10n.settingsMinimizeToTray),
+                    subtitle: Text(l10n.settingsMinimizeToTraySubtitle),
                     value: settings.minimizeToTrayOnClose,
                     onChanged: settingsNotifier.setMinimizeToTrayOnClose,
                   ),
                   SwitchListTile(
                     secondary: const Icon(Icons.bolt_rounded),
-                    title: const Text('全局快捷键唤起悬浮助手 (Ctrl+Alt+V)'),
-                    subtitle: const Text(
-                      '任意桌面应用中按下 Ctrl+Alt+V 快速搜索并复制账号、密码与 2FA',
-                    ),
+                    title: Text(l10n.settingsGlobalHotkey),
+                    subtitle: Text(l10n.settingsGlobalHotkeySubtitle),
                     value: settings.enableGlobalAssistantHotkey,
                     onChanged: (v) async {
                       final ok = await settingsNotifier
                           .setEnableGlobalAssistantHotkey(v);
                       if (!ok && v && context.mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text(
-                              '全局快捷键 Ctrl+Alt+V 注册失败，可能已被其他软件占用',
-                            ),
+                          SnackBar(
+                            content: Text(l10n.settingsGlobalHotkeyFailed),
                           ),
                         );
                       }
@@ -1624,32 +1766,42 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ),
                   ListTile(
                     leading: const Icon(Icons.picture_in_picture_alt_rounded),
-                    title: const Text('打开桌面悬浮快捷助手'),
-                    subtitle: const Text('切换为置顶紧凑小窗模式（Esc 可快速隐藏回托盘）'),
+                    title: Text(l10n.settingsOpenFloatingAssistant),
+                    subtitle: Text(l10n.settingsOpenFloatingAssistantSubtitle),
                     trailing: const Icon(Icons.chevron_right_rounded),
                     onTap: () => vaultNotifier.openAssistantMode(),
                   ),
                 ],
                 SwitchListTile(
                   secondary: const Icon(Icons.lock_person_outlined),
-                  title: const Text('每次启动应用先验证主密码'),
-                  subtitle: const Text(
-                    '重新打开软件时禁止直接使用 PIN / 生物识别解锁（系统重启后始终强制主密码）',
-                  ),
+                  title: Text(l10n.settingsRequireMasterOnStart),
+                  subtitle: Text(l10n.settingsRequireMasterOnStartSubtitle),
                   value: settings.requireMasterPasswordOnAppStart,
                   onChanged:
                       settingsNotifier.setRequireMasterPasswordOnAppStart,
                 ),
                 ListTile(
                   leading: const Icon(Icons.timer_outlined),
-                  title: const Text('无操作自动锁定'),
+                  title: Text(l10n.settingsAutoLockTitle),
                   trailing: DropdownButton<int>(
                     value: settings.autoLockMinutes,
-                    items: const [
-                      DropdownMenuItem(value: 1, child: Text('1 分钟')),
-                      DropdownMenuItem(value: 5, child: Text('5 分钟')),
-                      DropdownMenuItem(value: 15, child: Text('15 分钟')),
-                      DropdownMenuItem(value: 0, child: Text('从不')),
+                    items: [
+                      DropdownMenuItem(
+                        value: 1,
+                        child: Text(l10n.settingsMinutesCount(1)),
+                      ),
+                      DropdownMenuItem(
+                        value: 5,
+                        child: Text(l10n.settingsMinutesCount(5)),
+                      ),
+                      DropdownMenuItem(
+                        value: 15,
+                        child: Text(l10n.settingsMinutesCount(15)),
+                      ),
+                      DropdownMenuItem(
+                        value: 0,
+                        child: Text(l10n.settingsNever),
+                      ),
                     ],
                     onChanged: (v) {
                       if (v != null) settingsNotifier.setAutoLockMinutes(v);
@@ -1658,14 +1810,26 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ),
                 ListTile(
                   leading: const Icon(Icons.content_paste_off_outlined),
-                  title: const Text('剪贴板自动清除'),
+                  title: Text(l10n.settingsClipboardClearTitle),
                   trailing: DropdownButton<int>(
                     value: settings.clipboardClearSeconds,
-                    items: const [
-                      DropdownMenuItem(value: 15, child: Text('15 秒')),
-                      DropdownMenuItem(value: 30, child: Text('30 秒')),
-                      DropdownMenuItem(value: 60, child: Text('60 秒')),
-                      DropdownMenuItem(value: 0, child: Text('关闭')),
+                    items: [
+                      DropdownMenuItem(
+                        value: 15,
+                        child: Text(l10n.settingsSecondsCount(15)),
+                      ),
+                      DropdownMenuItem(
+                        value: 30,
+                        child: Text(l10n.settingsSecondsCount(30)),
+                      ),
+                      DropdownMenuItem(
+                        value: 60,
+                        child: Text(l10n.settingsSecondsCount(60)),
+                      ),
+                      DropdownMenuItem(
+                        value: 0,
+                        child: Text(l10n.settingsSwitchOff),
+                      ),
                     ],
                     onChanged: (v) {
                       if (v != null) {
@@ -1679,29 +1843,33 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
           const SizedBox(height: 14),
           if (PlatformBridge.isWindows) ...[
-            Text('浏览器扩展与安全 IPC', style: Theme.of(context).textTheme.labelLarge),
+            Text(
+              l10n.settingsSectionBrowserIpc,
+              style: Theme.of(context).textTheme.labelLarge,
+            ),
             const SizedBox(height: 6),
             Card(
               child: Column(
                 children: [
                   ListTile(
                     leading: const Icon(Icons.extension_outlined),
-                    title: const Text('配置 Chrome / Edge / Firefox 扩展通信'),
+                    title: Text(l10n.settingsNmhTitle),
                     subtitle: Text(
-                      BrowserExtensionRegistrar.resolveNmhExecutablePath() != null
-                          ? 'Same-SID Named Pipe + X25519 + AES-256-GCM 已就绪'
-                          : '未检测到 vaultpass-nmh.exe（请构建后注册）',
+                      BrowserExtensionRegistrar.resolveNmhExecutablePath() !=
+                              null
+                          ? l10n.settingsNmhReady
+                          : l10n.settingsNmhMissing,
                     ),
                     trailing: FilledButton.tonal(
                       onPressed: _registerBrowserHostDialog,
-                      child: const Text('注册 Host'),
+                      child: Text(l10n.settingsNmhButton),
                     ),
                   ),
                   if (session.pairedBrowsers.isEmpty)
-                    const ListTile(
-                      leading: Icon(Icons.link_off_rounded),
-                      title: Text('暂无已配对浏览器'),
-                      subtitle: Text('在浏览器扩展点击连接时，将弹出 6 位配对码进行首次绑定'),
+                    ListTile(
+                      leading: const Icon(Icons.link_off_rounded),
+                      title: Text(l10n.settingsNoPairedBrowsers),
+                      subtitle: Text(l10n.settingsNoPairedBrowsersSubtitle),
                     )
                   else
                     ...session.pairedBrowsers.map(
@@ -1717,7 +1885,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           onPressed: () =>
                               vaultNotifier.revokePairedBrowser(client.clientId),
                           child: Text(
-                            '撤销授权',
+                            l10n.settingsRevokeAuth,
                             style: TextStyle(
                               color: Theme.of(context).colorScheme.error,
                             ),
@@ -1731,26 +1899,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             const SizedBox(height: 14),
           ],
           if (activeVault != null) ...[
-            Text('备份与迁移', style: Theme.of(context).textTheme.labelLarge),
+            Text(
+              l10n.settingsSectionBackup,
+              style: Theme.of(context).textTheme.labelLarge,
+            ),
             const SizedBox(height: 6),
             Card(
               child: Column(
                 children: [
                   ListTile(
                     leading: const Icon(Icons.file_upload_outlined),
-                    title: const Text('导入密码文件（CSV / JSON / TXT）'),
-                    subtitle: const Text(
-                      '支持 Enpass、Chrome、Bitwarden 及 VaultPass 导出文件',
-                    ),
+                    title: Text(l10n.settingsImportPasswords),
+                    subtitle: Text(l10n.settingsImportPasswordsSubtitle),
                     trailing: const Icon(Icons.chevron_right_rounded),
                     onTap: () => showImportPasswordFileFlow(context, ref),
                   ),
                   ListTile(
                     leading: const Icon(Icons.file_download_outlined),
-                    title: const Text('导出密码（选择文件格式）'),
-                    subtitle: const Text(
-                      '支持 .vpx 加密备份与 .json / .csv / .txt（需验证主密码）',
-                    ),
+                    title: Text(l10n.settingsExportPasswords),
+                    subtitle: Text(l10n.settingsExportPasswordsSubtitle),
                     trailing: const Icon(Icons.chevron_right_rounded),
                     onTap: () =>
                         showExportVaultFlow(context, ref, activeVault),
@@ -1760,28 +1927,31 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
             const SizedBox(height: 14),
           ],
-          Text('外观与关于', style: Theme.of(context).textTheme.labelLarge),
+          Text(
+            l10n.settingsSectionAppearance,
+            style: Theme.of(context).textTheme.labelLarge,
+          ),
           const SizedBox(height: 6),
           Card(
             child: Column(
               children: [
                 ListTile(
                   leading: const Icon(Icons.brightness_6_outlined),
-                  title: const Text('界面主题'),
+                  title: Text(l10n.settingsThemeTitle),
                   trailing: DropdownButton<ThemeMode>(
                     value: settings.themeMode,
-                    items: const [
+                    items: [
                       DropdownMenuItem(
                         value: ThemeMode.system,
-                        child: Text('跟随系统'),
+                        child: Text(l10n.settingsThemeSystem),
                       ),
                       DropdownMenuItem(
                         value: ThemeMode.light,
-                        child: Text('浅色'),
+                        child: Text(l10n.settingsThemeLight),
                       ),
                       DropdownMenuItem(
                         value: ThemeMode.dark,
-                        child: Text('深色'),
+                        child: Text(l10n.settingsThemeDark),
                       ),
                     ],
                     onChanged: (v) {
@@ -1790,11 +1960,34 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ),
                 ),
                 ListTile(
+                  leading: const Icon(Icons.language_rounded),
+                  title: Text(l10n.settingsLanguage),
+                  subtitle: Text(l10n.settingsLanguageSubtitle),
+                  trailing: DropdownButton<AppLanguage>(
+                    value: settings.language,
+                    items: AppLanguage.values
+                        .map(
+                          (lang) => DropdownMenuItem(
+                            value: lang,
+                            child: Text(
+                              lang == AppLanguage.system
+                                  ? l10n.languageFollowSystem
+                                  : lang.nativeName,
+                            ),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) settingsNotifier.setLanguage(v);
+                    },
+                  ),
+                ),
+                ListTile(
                   leading: const Icon(Icons.info_outline_rounded),
-                  title: const Text('VaultPass 跨平台密码管理器'),
+                  title: Text(l10n.settingsAboutTitle),
                   subtitle: Text(
                     'v${AppInfo.version} · Argon2id + AES-256-GCM · SQLCipher (FTS5)\n'
-                    '${VaultCrypto.isNativeCryptoActive ? 'Rust 原生加密引擎 (mlock + zxcvbn)' : 'Dart 兼容加密引擎'}',
+                    '${VaultCrypto.isNativeCryptoActive ? l10n.settingsAboutEngineNative : l10n.settingsAboutEngineDart}',
                   ),
                 ),
               ],
@@ -1821,6 +2014,7 @@ class _SettingsSwitchCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final isDark = AppTheme.isDark(context);
     final borderColor = AppTheme.borderColor(context);
     final colorScheme = Theme.of(context).colorScheme;
@@ -1861,7 +2055,7 @@ class _SettingsSwitchCard extends StatelessWidget {
           ),
           const SizedBox(width: 14),
           Text(
-            value ? '开启' : '关闭',
+            value ? l10n.settingsSwitchOn : l10n.settingsSwitchOff,
             style: TextStyle(
               fontSize: 12.5,
               color: value

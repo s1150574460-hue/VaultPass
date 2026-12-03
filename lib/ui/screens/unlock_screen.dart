@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/vault_models.dart';
 import '../../core/platform/platform_bridge.dart';
+import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
 import '../widgets/english_ime_guard.dart';
 import '../widgets/webdav_restore_dialog.dart';
@@ -94,8 +95,27 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
       },
     );
 
-    final session = ref.watch(vaultSessionProvider);
-    final settings = ref.watch(settingsProvider);
+    final l10n = context.l10n;
+    ref.watch(
+      vaultSessionProvider.select(
+        (s) => (
+          s.vaults,
+          s.selectedVaultId,
+          s.isBusy,
+          s.errorMessage,
+          s.masterUnlockedVaultIdsThisAppRun,
+          s.masterUnlockedVaultIdsThisOsBoot,
+          s.pendingAutofill,
+        ),
+      ),
+    );
+    ref.watch(
+      settingsProvider.select(
+        (s) => (s.requireMasterPasswordOnAppStart, s.loaded),
+      ),
+    );
+    final session = ref.read(vaultSessionProvider);
+    final settings = ref.read(settingsProvider);
     final vaults = session.vaults;
     final selectedVault = session.primaryVaultSummary;
 
@@ -115,17 +135,23 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
       requireOnAppStart: settings.requireMasterPasswordOnAppStart,
       settingsLoaded: settings.loaded,
     );
-    final pinBlock = session.pinBlockReason(
+    final pinBlockKind = session.pinBlockKind(
       selectedVault,
       requireOnAppStart: settings.requireMasterPasswordOnAppStart,
       settingsLoaded: settings.loaded,
     );
-    final bioBlock = session.biometricBlockReason(
+    final bioBlockKind = session.biometricBlockKind(
       selectedVault,
       requireOnAppStart: settings.requireMasterPasswordOnAppStart,
       settingsLoaded: settings.loaded,
     );
-    final activeBlockReason = pinBlock ?? bioBlock;
+    final activeBlockKind = pinBlockKind ?? bioBlockKind;
+    final activeBlockReason = switch (activeBlockKind) {
+      null => null,
+      QuickUnlockBlockKind.loadingSettings => l10n.unlockBlockLoadingSettings,
+      QuickUnlockBlockKind.osRebooted => l10n.unlockBlockOsRebooted,
+      QuickUnlockBlockKind.appRestarted => l10n.unlockBlockAppRestarted,
+    };
     final isPinMode = canUsePin && (_manualPinMode ?? true);
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -256,7 +282,9 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                                     onSubmitted: (_) =>
                                         _submit(selectedVault, isPinMode),
                                     decoration: InputDecoration(
-                                      hintText: isPinMode ? 'PIN 码' : '主密码',
+                                      hintText: isPinMode
+                                          ? l10n.labelPinCode
+                                          : l10n.labelMasterPassword,
                                       hintStyle: TextStyle(
                                         fontSize: 13.5,
                                         color: colorScheme.onSurfaceVariant
@@ -299,8 +327,8 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                                           children: [
                                             IconButton(
                                               tooltip: _obscure
-                                                  ? '显示内容'
-                                                  : '隐藏内容',
+                                                  ? l10n.tooltipShowContent
+                                                  : l10n.tooltipHideContent,
                                               padding: EdgeInsets.zero,
                                               constraints:
                                                   const BoxConstraints(
@@ -412,7 +440,7 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       _UnlockModeCircleButton(
-                                        label: '使用主密码解锁',
+                                        label: l10n.unlockUseMasterPassword,
                                         icon: Icons.key_rounded,
                                         backgroundColor: switcherBg,
                                         iconColor: colorScheme.onSurfaceVariant,
@@ -425,7 +453,7 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                                         _UnlockModeCircleButton(
                                           label: PlatformBridge.isDesktop
                                               ? 'Windows Hello'
-                                              : '生物识别解锁',
+                                              : l10n.unlockBiometricGeneric,
                                           icon: Icons.fingerprint_rounded,
                                           backgroundColor: switcherBg,
                                           iconColor:
@@ -447,7 +475,7 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                                     children: [
                                       if (canUsePin)
                                         _UnlockModeCircleButton(
-                                          label: '使用 PIN 码解锁',
+                                          label: l10n.unlockUsePin,
                                           icon: Icons.dialpad_rounded,
                                           backgroundColor: switcherBg,
                                           iconColor:
@@ -461,8 +489,8 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                                       if (canUseBiometric)
                                         _UnlockModeCircleButton(
                                           label: PlatformBridge.isDesktop
-                                              ? '使用 Windows Hello 解锁'
-                                              : '使用指纹 / 面容解锁',
+                                              ? l10n.unlockWithWindowsHello
+                                              : l10n.unlockWithFingerprintOrFace,
                                           icon: Icons.fingerprint_rounded,
                                           backgroundColor: switcherBg,
                                           iconColor:
@@ -487,7 +515,7 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                                     : () =>
                                         showRestoreFromWebDavDialog(context, ref),
                                 child: Text(
-                                  '从 WebDAV 恢复其他保险库',
+                                  l10n.unlockRestoreFromWebDav,
                                   style: TextStyle(
                                     fontSize: 12,
                                     color: colorScheme.onSurfaceVariant
@@ -539,7 +567,10 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                                       const SizedBox(width: 8),
                                       Flexible(
                                         child: Text(
-                                          '正在为 ${session.pendingAutofill!.displayTarget} 自动填充凭据',
+                                          l10n.unlockPendingAutofillBanner(
+                                            session.pendingAutofill!
+                                                .displayTarget,
+                                          ),
                                           overflow: TextOverflow.ellipsis,
                                           style: Theme.of(context)
                                               .textTheme
@@ -551,7 +582,7 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                                 ),
                               if (vaults.length > 1)
                                 PopupMenuButton<String>(
-                                  tooltip: '切换保险库',
+                                  tooltip: l10n.unlockSwitchVaultTooltip,
                                   initialValue: selectedVault.id,
                                   onSelected: (id) {
                                     _pwdCtrl.clear();

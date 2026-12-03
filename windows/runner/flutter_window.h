@@ -9,6 +9,7 @@
 #include <imm.h>
 
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "win32_window.h"
@@ -18,7 +19,8 @@
 class FlutterWindow : public Win32Window {
  public:
   // Creates a new FlutterWindow hosting a Flutter view running |project|.
-  explicit FlutterWindow(const flutter::DartProject& project);
+  explicit FlutterWindow(const flutter::DartProject& project,
+                         bool start_minimized = false);
   virtual ~FlutterWindow();
 
  protected:
@@ -45,6 +47,10 @@ class FlutterWindow : public Win32Window {
   HWND GetImeTargetWindow();
   void PushEnglishImeMode();
   void PopImeMode();
+  bool GetLaunchAtStartupEnabled();
+  bool SetLaunchAtStartupEnabled(bool enabled);
+  std::wstring GetCurrentExecutablePath();
+  static std::wstring Utf8ToWide(const std::string& utf8);
 
   struct SavedImeState {
     bool valid = false;
@@ -73,10 +79,16 @@ class FlutterWindow : public Win32Window {
   bool in_assistant_mode_ = false;
   bool window_in_assistant_bounds_ = false;
   bool window_visible_ = true;
+  bool start_minimized_ = false;
   bool has_saved_placement_ = false;
   WINDOWPLACEMENT normal_placement_{};
   bool has_assistant_rect_ = false;
   RECT assistant_rect_{};
+  std::wstring tray_label_show_main_ = L"\u6253\u5F00 VaultPass \u4E3B\u7A97\u53E3";
+  std::wstring tray_label_assistant_ =
+      L"\u60AC\u6D6E\u5FEB\u6377\u52A9\u624B (Ctrl+Alt+V)";
+  std::wstring tray_label_lock_ = L"\u7ACB\u5373\u9501\u5B9A\u4FDD\u9669\u5E93";
+  std::wstring tray_label_exit_ = L"\u9000\u51FA VaultPass";
   std::vector<SavedImeState> ime_stack_;
   VaultPassIpcPipeServer ipc_pipe_;
 };

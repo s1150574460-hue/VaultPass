@@ -11,6 +11,7 @@ import 'package:vaultpass/core/storage/vault_repository.dart';
 import 'package:vaultpass/core/sync/hlc.dart';
 import 'package:vaultpass/core/sync/hlc_merge.dart';
 import 'package:vaultpass/core/sync/webdav_sync_service.dart';
+import 'package:vaultpass/core/utils/text_encoding_repair.dart';
 
 class _MemDavServer {
   final Map<String, List<int>> files = {};
@@ -703,6 +704,180 @@ void main() {
 
         VaultCrypto.zeroize(keys.dek);
         VaultCrypto.zeroize(restoredB.dek);
+      } finally {
+        repoB.closeAllStores();
+        if (await tmpDirB.exists()) await tmpDirB.delete(recursive: true);
+      }
+    });
+
+    test(
+        'repairMojibakeText recovers 1x/2x/3x ISO-8859-1, CP1252, and mixed mojibake with zero false positives',
+        () {
+      String encodeLatin1Mojibake(String input, int rounds) {
+        var cur = input;
+        for (var i = 0; i < rounds; i++) {
+          cur = latin1.decode(utf8.encode(cur));
+        }
+        return cur;
+      }
+
+      // 1x, 2x, 3x ISO-8859-1 mojibake
+      for (final original in ['主保险库', '个人保险库', '主', '工作 · 家庭🔑']) {
+        expect(repairMojibakeText(encodeLatin1Mojibake(original, 1)), original);
+        expect(repairMojibakeText(encodeLatin1Mojibake(original, 2)), original);
+        expect(repairMojibakeText(encodeLatin1Mojibake(original, 3)), original);
+      }
+
+      // CP1252 mapped bytes (e.g. 0x99 -> ™, 0x93 -> “)
+      // "主保险库" = E4 B8 BB | E4 BF 9D | E9 99 A9 | E5 BA 93
+      const cp1252Mojibake = 'ä¸»ä¿\u009dé™©åº“';
+      expect(repairMojibakeText(cp1252Mojibake), '主保险库');
+
+      // Mixed mojibake + ASCII / valid Chinese
+      final mixedAscii = '${encodeLatin1Mojibake('主保险库', 1)} (Copy)';
+      expect(repairMojibakeText(mixedAscii), '主保险库 (Copy)');
+      final mixedCn = '${encodeLatin1Mojibake('主保险库', 1)} 副本';
+      expect(repairMojibakeText(mixedCn), '主保险库 副本');
+
+      // Zero false positives on valid ASCII, Unicode, Western European & punctuation
+      for (final clean in [
+        'Personal Vault',
+        '主保险库',
+        'ワーク 🔐',
+        'Café',
+        'Müller',
+        'Naïve',
+        'Résumé',
+        'Über',
+        'Apple™',
+        'Work — 2026',
+        '“Vault”',
+      ]) {
+        expect(repairMojibakeText(clean), clean);
+      }
+
+      // VaultSummary.fromJson & VaultHeader.fromJson repair on deserialize
+      final summary = VaultSummary.fromJson({
+        'id': 'v-1',
+        'name': encodeLatin1Mojibake('个人保险库', 2),
+        'filePath': '/tmp/v-1.db',
+        'createdAt': DateTime.utc(2026, 12, 3).toIso8601String(),
+      });
+      expect(summary.name, '个人保险库');
+    });
+
+    test(
+        'downloadRemoteVaultBundle heals pre-tainted cloud 1x/2x mojibake manifest.json and legacy .vpx headers',
+        () async {
+      String encodeLatin1Mojibake(String input, int rounds) {
+        var cur = input;
+        for (var i = 0; i < rounds; i++) {
+          cur = latin1.decode(utf8.encode(cur));
+        }
+        return cur;
+      }
+
+      final tmpDirB = await Directory.systemTemp.createTemp('vp_heal_b_');
+      final repoB = VaultRepository(
+        keyStore: _MemKeyStore(),
+        rootDirProvider: () async => tmpDirB,
+      );
+
+      try {
+        // Case 1: v2 manifest.json containing pre-tainted 2x mojibake in UTF-8 JSON
+        const v2Id = 'tainted-v2-vault';
+        final v2Keys = await VaultCrypto.createNewVaultKeys(
+          vaultId: v2Id,
+          vaultName: encodeLatin1Mojibake('个人保险库', 2),
+          masterPassword: 'HealMaster#2026',
+          useIsolate: false,
+          memoryKiB: 4096,
+          iterations: 1,
+        );
+        final v2ManifestMap = RemoteSyncManifest(
+          vaultId: v2Id,
+          header: v2Keys.header,
+          updatedAt: DateTime.utc(2026, 12, 3),
+          items: const {},
+        ).toJson();
+        // Inject raw double-encoded vaultName directly into JSON payload
+        (v2ManifestMap['header'] as Map<String, dynamic>)['vaultName'] =
+            encodeLatin1Mojibake('个人保险库', 2);
+
+        // Case 2: legacy .vpx containing pre-tainted 1x mojibake in UTF-8 JSON
+        const v1Id = 'tainted-v1-vault';
+        final v1Keys = await VaultCrypto.createNewVaultKeys(
+          vaultId: v1Id,
+          vaultName: '个人保险库',
+          masterPassword: 'HealMaster#2026',
+          useIsolate: false,
+          memoryKiB: 4096,
+          iterations: 1,
+        );
+        final v1RawJson = await VaultCrypto.encryptVaultContainer(
+          data: VaultData(
+            vaultId: v1Id,
+            items: const [],
+            updatedAt: DateTime.utc(2026, 12, 3),
+          ),
+          header: v1Keys.header,
+          dek: v1Keys.dek,
+        );
+        final v1Map = jsonDecode(v1RawJson) as Map<String, dynamic>;
+        (v1Map['header'] as Map<String, dynamic>)['vaultName'] =
+            encodeLatin1Mojibake('工作保险库', 1);
+
+        final client = MockClient((req) async {
+          if (req.method == 'GET' &&
+              req.url.path.endsWith('/${v2Id}_v2/manifest.json')) {
+            return http.Response.bytes(
+              utf8.encode(jsonEncode(v2ManifestMap)),
+              200,
+              headers: {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+          if (req.method == 'GET' && req.url.path.endsWith('/$v1Id.vpx')) {
+            return http.Response.bytes(
+              utf8.encode(jsonEncode(v1Map)),
+              200,
+              headers: {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+          return http.Response('', 404);
+        });
+
+        final service = WebDavSyncService(client: client);
+
+        final bundleV2 = await service.downloadRemoteVaultBundle(
+          config: davCfg,
+          vaultId: v2Id,
+          masterPassword: 'HealMaster#2026',
+          useIsolate: false,
+        );
+        expect(bundleV2.repairedVaultName, isTrue);
+        expect(bundleV2.header.vaultName, '个人保险库');
+
+        final importedV2 = await repoB.importRestoredRemoteVault(
+          restored: bundleV2,
+          masterPassword: 'HealMaster#2026',
+          preserveVaultId: true,
+        );
+        expect(importedV2.header.vaultName, '个人保险库');
+        expect(importedV2.summary.name, '个人保险库');
+
+        final bundleV1 = await service.downloadRemoteVaultBundle(
+          config: davCfg,
+          vaultId: v1Id,
+          masterPassword: 'HealMaster#2026',
+          useIsolate: false,
+        );
+        expect(bundleV1.repairedVaultName, isTrue);
+        expect(bundleV1.header.vaultName, '工作保险库');
+
+        VaultCrypto.zeroize(v2Keys.dek);
+        VaultCrypto.zeroize(v1Keys.dek);
+        VaultCrypto.zeroize(importedV2.dek);
+        VaultCrypto.zeroize(bundleV1.dek);
       } finally {
         repoB.closeAllStores();
         if (await tmpDirB.exists()) await tmpDirB.delete(recursive: true);

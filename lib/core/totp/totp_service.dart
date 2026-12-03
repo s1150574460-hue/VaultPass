@@ -106,13 +106,16 @@ class TotpConfig {
     return TotpConfig(secret: normalized);
   }
 
+  static final RegExp _base32StripRegex = RegExp(r'[\s\-=]');
+  static final RegExp _base32ValidRegex = RegExp(r'^[A-Z2-7]+$');
+
   static String normalizeBase32(String input) {
-    return input.replaceAll(RegExp(r'[\s\-=]'), '').toUpperCase();
+    return input.replaceAll(_base32StripRegex, '').toUpperCase();
   }
 
   static bool _isValidBase32(String normalized) {
     if (normalized.isEmpty) return false;
-    return RegExp(r'^[A-Z2-7]+$').hasMatch(normalized);
+    return _base32ValidRegex.hasMatch(normalized);
   }
 }
 

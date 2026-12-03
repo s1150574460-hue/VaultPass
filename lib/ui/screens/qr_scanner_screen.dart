@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../core/totp/qr_image_decoder.dart';
+import '../../l10n/l10n.dart';
 
 /// Live camera QR scanner screen for Android/iOS/macOS with gallery image fallback.
 class QrScannerScreen extends StatefulWidget {
@@ -32,9 +33,10 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
   }
 
   Future<void> _pickFromGallery() async {
+    final l10n = context.l10n;
     final picked = await FilePicker.platform.pickFiles(
       type: FileType.image,
-      dialogTitle: '选择包含 2FA 二维码的图片',
+      dialogTitle: l10n.totpPickImageTitle,
     );
     if (picked == null || picked.files.single.path == null) return;
     final decoded = await QrImageDecoder.decodeFromFile(
@@ -45,19 +47,20 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
       _complete(decoded.trim());
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('未能在所选图片中识别到二维码')),
+        SnackBar(content: Text(l10n.totpFileNoQr)),
       );
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
         backgroundColor: Colors.black,
         foregroundColor: Colors.white,
-        title: const Text('扫描 2FA 二维码'),
+        title: Text(l10n.qrScannerTitle),
         actions: [
           ValueListenableBuilder<MobileScannerState>(
             valueListenable: _controller,
@@ -67,7 +70,7 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
               }
               final isOn = state.torchState == TorchState.on;
               return IconButton(
-                tooltip: isOn ? '关闭闪光灯' : '开启闪光灯',
+                tooltip: isOn ? l10n.qrFlashOffTooltip : l10n.qrFlashOnTooltip,
                 icon: Icon(
                   isOn ? Icons.flash_on_rounded : Icons.flash_off_rounded,
                 ),
@@ -78,7 +81,7 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
           TextButton.icon(
             onPressed: _pickFromGallery,
             icon: const Icon(Icons.photo_library_outlined, color: Colors.white),
-            label: const Text('相册识图', style: TextStyle(color: Colors.white)),
+            label: Text(l10n.qrGalleryBtn, style: const TextStyle(color: Colors.white)),
           ),
         ],
       ),
@@ -125,10 +128,10 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
                   color: Colors.black.withValues(alpha: 0.65),
                   borderRadius: BorderRadius.circular(20),
                 ),
-                child: const Text(
-                  '对准 2FA 二维码或 Google Authenticator 迁移二维码',
+                child: Text(
+                  l10n.qrScannerHint,
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: Colors.white, fontSize: 12.5),
+                  style: const TextStyle(color: Colors.white, fontSize: 12.5),
                 ),
               ),
             ),

@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'dart:typed_data';
 
 import '../models/vault_models.dart';
 import 'password_generator.dart';
@@ -33,6 +34,12 @@ class PasswordAuditReport {
 }
 
 class PasswordAuditService {
+  static final RegExp _trailingNoiseRe =
+      RegExp(r'[\d!@#\$%^&*()\-_=+\[\]{};:,.<>?/\\]+$');
+  static final RegExp _leadingNoiseRe =
+      RegExp(r'^[\d!@#\$%^&*()\-_=+\[\]{};:,.<>?/\\]+');
+  static final RegExp _mmYyRe = RegExp(r'^(\d{1,2})[/\-](\d{2,4})$');
+
   static PasswordAuditReport analyze(
     List<VaultItem> items, {
     DateTime? now,
@@ -102,17 +109,72 @@ class PasswordAuditService {
     final oldIds = oldItems.map((e) => e.id).toSet();
 
     final similarIds = <String>{...reusedIds};
-    final uniquePasswords = byPassword.keys.toList();
-    for (var i = 0; i < uniquePasswords.length; i++) {
-      final pwdA = uniquePasswords[i];
-      for (var j = i + 1; j < uniquePasswords.length; j++) {
-        final pwdB = uniquePasswords[j];
-        if (_areSimilarPasswords(pwdA, pwdB)) {
-          for (final item in byPassword[pwdA]!) {
-            similarIds.add(item.id);
+    final markedPasswords = <String>{...reusedGroups.keys};
+    final byNormalizedBase = <String, List<String>>{};
+    final byLength = <int, List<String>>{};
+
+    for (final pwd in byPassword.keys) {
+      final norm = _normalizeBase(pwd);
+      if (norm.length >= 5) {
+        byNormalizedBase.putIfAbsent(norm, () => []).add(pwd);
+      }
+      if (pwd.length >= 6 && pwd.length <= 128) {
+        byLength.putIfAbsent(pwd.length, () => []).add(pwd);
+      }
+    }
+
+    for (final group in byNormalizedBase.values) {
+      if (group.length < 2) continue;
+      for (final pwd in group) {
+        markedPasswords.add(pwd);
+        for (final item in byPassword[pwd]!) {
+          similarIds.add(item.id);
+        }
+      }
+    }
+
+    final bufA = Int32List(130);
+    final bufB = Int32List(130);
+    final sortedLengths = byLength.keys.toList()..sort();
+    for (final len in sortedLengths) {
+      final listA = byLength[len]!;
+      for (var i = 0; i < listA.length; i++) {
+        final pwdA = listA[i];
+
+        for (var j = i + 1; j < listA.length; j++) {
+          final pwdB = listA[j];
+          if (markedPasswords.contains(pwdA) &&
+              markedPasswords.contains(pwdB)) {
+            continue;
           }
-          for (final item in byPassword[pwdB]!) {
-            similarIds.add(item.id);
+          if (_levenshteinWithin(pwdA, pwdB, 2, bufA, bufB)) {
+            markedPasswords.add(pwdA);
+            markedPasswords.add(pwdB);
+            for (final item in byPassword[pwdA]!) {
+              similarIds.add(item.id);
+            }
+            for (final item in byPassword[pwdB]!) {
+              similarIds.add(item.id);
+            }
+          }
+        }
+
+        for (var delta = 1; delta <= 2; delta++) {
+          final listB = byLength[len + delta];
+          if (listB == null) continue;
+          final aNowMarked = markedPasswords.contains(pwdA);
+          for (final pwdB in listB) {
+            if (aNowMarked && markedPasswords.contains(pwdB)) continue;
+            if (_levenshteinWithin(pwdA, pwdB, 2, bufA, bufB)) {
+              markedPasswords.add(pwdA);
+              markedPasswords.add(pwdB);
+              for (final item in byPassword[pwdA]!) {
+                similarIds.add(item.id);
+              }
+              for (final item in byPassword[pwdB]!) {
+                similarIds.add(item.id);
+              }
+            }
           }
         }
       }
@@ -163,48 +225,65 @@ class PasswordAuditService {
     );
   }
 
-  static bool _areSimilarPasswords(String a, String b) {
-    final normA = _normalizeBase(a);
-    final normB = _normalizeBase(b);
-    if (normA.length >= 5 && normA == normB) {
-      return true;
-    }
-    if (a.length >= 6 &&
-        b.length >= 6 &&
-        a.length <= 128 &&
-        b.length <= 128 &&
-        (a.length - b.length).abs() <= 2) {
-      return _levenshtein(a, b) <= 2;
-    }
-    return false;
-  }
-
   static String _normalizeBase(String input) {
     return input
         .toLowerCase()
-        .replaceFirst(RegExp(r'[\d!@#\$%^&*()\-_=+\[\]{};:,.<>?/\\]+$'), '')
-        .replaceFirst(RegExp(r'^[\d!@#\$%^&*()\-_=+\[\]{};:,.<>?/\\]+'), '');
+        .replaceFirst(_trailingNoiseRe, '')
+        .replaceFirst(_leadingNoiseRe, '');
   }
 
-  static int _levenshtein(String s, String t) {
+  /// Returns whether the Levenshtein edit distance between [s] and [t] is at
+  /// most [maxDist], reusing caller-provided [prev] and [curr] DP row buffers.
+  static bool _levenshteinWithin(
+    String s,
+    String t,
+    int maxDist,
+    Int32List prev,
+    Int32List curr,
+  ) {
     final m = s.length;
     final n = t.length;
-    var prev = List<int>.generate(n + 1, (j) => j);
-    var curr = List<int>.filled(n + 1, 0);
-    for (var i = 1; i <= m; i++) {
-      curr[0] = i;
-      for (var j = 1; j <= n; j++) {
-        final cost = s.codeUnitAt(i - 1) == t.codeUnitAt(j - 1) ? 0 : 1;
-        curr[j] = min(
-          min(curr[j - 1] + 1, prev[j] + 1),
-          prev[j - 1] + cost,
-        );
-      }
-      final tmp = prev;
-      prev = curr;
-      curr = tmp;
+    if ((m - n).abs() > maxDist) return false;
+    final inf = maxDist + 1;
+    final initEnd = min(n, maxDist);
+    for (var j = 0; j <= initEnd; j++) {
+      prev[j] = j;
     }
-    return prev[n];
+    if (maxDist + 1 <= n) {
+      prev[maxDist + 1] = inf;
+    }
+
+    var rowPrev = prev;
+    var rowCurr = curr;
+    for (var i = 1; i <= m; i++) {
+      final jStart = max(1, i - maxDist);
+      final jEnd = min(n, i + maxDist);
+      if (jStart == 1) {
+        rowCurr[0] = i;
+      } else {
+        rowCurr[jStart - 1] = inf;
+      }
+
+      final chS = s.codeUnitAt(i - 1);
+      final prevValidEnd = (i - 1) + maxDist;
+      var rowMin = inf;
+      for (var j = jStart; j <= jEnd; j++) {
+        final del = j <= prevValidEnd ? rowPrev[j] + 1 : inf;
+        final ins = rowCurr[j - 1] + 1;
+        final sub = rowPrev[j - 1] + (chS == t.codeUnitAt(j - 1) ? 0 : 1);
+        final best = min(min(del, ins), sub);
+        rowCurr[j] = best;
+        if (best < rowMin) rowMin = best;
+      }
+      if (jEnd + 1 <= n) {
+        rowCurr[jEnd + 1] = inf;
+      }
+      if (rowMin > maxDist) return false;
+      final tmp = rowPrev;
+      rowPrev = rowCurr;
+      rowCurr = tmp;
+    }
+    return rowPrev[n] <= maxDist;
   }
 
   static int _calculateScore({
@@ -244,7 +323,7 @@ class PasswordAuditService {
 
   static DateTime? _tryParseExpiry(String raw) {
     // Support MM/YY, MM/YYYY, YYYY-MM-DD
-    final mmYy = RegExp(r'^(\d{1,2})[/\-](\d{2,4})$').firstMatch(raw);
+    final mmYy = _mmYyRe.firstMatch(raw);
     if (mmYy != null) {
       final month = int.tryParse(mmYy.group(1)!);
       var year = int.tryParse(mmYy.group(2)!);

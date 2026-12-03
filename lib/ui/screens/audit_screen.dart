@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/vault_models.dart';
+import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
 import '../widgets/category_icon.dart';
 import 'item_detail_screen.dart';
@@ -10,13 +11,14 @@ class AuditScreen extends ConsumerWidget {
   const AuditScreen({super.key});
 
   void _openGroup(BuildContext context, String title, List<VaultItem> items) {
+    final l10n = context.l10n;
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => Scaffold(
           appBar: AppBar(title: Text(title)),
           body: items.isEmpty
-              ? const Center(child: Text('状态良好，无此类风险条目'))
+              ? Center(child: Text(l10n.auditGoodEmpty))
               : ListView.builder(
                   padding: const EdgeInsets.all(16),
                   itemCount: items.length,
@@ -46,7 +48,10 @@ class AuditScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final report = ref.watch(vaultSessionProvider).auditReport;
+    final l10n = context.l10n;
+    final report = ref.watch(
+      vaultSessionProvider.select((s) => s.auditReport),
+    );
     final reusedItems =
         report.reusedGroups.values.expand((list) => list).toList();
 
@@ -56,7 +61,7 @@ class AuditScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('安全审计'),
+        title: Text(l10n.auditTitle),
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),
@@ -97,14 +102,14 @@ class AuditScreen extends ConsumerWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '密码健康度评分',
+                          l10n.auditScoreTitle,
                           style: Theme.of(context)
                               .textTheme
                               .titleMedium
                               ?.copyWith(fontWeight: FontWeight.bold),
                         ),
                         const SizedBox(height: 6),
-                        Text('已检测 ${report.totalChecked} 个包含密码的条目'),
+                        Text(l10n.auditTotalChecked(report.totalChecked)),
                       ],
                     ),
                   ),
@@ -116,44 +121,53 @@ class AuditScreen extends ConsumerWidget {
           _AuditTile(
             icon: Icons.warning_amber_rounded,
             color: Colors.red,
-            title: '弱密码',
-            subtitle: '长度不足 10 位或熵值过低',
+            title: l10n.auditCardWeakTitle,
+            subtitle: l10n.auditCardWeakSubtitle,
             count: report.weakItems.length,
-            onTap: () => _openGroup(context, '弱密码条目', report.weakItems),
+            onTap: () =>
+                _openGroup(context, l10n.auditCardWeakGroup, report.weakItems),
           ),
           _AuditTile(
             icon: Icons.content_copy_rounded,
             color: Colors.orange,
-            title: '重复使用的密码',
-            subtitle: '${report.reusedGroups.length} 组密码被多个网站共用',
+            title: l10n.auditCardReusedTitle,
+            subtitle: l10n.auditCardReusedSubtitle(report.reusedGroups.length),
             count: report.reusedCount,
-            onTap: () => _openGroup(context, '重复密码条目', reusedItems),
+            onTap: () =>
+                _openGroup(context, l10n.auditCardReusedGroup, reusedItems),
           ),
           _AuditTile(
             icon: Icons.schedule_rounded,
             color: Colors.amber.shade800,
-            title: '长期未更换密码',
-            subtitle: '超过 180 天未更新',
+            title: l10n.auditCardOldTitle,
+            subtitle: l10n.auditCardOldSubtitle,
             count: report.oldItems.length,
-            onTap: () => _openGroup(context, '长期未更换密码', report.oldItems),
+            onTap: () =>
+                _openGroup(context, l10n.auditCardOldTitle, report.oldItems),
           ),
           _AuditTile(
             icon: Icons.phonelink_lock_rounded,
             color: Colors.blue,
-            title: '未开启两步验证 (2FA)',
-            subtitle: '登录条目尚未绑定 TOTP 密钥',
+            title: l10n.auditCardMissing2faTitle,
+            subtitle: l10n.auditCardMissing2faSubtitle,
             count: report.missing2faItems.length,
-            onTap: () =>
-                _openGroup(context, '未开启 2FA 的登录项', report.missing2faItems),
+            onTap: () => _openGroup(
+              context,
+              l10n.auditCardMissing2faGroup,
+              report.missing2faItems,
+            ),
           ),
           _AuditTile(
             icon: Icons.credit_card_off_rounded,
             color: Colors.purple,
-            title: '即将过期或已过期证件/银行卡',
-            subtitle: '60 天内到期',
+            title: l10n.auditCardExpiringTitle,
+            subtitle: l10n.auditCardExpiringSubtitle,
             count: report.expiringCards.length,
-            onTap: () =>
-                _openGroup(context, '即将过期的卡证', report.expiringCards),
+            onTap: () => _openGroup(
+              context,
+              l10n.auditCardExpiringGroup,
+              report.expiringCards,
+            ),
           ),
         ],
       ),

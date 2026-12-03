@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/storage/vault_repository.dart';
 import '../../core/sync/webdav_sync_service.dart';
+import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
 
 class WebDavConfigScreen extends ConsumerStatefulWidget {
@@ -68,6 +69,7 @@ class _WebDavConfigScreenState extends ConsumerState<WebDavConfigScreen> {
       );
 
   Future<void> _testConnection() async {
+    final l10n = context.l10n;
     setState(() {
       _busy = true;
       _statusMsg = null;
@@ -78,7 +80,7 @@ class _WebDavConfigScreenState extends ConsumerState<WebDavConfigScreen> {
       if (mounted) {
         setState(() {
           _busy = false;
-          _statusMsg = 'WebDAV 连接测试成功！';
+          _statusMsg = l10n.webdavTestSuccess;
         });
       }
     } catch (e) {
@@ -93,10 +95,11 @@ class _WebDavConfigScreenState extends ConsumerState<WebDavConfigScreen> {
   }
 
   Future<void> _saveAndSync() async {
+    final l10n = context.l10n;
     if (_urlCtrl.text.trim().isEmpty || _userCtrl.text.trim().isEmpty) {
       setState(() {
         _isError = true;
-        _statusMsg = '请填写 WebDAV 服务器地址和用户名';
+        _statusMsg = l10n.webdavRequireUrlAndUser;
       });
       return;
     }
@@ -116,8 +119,10 @@ class _WebDavConfigScreenState extends ConsumerState<WebDavConfigScreen> {
       if (mounted) {
         setState(() {
           _busy = false;
-          _statusMsg =
-              '已保存并同步：拉取 ${res.downloadedItems} 项，上传 ${res.uploadedItems} 项';
+          _statusMsg = l10n.webdavSaveAndSyncDone(
+            res.downloadedItems,
+            res.uploadedItems,
+          );
         });
       }
     } catch (e) {
@@ -133,9 +138,10 @@ class _WebDavConfigScreenState extends ConsumerState<WebDavConfigScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return Scaffold(
       appBar: AppBar(
-        title: Text('WebDAV 云同步 · ${widget.vault.summary.name}'),
+        title: Text(l10n.webdavConfigTitle(widget.vault.summary.name)),
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),
@@ -146,22 +152,20 @@ class _WebDavConfigScreenState extends ConsumerState<WebDavConfigScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
-                    '所有数据在本地使用 AES-256-GCM 加密后才上传至你的 WebDAV 服务器（支持坚果云、群晖 NAS、Nextcloud 等）。',
-                  ),
+                  Text(l10n.webdavConfigInfo),
                   const SizedBox(height: 12),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
                     children: [
                       ActionChip(
-                        label: const Text('坚果云预设'),
+                        label: Text(l10n.webdavPresetJianguoyun),
                         onPressed: () {
                           _urlCtrl.text = 'https://dav.jianguoyun.com/dav';
                         },
                       ),
                       ActionChip(
-                        label: const Text('Nextcloud 示例'),
+                        label: Text(l10n.webdavPresetNextcloud),
                         onPressed: () {
                           _urlCtrl.text =
                               'https://cloud.example.com/remote.php/dav/files/USER';
@@ -177,18 +181,18 @@ class _WebDavConfigScreenState extends ConsumerState<WebDavConfigScreen> {
           TextField(
             controller: _urlCtrl,
             keyboardType: TextInputType.url,
-            decoration: const InputDecoration(
-              labelText: 'WebDAV 服务器地址',
+            decoration: InputDecoration(
+              labelText: l10n.webdavServerUrlLabel,
               hintText: 'https://dav.jianguoyun.com/dav',
-              prefixIcon: Icon(Icons.cloud_outlined),
+              prefixIcon: const Icon(Icons.cloud_outlined),
             ),
           ),
           const SizedBox(height: 12),
           TextField(
             controller: _userCtrl,
-            decoration: const InputDecoration(
-              labelText: '用户名 / 邮箱',
-              prefixIcon: Icon(Icons.person_outline),
+            decoration: InputDecoration(
+              labelText: l10n.webdavUsernameLabel,
+              prefixIcon: const Icon(Icons.person_outline),
             ),
           ),
           const SizedBox(height: 12),
@@ -196,7 +200,7 @@ class _WebDavConfigScreenState extends ConsumerState<WebDavConfigScreen> {
             controller: _pwdCtrl,
             obscureText: _obscure,
             decoration: InputDecoration(
-              labelText: '应用专用密码 / WebDAV 密码',
+              labelText: l10n.webdavPasswordLabel,
               prefixIcon: const Icon(Icons.password_outlined),
               suffixIcon: IconButton(
                 icon: Icon(
@@ -211,18 +215,18 @@ class _WebDavConfigScreenState extends ConsumerState<WebDavConfigScreen> {
           const SizedBox(height: 12),
           TextField(
             controller: _folderCtrl,
-            decoration: const InputDecoration(
-              labelText: '远程目录路径',
+            decoration: InputDecoration(
+              labelText: l10n.webdavRemoteDirLabel,
               hintText: '/VaultPass',
-              prefixIcon: Icon(Icons.folder_outlined),
+              prefixIcon: const Icon(Icons.folder_outlined),
             ),
           ),
           const SizedBox(height: 8),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             secondary: const Icon(Icons.autorenew_rounded),
-            title: const Text('变更后自动同步'),
-            subtitle: const Text('新增、编辑或删除条目后自动防抖上传合并（推荐开启）'),
+            title: Text(l10n.webdavAutoSyncTitle),
+            subtitle: Text(l10n.webdavAutoSyncSubtitle),
             value: _autoSyncOnChange,
             onChanged: _busy
                 ? null
@@ -248,7 +252,7 @@ class _WebDavConfigScreenState extends ConsumerState<WebDavConfigScreen> {
                 child: OutlinedButton.icon(
                   onPressed: _busy ? null : _testConnection,
                   icon: const Icon(Icons.network_check_rounded),
-                  label: const Text('测试连接'),
+                  label: Text(l10n.webdavTestBtn),
                 ),
               ),
               const SizedBox(width: 12),
@@ -262,7 +266,7 @@ class _WebDavConfigScreenState extends ConsumerState<WebDavConfigScreen> {
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Icons.sync_rounded),
-                  label: const Text('保存并立即同步'),
+                  label: Text(l10n.webdavSaveAndSyncBtn),
                 ),
               ),
             ],

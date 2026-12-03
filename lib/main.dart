@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/ipc/browser_ipc_protocol.dart';
 import 'core/platform/platform_bridge.dart';
+import 'l10n/l10n.dart';
 import 'state/app_providers.dart';
 import 'ui/screens/home_shell.dart';
 import 'ui/screens/onboarding_screen.dart';
@@ -30,6 +31,7 @@ class _VaultPassAppState extends ConsumerState<VaultPassApp>
   DateTime? _pausedAt;
   DateTime _lastKeyboardPing = DateTime.fromMillisecondsSinceEpoch(0);
   bool _pairingDialogOpen = false;
+  Locale? _lastSyncedTrayLocale;
 
   @override
   void initState() {
@@ -113,6 +115,7 @@ class _VaultPassAppState extends ConsumerState<VaultPassApp>
     );
 
     final themeMode = ref.watch(settingsProvider.select((s) => s.themeMode));
+    final appLanguage = ref.watch(settingsProvider.select((s) => s.language));
     final phase = ref.watch(vaultSessionProvider.select((s) => s.phase));
     final assistantMode =
         ref.watch(vaultSessionProvider.select((s) => s.assistantMode));
@@ -130,15 +133,33 @@ class _VaultPassAppState extends ConsumerState<VaultPassApp>
         theme: AppTheme.light(),
         darkTheme: AppTheme.dark(),
         themeMode: themeMode,
+        locale: appLanguage.locale,
         localizationsDelegates: const [
+          AppLocalizations.delegate,
           GlobalMaterialLocalizations.delegate,
           GlobalWidgetsLocalizations.delegate,
           GlobalCupertinoLocalizations.delegate,
         ],
-        supportedLocales: const [
-          Locale('zh', 'CN'),
-          Locale('en', 'US'),
-        ],
+        supportedLocales: AppLocalizations.supportedLocales,
+        localeListResolutionCallback: AppLanguage.resolveSupportedLocale,
+        builder: (ctx, child) {
+          if (PlatformBridge.isWindows) {
+            final currentLocale = Localizations.localeOf(ctx);
+            if (_lastSyncedTrayLocale != currentLocale) {
+              _lastSyncedTrayLocale = currentLocale;
+              final l10n = ctx.l10n;
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                PlatformBridge.setWindowsTrayMenuLabels(
+                  showMain: l10n.trayShowMainWindow,
+                  assistant: l10n.trayFloatingAssistant,
+                  lock: l10n.trayLockNow,
+                  exit: l10n.trayExitApp,
+                );
+              });
+            }
+          }
+          return child ?? const SizedBox.shrink();
+        },
         home: switch (phase) {
           VaultScreenPhase.loading => const Scaffold(
               body: Center(child: CircularProgressIndicator()),
@@ -170,26 +191,27 @@ class _VaultPassAppState extends ConsumerState<VaultPassApp>
             if (pairing == null) {
               return const SizedBox.shrink();
             }
+            final l10n = dialogCtx.l10n;
             return AlertDialog(
-              title: const Row(
+              title: Row(
                 children: [
-                  Icon(Icons.extension_rounded),
-                  SizedBox(width: 10),
-                  Expanded(child: Text('浏览器扩展安全配对请求')),
+                  const Icon(Icons.extension_rounded),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(l10n.browserPairingTitle)),
                 ],
               ),
               content: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text('客户端：${pairing.clientName}'),
+                  Text(l10n.browserPairingClient(pairing.clientName)),
                   if (pairing.origin.isNotEmpty)
                     Text(
-                      '来源：${pairing.origin}',
+                      l10n.browserPairingOrigin(pairing.origin),
                       style: Theme.of(dialogCtx).textTheme.bodySmall,
                     ),
                   const SizedBox(height: 14),
-                  const Text('请在浏览器扩展弹窗中输入以下 6 位动态配对码，完成 X25519 密钥交换：'),
+                  Text(l10n.browserPairingInstruction),
                   const SizedBox(height: 12),
                   Container(
                     padding: const EdgeInsets.symmetric(vertical: 14),
@@ -213,7 +235,7 @@ class _VaultPassAppState extends ConsumerState<VaultPassApp>
                   ),
                   const SizedBox(height: 10),
                   Text(
-                    '剩余可尝试次数：${pairing.remainingAttempts}（2 分钟内有效）',
+                    l10n.browserPairingAttempts(pairing.remainingAttempts),
                     style: Theme.of(dialogCtx).textTheme.bodySmall,
                     textAlign: TextAlign.center,
                   ),
@@ -228,7 +250,7 @@ class _VaultPassAppState extends ConsumerState<VaultPassApp>
                         .rejectPendingBrowserPairing(pairing.connectionId);
                     Navigator.of(dialogCtx).pop();
                   },
-                  child: const Text('拒绝 / 取消配对'),
+                  child: Text(l10n.browserPairingReject),
                 ),
               ],
             );

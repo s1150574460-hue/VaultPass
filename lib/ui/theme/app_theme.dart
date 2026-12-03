@@ -27,7 +27,12 @@ class AppTheme {
   static Color selectedTileBg(BuildContext context) =>
       isDark(context) ? const Color(0xFF1D2C49) : const Color(0xFFE8EFFB);
 
-  static ThemeData light() {
+  static final ThemeData _lightTheme = _buildLight();
+  static final ThemeData _darkTheme = _buildDark();
+
+  static ThemeData light() => _lightTheme;
+
+  static ThemeData _buildLight() {
     final scheme = ColorScheme.fromSeed(
       seedColor: brandBlue,
       primary: brandBlue,
@@ -69,7 +74,9 @@ class AppTheme {
     );
   }
 
-  static ThemeData dark() {
+  static ThemeData dark() => _darkTheme;
+
+  static ThemeData _buildDark() {
     final scheme = ColorScheme.fromSeed(
       seedColor: const Color(0xFF4C8DFF),
       brightness: Brightness.dark,

@@ -15,6 +15,7 @@ import '../../core/models/vault_models.dart';
 import '../../core/platform/platform_bridge.dart';
 import '../../core/storage/attachment_store.dart';
 import '../../core/totp/totp_service.dart';
+import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
 import '../screens/item_editor_screen.dart';
 import '../theme/app_theme.dart';
@@ -48,6 +49,7 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
   Timer? _totpTimer;
   String? _totpCode;
   String? _cachedTotpRaw;
+  TotpConfig? _cachedTotpConfig;
   int _cachedTotpCounter = -1;
   int _totpRemaining = 30;
   int _totpPeriod = 30;
@@ -74,6 +76,7 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
       }
       _totpCode = null;
       _cachedTotpRaw = null;
+      _cachedTotpConfig = null;
       _cachedTotpCounter = -1;
       _hasValidTotp = false;
       _syncTotpTimer(false);
@@ -125,9 +128,7 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
   }
 
   VaultItem? _findItem(VaultSessionState session) {
-    return session.allUnlockedItems
-        .where((i) => i.id == widget.itemId)
-        .firstOrNull;
+    return session.findUnlockedItemById(widget.itemId);
   }
 
   Future<void> _refreshTotp() async {
@@ -135,12 +136,15 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
     final session = ref.read(vaultSessionProvider);
     final item = _findItem(session);
     final rawTotp = item?.primaryTotp;
-    final cfg = (rawTotp == null || rawTotp.trim().isEmpty)
+    final TotpConfig? cfg = (rawTotp == null || rawTotp.trim().isEmpty)
         ? null
-        : TotpConfig.parse(rawTotp);
+        : ((_cachedTotpRaw == rawTotp && _cachedTotpConfig != null)
+            ? _cachedTotpConfig
+            : TotpConfig.parse(rawTotp));
     if (cfg == null) {
       _hasValidTotp = false;
       _cachedTotpRaw = null;
+      _cachedTotpConfig = null;
       _cachedTotpCounter = -1;
       _syncTotpTimer(false);
       if (mounted && _totpCode != null) {
@@ -163,6 +167,7 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
     } else {
       code = await TotpService.generateCode(cfg, now: nowUtc);
       _cachedTotpRaw = rawTotp;
+      _cachedTotpConfig = cfg;
       _cachedTotpCounter = counter;
     }
     final rem = TotpService.remainingSeconds(cfg, now: nowUtc);
@@ -181,13 +186,14 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
   Future<void> _copy(String label, String value) async {
     await ref.read(vaultSessionProvider.notifier).copySensitive(value);
     if (!mounted) return;
+    final l10n = context.l10n;
     final clearSec = ref.read(settingsProvider).clipboardClearSeconds;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
           clearSec > 0
-              ? '已复制「$label」（$clearSec 秒后自动清除）'
-              : '已复制「$label」',
+              ? l10n.copiedWithAutoClear(label, clearSec)
+              : l10n.copiedWithoutAutoClear(label),
         ),
       ),
     );
@@ -230,45 +236,48 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
 
       await showDialog<void>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(att.fileName),
-          content: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 560, maxHeight: 460),
-            child: isImage
-                ? InteractiveViewer(
-                    child: Image.memory(decrypted!, fit: BoxFit.contain),
-                  )
-                : SingleChildScrollView(
-                    child: SelectableText(
-                      previewText ?? '',
-                      style: const TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 13,
+        builder: (ctx) {
+          final l10n = ctx.l10n;
+          return AlertDialog(
+            title: Text(att.fileName),
+            content: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560, maxHeight: 460),
+              child: isImage
+                  ? InteractiveViewer(
+                      child: Image.memory(decrypted!, fit: BoxFit.contain),
+                    )
+                  : SingleChildScrollView(
+                      child: SelectableText(
+                        previewText ?? '',
+                        style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 13,
+                        ),
                       ),
                     ),
-                  ),
-          ),
-          actions: [
-            if (!isImage && previewText != null)
-              TextButton.icon(
-                onPressed: () {
-                  Navigator.pop(ctx);
-                  _copy(att.fileName, previewText);
-                },
-                icon: const Icon(Icons.copy_rounded),
-                label: const Text('复制内容'),
-              ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('关闭'),
             ),
-          ],
-        ),
+            actions: [
+              if (!isImage && previewText != null)
+                TextButton.icon(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    _copy(att.fileName, previewText);
+                  },
+                  icon: const Icon(Icons.copy_rounded),
+                  label: Text(l10n.detailPreviewCopyContent),
+                ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(l10n.actionClose),
+              ),
+            ],
+          );
+        },
       );
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('附件解密预览失败: $e')),
+          SnackBar(content: Text(context.l10n.detailPreviewFailed('$e'))),
         );
       }
     } finally {
@@ -283,17 +292,18 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
     VaultAttachment att,
   ) async {
     final notifier = ref.read(vaultSessionProvider.notifier);
+    final l10n = context.l10n;
     try {
       if (PlatformBridge.isDesktop) {
         final savePath = await FilePicker.platform.saveFile(
-          dialogTitle: '导出加密附件「${att.fileName}」',
+          dialogTitle: l10n.detailExportAttTitle(att.fileName),
           fileName: att.fileName,
         );
         if (savePath == null || !mounted) return;
         await notifier.exportAttachmentToFile(item, att, File(savePath));
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('已解密导出到: $savePath')),
+            SnackBar(content: Text(context.l10n.detailExportAttDone(savePath))),
           );
         }
         return;
@@ -317,15 +327,16 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('导出附件失败: $e')),
+          SnackBar(content: Text(context.l10n.detailExportAttFailed('$e'))),
         );
       }
     }
   }
 
   Future<void> _addAttachmentQuick(VaultItem item) async {
+    final l10n = context.l10n;
     final picked = await FilePicker.platform.pickFiles(
-      dialogTitle: '选择要加密附加的文件（最大 50 MB）',
+      dialogTitle: l10n.detailAddAttPickerTitle,
       allowMultiple: false,
     );
     if (picked == null || picked.files.single.path == null || !mounted) return;
@@ -335,7 +346,7 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
     if (len > AttachmentStore.maxAttachmentBytes) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('单个加密附件不能超过 50 MB')),
+          SnackBar(content: Text(context.l10n.detailAttTooLarge)),
         );
       }
       return;
@@ -344,13 +355,17 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
       await ref.read(vaultSessionProvider.notifier).addAttachmentToItem(item, file);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('已加密附加「${picked.files.single.name}」')),
+          SnackBar(
+            content: Text(
+              context.l10n.detailAttAddedToast(picked.files.single.name),
+            ),
+          ),
         );
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('附加失败: $e')),
+          SnackBar(content: Text(context.l10n.detailAttAddFailed('$e'))),
         );
       }
     }
@@ -362,20 +377,23 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
   ) async {
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('删除加密附件'),
-        content: Text('确定删除附件「${att.fileName}」？删除后本地分块密文将被彻底清除。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
+      builder: (ctx) {
+        final l10n = ctx.l10n;
+        return AlertDialog(
+          title: Text(l10n.detailDeleteAttTitle),
+          content: Text(l10n.detailDeleteAttConfirm(att.fileName)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(l10n.actionCancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(l10n.actionDelete),
+            ),
+          ],
+        );
+      },
     );
     if (ok != true || !mounted) return;
     await ref
@@ -390,81 +408,87 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
       context: context,
       isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) => SafeArea(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: MediaQuery.sizeOf(ctx).height * 0.65,
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '历史密码记录 (${reversed.length})',
-                    style: Theme.of(ctx).textTheme.titleLarge,
-                  ),
-                  const SizedBox(height: 12),
-                  if (reversed.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 16),
-                      child: Text('暂无历史密码变更记录'),
-                    )
-                  else
-                    Flexible(
-                      child: ListView.builder(
-                        shrinkWrap: true,
-                        itemCount: reversed.length,
-                        itemBuilder: (_, idx) {
-                          final h = reversed[idx];
-                          final revealed = revealedIndices.contains(idx);
-                          final displayText = revealed
-                              ? h.value
-                              : '•' * h.value.length.clamp(6, 16);
-                          return ListTile(
-                            title: Text(
-                              displayText,
-                              style: const TextStyle(fontFamily: 'monospace'),
-                            ),
-                            subtitle: Text(
-                              DateFormat('yyyy-MM-dd HH:mm')
-                                  .format(h.changedAt.toLocal()),
-                            ),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                IconButton(
-                                  icon: Icon(
-                                    revealed
-                                        ? Icons.visibility_off_outlined
-                                        : Icons.visibility_outlined,
-                                  ),
-                                  onPressed: () {
-                                    setSheetState(() {
-                                      if (revealed) {
-                                        revealedIndices.remove(idx);
-                                      } else {
-                                        revealedIndices.add(idx);
-                                      }
-                                    });
-                                  },
-                                ),
-                                IconButton(
-                                  icon: const Icon(Icons.copy_rounded),
-                                  onPressed: () => _copy('历史密码', h.value),
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
+        builder: (ctx, setSheetState) {
+          final l10n = ctx.l10n;
+          return SafeArea(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(ctx).height * 0.65,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      l10n.detailHistoryTitle(reversed.length),
+                      style: Theme.of(ctx).textTheme.titleLarge,
                     ),
-                ],
+                    const SizedBox(height: 12),
+                    if (reversed.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                        child: Text(l10n.detailHistoryEmpty),
+                      )
+                    else
+                      Flexible(
+                        child: ListView.builder(
+                          shrinkWrap: true,
+                          itemCount: reversed.length,
+                          itemBuilder: (_, idx) {
+                            final h = reversed[idx];
+                            final revealed = revealedIndices.contains(idx);
+                            final displayText = revealed
+                                ? h.value
+                                : '•' * h.value.length.clamp(6, 16);
+                            return ListTile(
+                              title: Text(
+                                displayText,
+                                style: const TextStyle(fontFamily: 'monospace'),
+                              ),
+                              subtitle: Text(
+                                DateFormat('yyyy-MM-dd HH:mm')
+                                    .format(h.changedAt.toLocal()),
+                              ),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    icon: Icon(
+                                      revealed
+                                          ? Icons.visibility_off_outlined
+                                          : Icons.visibility_outlined,
+                                    ),
+                                    onPressed: () {
+                                      setSheetState(() {
+                                        if (revealed) {
+                                          revealedIndices.remove(idx);
+                                        } else {
+                                          revealedIndices.add(idx);
+                                        }
+                                      });
+                                    },
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.copy_rounded),
+                                    onPressed: () => _copy(
+                                      l10n.detailHistoryCopyLabel,
+                                      h.value,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }
@@ -482,9 +506,12 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
     VaultItem item,
     VaultSessionNotifier notifier,
   ) {
+    final l10n = context.l10n;
     return [
       IconButton(
-        tooltip: item.isFavorite ? '取消收藏' : '收藏',
+        tooltip: item.isFavorite
+            ? l10n.detailUnfavoriteTooltip
+            : l10n.detailFavoriteTooltip,
         icon: Icon(
           item.isFavorite ? Icons.star_rounded : Icons.star_outline_rounded,
           color: item.isFavorite ? Colors.amber : null,
@@ -493,7 +520,7 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
       ),
       if (!item.isDeleted)
         IconButton(
-          tooltip: '编辑',
+          tooltip: l10n.actionEdit,
           icon: const Icon(Icons.edit_outlined),
           onPressed: () async {
             if (widget.onEdit != null) {
@@ -535,34 +562,36 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
         },
         itemBuilder: (_) => [
           if (item.passwordHistory.isNotEmpty)
-            const PopupMenuItem(
+            PopupMenuItem(
               value: 'history',
-              child: Text('查看历史密码'),
+              child: Text(l10n.detailMenuHistory),
             ),
           if (item.isDeleted) ...[
-            const PopupMenuItem(
+            PopupMenuItem(
               value: 'restore',
-              child: Text('还原条目'),
+              child: Text(l10n.detailMenuRestore),
             ),
-            const PopupMenuItem(
+            PopupMenuItem(
               value: 'delete_perm',
-              child: Text('永久删除'),
+              child: Text(l10n.detailMenuDeletePerm),
             ),
           ] else ...[
             PopupMenuItem(
               value: item.isArchived ? 'unarchive' : 'archive',
-              child: Text(item.isArchived ? '取消归档' : '归档'),
+              child: Text(
+                item.isArchived ? l10n.menuItemUnarchive : l10n.menuItemArchive,
+              ),
             ),
-            const PopupMenuItem(
+            PopupMenuItem(
               value: 'trash',
-              child: Text('移至已丢弃'),
+              child: Text(l10n.detailMenuMoveTrash),
             ),
           ],
         ],
       ),
       if (widget.embedded && widget.onClose != null)
         IconButton(
-          tooltip: '返回主页看板',
+          tooltip: l10n.detailBackHomeTooltip,
           icon: const Icon(Icons.close_rounded),
           onPressed: widget.onClose,
         ),
@@ -571,6 +600,7 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     ref.listen<bool>(appWindowVisibleProvider, (_, visible) {
       if (visible) {
         _refreshTotp();
@@ -587,12 +617,12 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text('条目不存在或已被移除'),
+            Text(l10n.detailNotFound),
             if (widget.embedded && widget.onClose != null) ...[
               const SizedBox(height: 10),
               TextButton(
                 onPressed: widget.onClose,
-                child: const Text('返回主页'),
+                child: Text(l10n.detailBackHomeBtn),
               ),
             ],
           ],
@@ -627,7 +657,7 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
                 children: [
                   const Icon(Icons.archive_outlined, size: 18),
                   const SizedBox(width: 10),
-                  const Expanded(child: Text('此条目已归档')),
+                  Expanded(child: Text(l10n.detailArchivedBanner)),
                   TextButton(
                     onPressed: () async {
                       final isArchivedView =
@@ -638,7 +668,7 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
                         _closeAfterRemoval();
                       }
                     },
-                    child: const Text('取消归档'),
+                    child: Text(l10n.menuItemUnarchive),
                   ),
                 ],
               ),
@@ -660,7 +690,7 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
-                      '安全警告：此密码在公开数据泄露记录中已出现 $breachCount 次，建议立即更换为高强度随机密码！',
+                      l10n.detailBreachWarning(breachCount),
                       style: TextStyle(
                         color: Theme.of(context).colorScheme.onErrorContainer,
                         fontWeight: FontWeight.w500,
@@ -684,12 +714,12 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
-                      '一键填充到 ${pendingAutofill.displayTarget}',
+                      l10n.detailAutofillTo(pendingAutofill.displayTarget),
                     ),
                   ),
                   FilledButton(
                     onPressed: () => notifier.fulfillAutofill(item),
-                    child: const Text('填充'),
+                    child: Text(l10n.actionFill),
                   ),
                 ],
               ),
@@ -717,7 +747,7 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        item.category.label,
+                        item.category.localizedLabel(l10n),
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ],
@@ -760,10 +790,10 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
                   letterSpacing: 2,
                 ),
               ),
-              subtitle: const Text('动态两步验证码 (TOTP)'),
+              subtitle: Text(l10n.detailTotpSubtitle),
               trailing: IconButton(
                 icon: const Icon(Icons.copy_rounded),
-                onPressed: () => _copy('验证码', _totpCode!),
+                onPressed: () => _copy(l10n.detailTotpCopyLabel, _totpCode!),
               ),
             ),
           ),
@@ -774,6 +804,7 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
             children: item.fields
                 .where((f) => f.value.trim().isNotEmpty)
                 .map((field) {
+              final fieldLabel = localizedFieldLabel(field, l10n);
               final revealed = _revealedFields.contains(field.id);
               final displayValue = (field.isSensitive && !revealed)
                   ? '•' * field.value.length.clamp(6, 16)
@@ -783,7 +814,7 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
                 children: [
                   ListTile(
                     title: Text(
-                      field.label,
+                      fieldLabel,
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                     subtitle: Padding(
@@ -831,7 +862,7 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
                           ),
                         IconButton(
                           icon: const Icon(Icons.copy_rounded),
-                          onPressed: () => _copy(field.label, field.value),
+                          onPressed: () => _copy(fieldLabel, field.value),
                         ),
                       ],
                     ),
@@ -857,18 +888,20 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                        '加密附件 (${item.attachments.length})',
-                        style: Theme.of(context)
-                            .textTheme
-                            .titleSmall
-                            ?.copyWith(fontWeight: FontWeight.w600),
+                      Flexible(
+                        child: Text(
+                          l10n.detailAttHeader(item.attachments.length),
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleSmall
+                              ?.copyWith(fontWeight: FontWeight.w600),
+                        ),
                       ),
                       if (!item.isDeleted)
                         TextButton.icon(
                           onPressed: () => _addAttachmentQuick(item),
                           icon: const Icon(Icons.attach_file_rounded, size: 18),
-                          label: const Text('添加附件'),
+                          label: Text(l10n.detailAttAddBtn),
                         ),
                     ],
                   ),
@@ -876,7 +909,7 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
                     Padding(
                       padding: const EdgeInsets.only(bottom: 4),
                       child: Text(
-                        '尚未附加文件，可点击右侧添加护照/私钥/恢复码等 64KB 分块加密附件',
+                        l10n.detailAttEmptyHint,
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     )
@@ -899,7 +932,7 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
                           overflow: TextOverflow.ellipsis,
                         ),
                         subtitle: Text(
-                          '${_formatAttachmentSize(att.sizeBytes)} · ${att.chunkCount} 块 AES-GCM · '
+                          '${l10n.detailAttChunkMeta(_formatAttachmentSize(att.sizeBytes), att.chunkCount)}'
                           '${DateFormat('yyyy-MM-dd').format(att.createdAt.toLocal())}',
                         ),
                         trailing: Row(
@@ -907,18 +940,18 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
                           children: [
                             if (canPreview)
                               IconButton(
-                                tooltip: '内存解密预览',
+                                tooltip: l10n.detailAttPreviewTooltip,
                                 icon: const Icon(Icons.visibility_outlined),
                                 onPressed: () => _previewAttachment(item, att),
                               ),
                             IconButton(
-                              tooltip: '解密导出',
+                              tooltip: l10n.detailAttExportTooltip,
                               icon: const Icon(Icons.download_outlined),
                               onPressed: () => _exportAttachment(item, att),
                             ),
                             if (!item.isDeleted)
                               IconButton(
-                                tooltip: '删除附件',
+                                tooltip: l10n.detailAttDeleteTooltip,
                                 icon: const Icon(Icons.delete_outline_rounded),
                                 onPressed: () => _deleteAttachment(item, att),
                               ),
@@ -941,7 +974,9 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
         ],
         const SizedBox(height: 16),
         Text(
-          '最后更新：${DateFormat('yyyy-MM-dd HH:mm').format(item.updatedAt.toLocal())}',
+          l10n.detailLastUpdated(
+            DateFormat('yyyy-MM-dd HH:mm').format(item.updatedAt.toLocal()),
+          ),
           style: Theme.of(context).textTheme.bodySmall,
           textAlign: TextAlign.center,
         ),
@@ -993,7 +1028,7 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Text(
-                    item.category.label,
+                    item.category.localizedLabel(l10n),
                     style: const TextStyle(fontSize: 11.5),
                   ),
                 ),

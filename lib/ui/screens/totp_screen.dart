@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/totp/totp_service.dart';
+import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
 import '../widgets/category_icon.dart';
 import '../widgets/totp_import_sheet.dart';
@@ -115,6 +116,7 @@ class _TotpScreenState extends ConsumerState<TotpScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     ref.listen<bool>(appWindowVisibleProvider, (_, visible) {
       _syncTimer(visible);
       if (visible) {
@@ -129,10 +131,10 @@ class _TotpScreenState extends ConsumerState<TotpScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('动态验证码 (2FA)'),
+        title: Text(l10n.totpScreenTitle),
         actions: [
           IconButton(
-            tooltip: '扫码 / 识图导入 2FA',
+            tooltip: l10n.totpImportTooltip,
             icon: const Icon(Icons.qr_code_scanner_rounded),
             onPressed: () async {
               final raw = await pickOrScanQrPayload(context);
@@ -142,7 +144,7 @@ class _TotpScreenState extends ConsumerState<TotpScreen> {
             },
           ),
           IconButton(
-            tooltip: '手动添加带 TOTP 的登录项',
+            tooltip: l10n.totpManualAddTooltip,
             icon: const Icon(Icons.add_rounded),
             onPressed: () async {
               await Navigator.push(
@@ -163,8 +165,8 @@ class _TotpScreenState extends ConsumerState<TotpScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Text(
-                      '暂无配置 TOTP 的条目。\n可直接扫描二维码、识别截图或粘贴 otpauth:// 与 Google 验证器迁移链接导入。',
+                    Text(
+                      l10n.totpEmptyHint,
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 16),
@@ -176,7 +178,7 @@ class _TotpScreenState extends ConsumerState<TotpScreen> {
                         _recompute();
                       },
                       icon: const Icon(Icons.qr_code_scanner_rounded),
-                      label: const Text('扫码 / 识图导入 2FA'),
+                      label: Text(l10n.totpImportTooltip),
                     ),
                   ],
                 ),
@@ -193,7 +195,7 @@ class _TotpScreenState extends ConsumerState<TotpScreen> {
                   child: ListTile(
                     leading: ItemAvatar(item: item),
                     title: Text(item.title),
-                    subtitle: Text(item.derivedSubtitle),
+                    subtitle: Text(item.localizedDerivedSubtitle(l10n)),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -233,7 +235,7 @@ class _TotpScreenState extends ConsumerState<TotpScreen> {
                       if (!context.mounted) return;
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
-                          content: Text('已复制 ${item.title} 验证码'),
+                          content: Text(l10n.totpCopiedToast(item.title)),
                         ),
                       );
                     },

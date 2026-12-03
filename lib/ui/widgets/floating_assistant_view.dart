@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/vault_models.dart';
 import '../../core/totp/totp_service.dart';
+import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
 import 'category_icon.dart';
 
@@ -29,7 +30,10 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
   String? _selectedTotpCode;
   String? _selectedTotpItemId;
   String? _cachedTotpRaw;
+  TotpConfig? _cachedTotpConfig;
   int _cachedTotpCounter = -1;
+  List<VaultItem>? _cachedFilteredSource;
+  List<VaultItem> _cachedVisibleItems = const [];
 
   @override
   void initState() {
@@ -67,7 +71,13 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
   }
 
   List<VaultItem> _visibleItems(List<VaultItem> filteredItems) {
-    return filteredItems.where((i) => !i.isDeleted).toList();
+    if (identical(_cachedFilteredSource, filteredItems)) {
+      return _cachedVisibleItems;
+    }
+    _cachedFilteredSource = filteredItems;
+    _cachedVisibleItems =
+        filteredItems.where((i) => !i.isDeleted).toList(growable: false);
+    return _cachedVisibleItems;
   }
 
   Future<void> _refreshSelectedTotp() async {
@@ -78,6 +88,7 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
     final items = _visibleItems(filtered);
     if (items.isEmpty) {
       _cachedTotpRaw = null;
+      _cachedTotpConfig = null;
       _cachedTotpCounter = -1;
       _syncTotpTimer(false);
       if (mounted && _selectedTotpCode != null) {
@@ -91,9 +102,17 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
     final clampedIdx = _selectedIndex.clamp(0, items.length - 1);
     final selected = items[clampedIdx];
     final raw = selected.primaryTotp;
-    final cfg = (raw == null || raw.trim().isEmpty) ? null : TotpConfig.parse(raw);
+    final TotpConfig? cfg;
+    if (raw == null || raw.trim().isEmpty) {
+      cfg = null;
+    } else if (_cachedTotpRaw == raw && _cachedTotpConfig != null) {
+      cfg = _cachedTotpConfig;
+    } else {
+      cfg = TotpConfig.parse(raw);
+    }
     if (cfg == null) {
       _cachedTotpRaw = null;
+      _cachedTotpConfig = null;
       _cachedTotpCounter = -1;
       _syncTotpTimer(false);
       if (mounted && _selectedTotpCode != null) {
@@ -119,6 +138,7 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
     final code = await TotpService.generateCode(cfg, now: nowUtc);
     if (!mounted) return;
     _cachedTotpRaw = raw;
+    _cachedTotpConfig = cfg;
     _cachedTotpCounter = counter;
     if (_selectedTotpCode != code || _selectedTotpItemId != selected.id) {
       setState(() {
@@ -131,6 +151,7 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
   Future<void> _copyField(String label, String value) async {
     await ref.read(vaultSessionProvider.notifier).copySensitive(value);
     if (!mounted) return;
+    final l10n = context.l10n;
     final sec = ref.read(settingsProvider).clipboardClearSeconds;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -138,7 +159,9 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
         SnackBar(
           duration: const Duration(seconds: 2),
           content: Text(
-            sec > 0 ? '已复制$label（$sec 秒后清除）' : '已复制$label',
+            sec > 0
+                ? l10n.assistantCopiedToast(label, sec)
+                : l10n.assistantCopiedToastPlain(label),
           ),
         ),
       );
@@ -149,7 +172,8 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
     final cfg = raw == null ? null : TotpConfig.parse(raw);
     if (cfg == null) return;
     final code = await TotpService.generateCode(cfg);
-    await _copyField('验证码', code);
+    if (!mounted) return;
+    await _copyField(context.l10n.assistantCopiedLabelTotp, code);
   }
 
   KeyEventResult _handleSearchKeyEvent(FocusNode node, KeyEvent event) {
@@ -162,6 +186,7 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
     final items = _visibleItems(filtered);
     final notifier = ref.read(vaultSessionProvider.notifier);
     final key = event.logicalKey;
+    final l10n = context.l10n;
 
     if (key == LogicalKeyboardKey.arrowDown) {
       _moveSelection(1, items.length);
@@ -181,11 +206,11 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
         final it = items[_selectedIndex.clamp(0, items.length - 1)];
         final pwd = it.primaryPassword;
         if (pwd != null && pwd.isNotEmpty) {
-          _copyField('密码', pwd);
+          _copyField(l10n.assistantCopiedLabelPassword, pwd);
         } else {
           final user = it.preferredAutofillAccount;
           if (user != null && user.isNotEmpty) {
-            _copyField('账号', user);
+            _copyField(l10n.assistantCopiedLabelAccount, user);
           }
         }
       }
@@ -197,7 +222,7 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
         final it = items[_selectedIndex.clamp(0, items.length - 1)];
         final user = it.preferredAutofillAccount;
         if (user != null && user.isNotEmpty) {
-          _copyField('账号', user);
+          _copyField(l10n.assistantCopiedLabelAccount, user);
         }
       }
       return KeyEventResult.handled;
@@ -250,6 +275,7 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
     final searchQuery = ref.watch(
       vaultSessionProvider.select((s) => s.searchQuery),
     );
+    final l10n = context.l10n;
     final notifier = ref.read(vaultSessionProvider.notifier);
     final items = _visibleItems(filteredItems);
     final safeIdx = items.isEmpty ? 0 : _selectedIndex.clamp(0, items.length - 1);
@@ -268,11 +294,11 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
           final it = items[safeIdx];
           final pwd = it.primaryPassword;
           if (pwd != null && pwd.isNotEmpty) {
-            _copyField('密码', pwd);
+            _copyField(l10n.assistantCopiedLabelPassword, pwd);
           } else {
             final user = it.preferredAutofillAccount;
             if (user != null && user.isNotEmpty) {
-              _copyField('账号', user);
+              _copyField(l10n.assistantCopiedLabelAccount, user);
             }
           }
         },
@@ -280,7 +306,7 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
           if (items.isEmpty) return;
           final user = items[safeIdx].preferredAutofillAccount;
           if (user != null && user.isNotEmpty) {
-            _copyField('账号', user);
+            _copyField(l10n.assistantCopiedLabelAccount, user);
           }
         },
         const SingleActivator(LogicalKeyboardKey.keyT, control: true): () {
@@ -304,11 +330,15 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
                   children: [
                     Icon(Icons.shield_rounded, color: cs.primary, size: 20),
                     const SizedBox(width: 8),
-                    const Text(
-                      'VaultPass 助手',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14,
+                    Flexible(
+                      child: Text(
+                        l10n.assistantTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14,
+                        ),
                       ),
                     ),
                     const Spacer(),
@@ -336,17 +366,17 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
                       },
                     ),
                     IconButton(
-                      tooltip: '锁定保险库',
+                      tooltip: l10n.assistantLockTooltip,
                       icon: const Icon(Icons.lock_outline_rounded, size: 19),
                       onPressed: () => notifier.lockAll(),
                     ),
                     IconButton(
-                      tooltip: '展开主窗口',
+                      tooltip: l10n.assistantExpandMainTooltip,
                       icon: const Icon(Icons.open_in_full_rounded, size: 19),
                       onPressed: () => notifier.expandFromAssistant(),
                     ),
                     IconButton(
-                      tooltip: '隐藏到托盘 (Esc)',
+                      tooltip: l10n.assistantHideToTrayTooltip,
                       icon: const Icon(Icons.close_rounded, size: 19),
                       onPressed: () => notifier.dismissAssistant(),
                     ),
@@ -362,7 +392,7 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
                   decoration: InputDecoration(
                     isDense: true,
                     prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                    hintText: '搜索站点 / 用户名 / 标签...',
+                    hintText: l10n.assistantSearchHint,
                     suffixIcon: _searchCtrl.text.isEmpty
                         ? null
                         : IconButton(
@@ -385,8 +415,8 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
                     ? Center(
                         child: Text(
                           searchQuery.trim().isEmpty
-                              ? '当前保险库暂无可用条目'
-                              : '未找到匹配的条目',
+                              ? l10n.assistantEmptyVault
+                              : l10n.assistantNoMatches,
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
                       )
@@ -451,8 +481,10 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
                                           ),
                                           Text(
                                             liveCode != null
-                                                ? '${item.derivedSubtitle} · $liveCode'
-                                                : item.derivedSubtitle,
+                                                ? '${item.localizedDerivedSubtitle(l10n)} · $liveCode'
+                                                : item.localizedDerivedSubtitle(
+                                                    l10n,
+                                                  ),
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                             style: Theme.of(ctx)
@@ -465,29 +497,34 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
                                     ),
                                     if (username != null && username.isNotEmpty)
                                       IconButton(
-                                        tooltip: '复制账号 (Ctrl+U)',
+                                        tooltip: l10n.assistantCopyAccountTooltip,
                                         visualDensity: VisualDensity.compact,
                                         icon: const Icon(
                                           Icons.person_outline_rounded,
                                           size: 18,
                                         ),
-                                        onPressed: () =>
-                                            _copyField('账号', username),
+                                        onPressed: () => _copyField(
+                                          l10n.assistantCopiedLabelAccount,
+                                          username,
+                                        ),
                                       ),
                                     if (password != null && password.isNotEmpty)
                                       IconButton(
-                                        tooltip: '复制密码 (Enter)',
+                                        tooltip:
+                                            l10n.assistantCopyPasswordTooltip,
                                         visualDensity: VisualDensity.compact,
                                         icon: const Icon(
                                           Icons.key_rounded,
                                           size: 18,
                                         ),
-                                        onPressed: () =>
-                                            _copyField('密码', password),
+                                        onPressed: () => _copyField(
+                                          l10n.assistantCopiedLabelPassword,
+                                          password,
+                                        ),
                                       ),
                                     if (hasTotp)
                                       IconButton(
-                                        tooltip: '复制 2FA 验证码 (Ctrl+T)',
+                                        tooltip: l10n.assistantCopyTotpTooltip,
                                         visualDensity: VisualDensity.compact,
                                         icon: const Icon(
                                           Icons.timer_outlined,
@@ -509,12 +546,16 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
                 color: cs.surfaceContainerLow,
                 child: Row(
                   children: [
-                    Text(
-                      'Enter 密码 · Ctrl+U 账号 · Ctrl+T 2FA · Esc 隐藏',
-                      style: Theme.of(context)
-                          .textTheme
-                          .bodySmall
-                          ?.copyWith(fontSize: 11),
+                    Expanded(
+                      child: Text(
+                        l10n.assistantFooterHint,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context)
+                            .textTheme
+                            .bodySmall
+                            ?.copyWith(fontSize: 11),
+                      ),
                     ),
                   ],
                 ),

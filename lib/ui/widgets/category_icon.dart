@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/models/login_templates.dart';
 import '../../core/models/vault_models.dart';
 import '../../core/security/password_generator.dart';
+import '../../l10n/l10n.dart';
 
 IconData iconForCategory(ItemCategory category) {
   switch (category) {
@@ -205,6 +206,7 @@ class PasswordStrengthMeter extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final report = PasswordGenerator.evaluateStrength(password);
     final score = report.level.score;
     final progress = (score + 1) / 5.0;
@@ -235,8 +237,8 @@ class PasswordStrengthMeter extends StatelessWidget {
           children: [
             Text(
               password.isEmpty
-                  ? '请输入密码'
-                  : '密码强度：${report.level.label}',
+                  ? l10n.strengthEnterPassword
+                  : l10n.strengthPrefix(report.level.localizedLabel(l10n)),
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: password.isEmpty ? null : color,
                     fontWeight: FontWeight.w600,

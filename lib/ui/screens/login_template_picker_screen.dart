@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/models/login_templates.dart';
 import '../../core/models/vault_models.dart';
+import '../../l10n/l10n.dart';
 import '../widgets/category_icon.dart';
 import 'item_editor_screen.dart';
 
@@ -62,6 +63,7 @@ class _LoginTemplatePickerScreenState extends State<LoginTemplatePickerScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final results = LoginTemplates.search(
       query: _query,
       group: _selectedGroup,
@@ -72,7 +74,7 @@ class _LoginTemplatePickerScreenState extends State<LoginTemplatePickerScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('选择登录模板'),
+        title: Text(l10n.templatePickerTitle),
       ),
       body: Column(
         children: [
@@ -80,7 +82,7 @@ class _LoginTemplatePickerScreenState extends State<LoginTemplatePickerScreen> {
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
             child: SearchBar(
               controller: _searchCtrl,
-              hintText: '搜索网站名称、拼音或网址（如 谷歌、Steam、淘宝）...',
+              hintText: l10n.templatePickerSearchHint,
               leading: const Icon(Icons.search_rounded),
               trailing: [
                 if (_query.isNotEmpty)
@@ -104,7 +106,7 @@ class _LoginTemplatePickerScreenState extends State<LoginTemplatePickerScreen> {
                 Padding(
                   padding: const EdgeInsets.only(right: 8),
                   child: ChoiceChip(
-                    label: const Text('全部'),
+                    label: Text(l10n.actionAll),
                     selected: !_popularOnly && _selectedGroup == null,
                     onSelected: (_) => setState(() {
                       _popularOnly = false;
@@ -115,7 +117,7 @@ class _LoginTemplatePickerScreenState extends State<LoginTemplatePickerScreen> {
                 Padding(
                   padding: const EdgeInsets.only(right: 8),
                   child: ChoiceChip(
-                    label: const Text('热门'),
+                    label: Text(l10n.actionPopular),
                     selected: _popularOnly && _selectedGroup == null,
                     onSelected: (_) => setState(() {
                       _popularOnly = true;
@@ -142,7 +144,7 @@ class _LoginTemplatePickerScreenState extends State<LoginTemplatePickerScreen> {
           const SizedBox(height: 6),
           Expanded(
             child: results.isEmpty && !showBlankRow
-                ? const Center(child: Text('未找到匹配的登录模板'))
+                ? Center(child: Text(l10n.templatePickerEmpty))
                 : results.isEmpty && _query.trim().isNotEmpty
                     ? Center(
                         child: Padding(
@@ -150,14 +152,16 @@ class _LoginTemplatePickerScreenState extends State<LoginTemplatePickerScreen> {
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const Text('未找到预设网站模板'),
+                              Text(l10n.templatePickerNotFound),
                               const SizedBox(height: 12),
                               FilledButton.icon(
                                 onPressed: () => _openBlankEditor(
                                   initialTitle: _query.trim(),
                                 ),
                                 icon: const Icon(Icons.add_rounded),
-                                label: Text('使用「${_query.trim()}」新建自定义登录'),
+                                label: Text(
+                                  l10n.templatePickerCreateNamed(_query.trim()),
+                                ),
                               ),
                             ],
                           ),
@@ -175,11 +179,15 @@ class _LoginTemplatePickerScreenState extends State<LoginTemplatePickerScreen> {
                                 leading: const CategoryAvatar(
                                   category: ItemCategory.login,
                                 ),
-                                title: const Text(
-                                  '自定义登录（空白模板）',
-                                  style: TextStyle(fontWeight: FontWeight.w600),
+                                title: Text(
+                                  l10n.templatePickerCustomTitle,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
-                                subtitle: const Text('手动输入网站名称与网址'),
+                                subtitle: Text(
+                                  l10n.templatePickerCustomSubtitle,
+                                ),
                                 trailing:
                                     const Icon(Icons.chevron_right_rounded),
                                 onTap: () => _openBlankEditor(),

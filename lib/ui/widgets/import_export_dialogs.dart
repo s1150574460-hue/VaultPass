@@ -11,6 +11,7 @@ import 'package:share_plus/share_plus.dart';
 import '../../core/crypto/vault_crypto.dart';
 import '../../core/import_export/backup_service.dart';
 import '../../core/storage/vault_repository.dart';
+import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
 import 'english_ime_guard.dart';
 
@@ -103,22 +104,23 @@ class _MasterPasswordReauthDialogState
     } else {
       setState(() {
         _verifying = false;
-        _error = '主密码错误，请重新输入';
+        _error = context.l10n.exportVerifyPwdWrong;
       });
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final cs = Theme.of(context).colorScheme;
     final isPlaintext = !widget.format.isEncrypted;
 
     return AlertDialog(
-      title: const Row(
+      title: Row(
         children: [
-          Icon(Icons.verified_user_outlined),
-          SizedBox(width: 10),
-          Expanded(child: Text('导出二次验证')),
+          const Icon(Icons.verified_user_outlined),
+          const SizedBox(width: 10),
+          Expanded(child: Text(l10n.exportVerifyTitle)),
         ],
       ),
       content: ConstrainedBox(
@@ -128,7 +130,10 @@ class _MasterPasswordReauthDialogState
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              '保险库：${widget.vault.summary.name}\n导出格式：${widget.format.label}',
+              l10n.exportVerifyHeader(
+                widget.vault.summary.name,
+                widget.format.label,
+              ),
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                     fontWeight: FontWeight.w500,
                   ),
@@ -158,8 +163,10 @@ class _MasterPasswordReauthDialogState
                   Expanded(
                     child: Text(
                       isPlaintext
-                          ? '安全警告：${widget.format.extension.toUpperCase()} 为明文格式，不包含任何加密保护，导出的所有密码与 TOTP 密钥均可直接读取。请妥善保管并在迁移完成后彻底删除！'
-                          : '导出加密备份文件前需要重新验证主密码，以防止他人趁设备未锁定时复制您的保险库数据。',
+                          ? l10n.exportVerifyPlaintextWarn(
+                              widget.format.extension.toUpperCase(),
+                            )
+                          : l10n.exportVerifyEncryptedDesc,
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
                             color: isPlaintext
                                 ? cs.onErrorContainer
@@ -180,7 +187,7 @@ class _MasterPasswordReauthDialogState
                 enabled: !_verifying,
                 onSubmitted: (_) => _submit(),
                 decoration: InputDecoration(
-                  labelText: '请输入主密码以继续导出',
+                  labelText: l10n.exportVerifyPwdLabel,
                   prefixIcon: const Icon(Icons.key_rounded),
                   errorText: _error,
                   suffixIcon: IconButton(
@@ -200,7 +207,7 @@ class _MasterPasswordReauthDialogState
       actions: [
         TextButton(
           onPressed: _verifying ? null : () => Navigator.pop(context, false),
-          child: const Text('取消'),
+          child: Text(l10n.actionCancel),
         ),
         FilledButton.icon(
           onPressed: _verifying ? null : _submit,
@@ -211,7 +218,9 @@ class _MasterPasswordReauthDialogState
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
               : const Icon(Icons.check_rounded, size: 18),
-          label: Text(_verifying ? '正在验证...' : '验证并导出'),
+          label: Text(
+            _verifying ? l10n.exportVerifyingBtn : l10n.exportVerifyBtn,
+          ),
         ),
       ],
     );
@@ -224,6 +233,7 @@ Future<void> showExportVaultFlow(
   WidgetRef ref,
   UnlockedVault vault,
 ) async {
+  final l10n = context.l10n;
   final activeCount = vault.data.items.where((i) => !i.isDeleted).length;
   var selected = VaultExportFormat.vpx;
 
@@ -231,9 +241,10 @@ Future<void> showExportVaultFlow(
     context: context,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, setDialogState) {
+        final dlgL10n = ctx.l10n;
         final cs = Theme.of(ctx).colorScheme;
         return AlertDialog(
-          title: const Text('导出密码 — 选择文件格式'),
+          title: Text(dlgL10n.exportFormatTitle),
           content: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 460),
             child: SingleChildScrollView(
@@ -242,7 +253,10 @@ Future<void> showExportVaultFlow(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    '当前保险库「${vault.summary.name}」共有 $activeCount 条有效记录：',
+                    dlgL10n.exportFormatSubtitle(
+                      vault.summary.name,
+                      activeCount,
+                    ),
                     style: Theme.of(ctx).textTheme.bodyMedium,
                   ),
                   const SizedBox(height: 12),
@@ -304,7 +318,9 @@ Future<void> showExportVaultFlow(
                                                 BorderRadius.circular(6),
                                           ),
                                           child: Text(
-                                            fmt.isEncrypted ? '已加密' : '明文',
+                                            fmt.isEncrypted
+                                                ? dlgL10n.exportBadgeEncrypted
+                                                : dlgL10n.exportBadgePlaintext,
                                             style: TextStyle(
                                               fontSize: 11,
                                               fontWeight: FontWeight.w600,
@@ -337,11 +353,11 @@ Future<void> showExportVaultFlow(
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: const Text('取消'),
+              child: Text(dlgL10n.actionCancel),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, selected),
-              child: const Text('下一步（验证主密码）'),
+              child: Text(dlgL10n.exportNextVerifyBtn),
             ),
           ],
         );
@@ -364,7 +380,7 @@ Future<void> showExportVaultFlow(
       ref.read(vaultSessionProvider).unlockedVaults[vault.summary.id];
   if (currentVault == null) {
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('保险库已锁定，导出已取消')),
+      SnackBar(content: Text(l10n.exportLockedCancelled)),
     );
     return;
   }
@@ -405,8 +421,8 @@ Future<void> showExportVaultFlow(
   if (_isDesktop) {
     final savePath = await FilePicker.platform.saveFile(
       dialogTitle: chosenFormat.isEncrypted
-          ? '导出${chosenFormat.label}'
-          : '导出${chosenFormat.label}（明文请注意保密）',
+          ? l10n.exportDialogTitleEncrypted(chosenFormat.label)
+          : l10n.exportDialogTitlePlaintext(chosenFormat.label),
       fileName: fileName,
       type: FileType.custom,
       allowedExtensions: [chosenFormat.extension],
@@ -422,12 +438,16 @@ Future<void> showExportVaultFlow(
       await File(targetPath).writeAsString(textPayload, flush: true);
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已导出 ${chosenFormat.label} 到: $targetPath')),
+        SnackBar(
+          content: Text(
+            l10n.exportSuccessToast(chosenFormat.label, targetPath),
+          ),
+        ),
       );
     } catch (e) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('导出失败：$e')),
+        SnackBar(content: Text(l10n.exportFailedToast(e.toString()))),
       );
     }
     return;
@@ -443,13 +463,13 @@ Future<void> showExportVaultFlow(
     await Share.shareXFiles(
       [XFile(outPath)],
       text: chosenFormat.isEncrypted
-          ? 'VaultPass 加密保险库备份 (${currentVault.summary.name})'
-          : 'VaultPass ${chosenFormat.label} 导出（明文请注意保密）',
+          ? l10n.exportShareSubjectEncrypted(currentVault.summary.name)
+          : l10n.exportShareSubjectPlaintext(chosenFormat.label),
     );
   } catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('导出失败：$e')),
+        SnackBar(content: Text(l10n.exportFailedToast(e.toString()))),
       );
     }
   } finally {
@@ -474,11 +494,12 @@ Future<void> showImportPasswordFileFlow(
   BuildContext context,
   WidgetRef ref,
 ) async {
+  final l10n = context.l10n;
   final session = ref.read(vaultSessionProvider);
   if (session.activeUnlockedVault == null) return;
 
   final picked = await FilePicker.platform.pickFiles(
-    dialogTitle: '选择密码导入文件（支持 CSV / JSON / TXT）',
+    dialogTitle: l10n.importPickTitle,
     type: _isDesktop ? FileType.custom : FileType.any,
     allowedExtensions: _isDesktop ? ['csv', 'json', 'txt', 'tsv'] : null,
   );
@@ -494,15 +515,15 @@ Future<void> showImportPasswordFileFlow(
 
   if (ext == 'vpx') {
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('这是加密保险库 (.vpx)，请在解锁/欢迎页使用“从 .vpx 加密备份恢复”'),
+      SnackBar(
+        content: Text(l10n.importVpxRedirect),
       ),
     );
     return;
   }
   if (_unsupportedBinaryExtensions.contains(ext)) {
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('不支持导入 .$ext 二进制文件，请选择 CSV、JSON 或 TXT 文件')),
+      SnackBar(content: Text(l10n.importUnsupportedExt(ext))),
     );
     return;
   }
@@ -513,7 +534,7 @@ Future<void> showImportPasswordFileFlow(
     if (stat.size > _maxImportBytes) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('导入文件过大（超过 50 MB）')),
+          SnackBar(content: Text(l10n.importTooLarge)),
         );
       }
       return;
@@ -528,26 +549,26 @@ Future<void> showImportPasswordFileFlow(
     if (!context.mounted) return;
     if (result.items.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('未在文件中识别到可导入的密码记录，请检查文件内容')),
+        SnackBar(content: Text(l10n.importNoRecords)),
       );
       return;
     }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          '成功导入 ${result.items.length} 条记录（识别格式：${result.detectedFormat}）',
+          l10n.importSuccessToast(result.items.length, result.detectedFormat),
         ),
       ),
     );
   } on FormatException catch (e) {
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('导入失败：${e.message}')),
+      SnackBar(content: Text(l10n.importFailedToast(e.message))),
     );
   } catch (e) {
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('导入失败：$e')),
+      SnackBar(content: Text(l10n.importFailedToast(e.toString()))),
     );
   }
 }

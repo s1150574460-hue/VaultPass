@@ -17,6 +17,9 @@ class SqlcipherVaultStore {
   bool _closed = false;
 
   static const int currentSchemaVersion = 2;
+  static final RegExp _whitespaceRegex = RegExp(r'\s+');
+  static final RegExp _ftsWordRegex =
+      RegExp(r'^[\p{L}\p{N}_]+$', unicode: true);
 
   bool get isClosed => _closed;
 
@@ -262,7 +265,7 @@ class SqlcipherVaultStore {
     if (trimmed.isEmpty) return const {};
 
     final tokens = trimmed
-        .split(RegExp(r'\s+'))
+        .split(_whitespaceRegex)
         .where((t) => t.isNotEmpty)
         .toList();
     if (tokens.isEmpty) return const {};
@@ -273,7 +276,7 @@ class SqlcipherVaultStore {
     final ftsTokens = <String>[];
     for (final tok in tokens) {
       final clean = tok.replaceAll('"', '');
-      if (clean.length >= 2 && RegExp(r'^[\p{L}\p{N}_]+$', unicode: true).hasMatch(clean)) {
+      if (clean.length >= 2 && _ftsWordRegex.hasMatch(clean)) {
         ftsTokens.add('"$clean"*');
       }
     }

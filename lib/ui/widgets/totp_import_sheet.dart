@@ -10,6 +10,7 @@ import '../../core/models/vault_models.dart';
 import '../../core/platform/clipboard_image_reader.dart';
 import '../../core/totp/qr_image_decoder.dart';
 import '../../core/totp/totp_service.dart';
+import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
 import '../screens/qr_scanner_screen.dart';
 import 'category_icon.dart';
@@ -24,36 +25,38 @@ bool get _supportsClipboardImage => !kIsWeb && Platform.isWindows;
 /// Lets the user scan a live QR code (mobile), decode a Windows clipboard
 /// screenshot, pick a QR image file, or paste an `otpauth://` / migration URI.
 Future<String?> pickOrScanQrPayload(BuildContext context) async {
+  final l10n = context.l10n;
   final isWide = MediaQuery.sizeOf(context).width >= 700;
 
   Widget buildOptionsList(BuildContext sheetCtx) {
+    final sheetL10n = sheetCtx.l10n;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         if (_supportsLiveCamera)
           ListTile(
             leading: const Icon(Icons.qr_code_scanner_rounded),
-            title: const Text('摄像头实时扫码'),
-            subtitle: const Text('扫描网页 2FA 二维码或 Google 验证器迁移码'),
+            title: Text(sheetL10n.totpSheetCameraTitle),
+            subtitle: Text(sheetL10n.totpSheetCameraSubtitle),
             onTap: () => Navigator.pop(sheetCtx, _QrInputMethod.camera),
           ),
         if (_supportsClipboardImage)
           ListTile(
             leading: const Icon(Icons.content_paste_search_rounded),
-            title: const Text('识别剪贴板截图'),
-            subtitle: const Text('使用 Win+Shift+S 截取二维码后点击一键识别'),
+            title: Text(sheetL10n.totpSheetClipboardTitle),
+            subtitle: Text(sheetL10n.totpSheetClipboardSubtitle),
             onTap: () => Navigator.pop(sheetCtx, _QrInputMethod.clipboardImage),
           ),
         ListTile(
           leading: const Icon(Icons.image_search_rounded),
-          title: const Text('从图片文件识别二维码'),
-          subtitle: const Text('支持 PNG / JPG / BMP / WebP 等常见二维码截图'),
+          title: Text(sheetL10n.totpSheetFileTitle),
+          subtitle: Text(sheetL10n.totpSheetFileSubtitle),
           onTap: () => Navigator.pop(sheetCtx, _QrInputMethod.imageFile),
         ),
         ListTile(
           leading: const Icon(Icons.link_rounded),
-          title: const Text('粘贴 otpauth:// 链接或 Base32 密钥'),
-          subtitle: const Text('也支持粘贴 Google Authenticator 迁移链接'),
+          title: Text(sheetL10n.totpSheetManualTitle),
+          subtitle: Text(sheetL10n.totpSheetManualSubtitle),
           onTap: () => Navigator.pop(sheetCtx, _QrInputMethod.pasteText),
         ),
       ],
@@ -65,12 +68,12 @@ Future<String?> pickOrScanQrPayload(BuildContext context) async {
     method = await showDialog<_QrInputMethod>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('扫码 / 导入 2FA 动态验证码'),
+        title: Text(ctx.l10n.totpSheetTitle),
         content: SizedBox(width: 420, child: buildOptionsList(ctx)),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('取消'),
+            child: Text(ctx.l10n.actionCancel),
           ),
         ],
       ),
@@ -102,7 +105,7 @@ Future<String?> pickOrScanQrPayload(BuildContext context) async {
       if (!context.mounted) return null;
       if (bytes == null) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('剪贴板中没有图片，请先截图（如 Win+Shift+S）再试')),
+          SnackBar(content: Text(l10n.totpClipboardNoImage)),
         );
         return null;
       }
@@ -110,7 +113,7 @@ Future<String?> pickOrScanQrPayload(BuildContext context) async {
       if (!context.mounted) return null;
       if (decoded == null || decoded.trim().isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('未能在剪贴板截图中识别到二维码')),
+          SnackBar(content: Text(l10n.totpClipboardNoQr)),
         );
         return null;
       }
@@ -119,7 +122,7 @@ Future<String?> pickOrScanQrPayload(BuildContext context) async {
     case _QrInputMethod.imageFile:
       final picked = await FilePicker.platform.pickFiles(
         type: FileType.image,
-        dialogTitle: '选择包含 2FA 二维码的图片',
+        dialogTitle: l10n.totpPickImageTitle,
       );
       if (picked == null || picked.files.single.path == null) return null;
       final decoded =
@@ -127,7 +130,7 @@ Future<String?> pickOrScanQrPayload(BuildContext context) async {
       if (!context.mounted) return null;
       if (decoded == null || decoded.trim().isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('未能在所选图片中识别到二维码')),
+          SnackBar(content: Text(l10n.totpFileNoQr)),
         );
         return null;
       }
@@ -143,27 +146,30 @@ Future<String?> _showPastePayloadDialog(BuildContext context) async {
   try {
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('粘贴 2FA 密钥或二维码链接'),
-        content: TextField(
-          controller: ctrl,
-          maxLines: 3,
-          autofocus: true,
-          decoration: const InputDecoration(
-            hintText: 'otpauth://totp/...、otpauth-migration://... 或 Base32 密钥',
+      builder: (ctx) {
+        final dlgL10n = ctx.l10n;
+        return AlertDialog(
+          title: Text(dlgL10n.totpManualDialogTitle),
+          content: TextField(
+            controller: ctrl,
+            maxLines: 3,
+            autofocus: true,
+            decoration: InputDecoration(
+              hintText: dlgL10n.totpManualDialogHint,
+            ),
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('解析'),
-          ),
-        ],
-      ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(dlgL10n.actionCancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(dlgL10n.totpManualParseBtn),
+            ),
+          ],
+        );
+      },
     );
     if (ok != true) return null;
     final text = ctrl.text.trim();
@@ -194,12 +200,13 @@ VaultItem _buildLoginItemFromTotp({
   required String vaultId,
   required TotpConfig cfg,
   required DateTime now,
+  required String defaultTitle,
 }) {
   final tpl = matchLoginTemplateForIssuer(cfg.issuer);
   final title = cfg.issuer.trim().isNotEmpty
       ? cfg.issuer.trim()
       : (tpl?.name ??
-          (cfg.account.trim().isNotEmpty ? cfg.account.trim() : '2FA 登录项'));
+          (cfg.account.trim().isNotEmpty ? cfg.account.trim() : defaultTitle));
   final account = cfg.account.trim();
   final looksEmail = account.contains('@');
 
@@ -240,12 +247,13 @@ Future<void> importTotpPayloadFlow(
   WidgetRef ref,
   String rawPayload,
 ) async {
+  final l10n = context.l10n;
   final parsed = TotpService.parseImportPayload(rawPayload);
   if (parsed == null ||
       (parsed.configs.isEmpty && parsed.skippedHotpCount == 0)) {
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('未识别到有效的 2FA 二维码或迁移数据')),
+      SnackBar(content: Text(l10n.totpInvalidData)),
     );
     return;
   }
@@ -253,7 +261,7 @@ Future<void> importTotpPayloadFlow(
   if (parsed.configs.isEmpty && parsed.skippedHotpCount > 0) {
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('仅检测到 HOTP 计数器令牌，当前版本仅支持 TOTP 动态验证码')),
+      SnackBar(content: Text(l10n.totpHotpUnsupported)),
     );
     return;
   }
@@ -270,77 +278,83 @@ Future<void> importTotpPayloadFlow(
 
     final action = await showDialog<_SingleTotpAction>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('识别到 2FA 动态验证码'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                if (tpl != null)
-                  LoginTemplateAvatar(template: tpl, size: 42)
-                else
-                  const CategoryAvatar(category: ItemCategory.login, size: 42),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        cfg.issuer.isNotEmpty ? cfg.issuer : '未指定服务商',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 16,
-                        ),
-                      ),
-                      if (cfg.account.isNotEmpty)
+      builder: (ctx) {
+        final dlgL10n = ctx.l10n;
+        return AlertDialog(
+          title: Text(dlgL10n.totpRecognizedTitle),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  if (tpl != null)
+                    LoginTemplateAvatar(template: tpl, size: 42)
+                  else
+                    const CategoryAvatar(category: ItemCategory.login, size: 42),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
                         Text(
-                          cfg.account,
-                          style: Theme.of(ctx).textTheme.bodySmall,
+                          cfg.issuer.isNotEmpty
+                              ? cfg.issuer
+                              : dlgL10n.totpUnspecifiedIssuer,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 16,
+                          ),
                         ),
-                    ],
+                        if (cfg.account.isNotEmpty)
+                          Text(
+                            cfg.account,
+                            style: Theme.of(ctx).textTheme.bodySmall,
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Container(
+                width: double.infinity,
+                padding:
+                    const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+                decoration: BoxDecoration(
+                  color: Theme.of(ctx).colorScheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  TotpService.formatCode(liveCode),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 26,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 3,
                   ),
                 ),
-              ],
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(dlgL10n.actionCancel),
             ),
-            const SizedBox(height: 16),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
-              decoration: BoxDecoration(
-                color: Theme.of(ctx).colorScheme.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Text(
-                TotpService.formatCode(liveCode),
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontFamily: 'monospace',
-                  fontSize: 26,
-                  fontWeight: FontWeight.bold,
-                  letterSpacing: 3,
-                ),
-              ),
+            OutlinedButton(
+              onPressed: () =>
+                  Navigator.pop(ctx, _SingleTotpAction.bindExisting),
+              child: Text(dlgL10n.totpBindExistingBtn),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, _SingleTotpAction.createNew),
+              child: Text(dlgL10n.totpCreateNewBtn),
             ),
           ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('取消'),
-          ),
-          OutlinedButton(
-            onPressed: () =>
-                Navigator.pop(ctx, _SingleTotpAction.bindExisting),
-            child: const Text('绑定到已有条目'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, _SingleTotpAction.createNew),
-            child: const Text('新建登录条目'),
-          ),
-        ],
-      ),
+        );
+      },
     );
 
     if (action == null || !context.mounted) return;
@@ -352,11 +366,12 @@ Future<void> importTotpPayloadFlow(
         vaultId: activeVault.summary.id,
         cfg: cfg,
         now: DateTime.now().toUtc(),
+        defaultTitle: l10n.totpDefaultLoginTitle,
       );
       await notifier.saveItem(item);
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已新建「${item.title}」并启用 2FA')),
+        SnackBar(content: Text(l10n.totpCreatedWith2fa(item.title))),
       );
       return;
     }
@@ -369,38 +384,41 @@ Future<void> importTotpPayloadFlow(
     if (candidates.isEmpty) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('当前没有可绑定的已有条目，请先新建')),
+        SnackBar(content: Text(l10n.totpNoBindableItems)),
       );
       return;
     }
 
     final target = await showDialog<VaultItem>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('选择要绑定的条目'),
-        content: SizedBox(
-          width: 380,
-          height: 360,
-          child: ListView.builder(
-            itemCount: candidates.length,
-            itemBuilder: (_, idx) {
-              final item = candidates[idx];
-              return ListTile(
-                leading: ItemAvatar(item: item, size: 36),
-                title: Text(item.title),
-                subtitle: Text(item.derivedSubtitle),
-                onTap: () => Navigator.pop(ctx, item),
-              );
-            },
+      builder: (ctx) {
+        final dlgL10n = ctx.l10n;
+        return AlertDialog(
+          title: Text(dlgL10n.totpSelectBindTitle),
+          content: SizedBox(
+            width: 380,
+            height: 360,
+            child: ListView.builder(
+              itemCount: candidates.length,
+              itemBuilder: (_, idx) {
+                final item = candidates[idx];
+                return ListTile(
+                  leading: ItemAvatar(item: item, size: 36),
+                  title: Text(item.title),
+                  subtitle: Text(item.localizedDerivedSubtitle(dlgL10n)),
+                  onTap: () => Navigator.pop(ctx, item),
+                );
+              },
+            ),
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('取消'),
-          ),
-        ],
-      ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(dlgL10n.actionCancel),
+            ),
+          ],
+        );
+      },
     );
     if (target == null || !context.mounted) return;
 
@@ -413,7 +431,7 @@ Future<void> importTotpPayloadFlow(
       updatedFields.add(
         ItemField(
           id: 'totp',
-          label: '动态验证码 (TOTP)',
+          label: l10n.fieldLabelTotp,
           value: uriValue,
           type: FieldType.totp,
           isSensitive: true,
@@ -423,7 +441,7 @@ Future<void> importTotpPayloadFlow(
     await notifier.saveItem(target.copyWith(fields: updatedFields));
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('已为「${target.title}」绑定 2FA 验证码')),
+      SnackBar(content: Text(l10n.totpBoundToItem(target.title))),
     );
     return;
   }
@@ -435,64 +453,69 @@ Future<void> importTotpPayloadFlow(
   final confirmed = await showDialog<bool>(
     context: context,
     builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setDialogState) => AlertDialog(
-        title: Text('Google 验证器批量迁移 (${parsed.configs.length} 项)'),
-        content: SizedBox(
-          width: 440,
-          height: 380,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (parsed.skippedHotpCount > 0)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Text(
-                    '注：已自动跳过 ${parsed.skippedHotpCount} 个仅支持计数器的 HOTP 条目。',
-                    style: Theme.of(ctx).textTheme.bodySmall,
+      builder: (ctx, setDialogState) {
+        final dlgL10n = ctx.l10n;
+        return AlertDialog(
+          title: Text(dlgL10n.totpBatchMigrateTitle(parsed.configs.length)),
+          content: SizedBox(
+            width: 440,
+            height: 380,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (parsed.skippedHotpCount > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(
+                      dlgL10n.totpBatchHotpSkipped(parsed.skippedHotpCount),
+                      style: Theme.of(ctx).textTheme.bodySmall,
+                    ),
+                  ),
+                Expanded(
+                  child: ListView.builder(
+                    itemCount: parsed.configs.length,
+                    itemBuilder: (_, i) {
+                      final c = parsed.configs[i];
+                      final checked = selectedIndexes.contains(i);
+                      final title = c.issuer.isNotEmpty
+                          ? c.issuer
+                          : (c.account.isNotEmpty
+                              ? c.account
+                              : dlgL10n.editorTotpAccountFallback(i + 1));
+                      return CheckboxListTile(
+                        value: checked,
+                        title: Text(title),
+                        subtitle: c.account.isNotEmpty ? Text(c.account) : null,
+                        onChanged: (v) {
+                          setDialogState(() {
+                            if (v == true) {
+                              selectedIndexes.add(i);
+                            } else {
+                              selectedIndexes.remove(i);
+                            }
+                          });
+                        },
+                      );
+                    },
                   ),
                 ),
-              Expanded(
-                child: ListView.builder(
-                  itemCount: parsed.configs.length,
-                  itemBuilder: (_, i) {
-                    final c = parsed.configs[i];
-                    final checked = selectedIndexes.contains(i);
-                    final title = c.issuer.isNotEmpty
-                        ? c.issuer
-                        : (c.account.isNotEmpty ? c.account : '账号 #${i + 1}');
-                    return CheckboxListTile(
-                      value: checked,
-                      title: Text(title),
-                      subtitle: c.account.isNotEmpty ? Text(c.account) : null,
-                      onChanged: (v) {
-                        setDialogState(() {
-                          if (v == true) {
-                            selectedIndexes.add(i);
-                          } else {
-                            selectedIndexes.remove(i);
-                          }
-                        });
-                      },
-                    );
-                  },
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: selectedIndexes.isEmpty
-                ? null
-                : () => Navigator.pop(ctx, true),
-            child: Text('导入选中项 (${selectedIndexes.length})'),
-          ),
-        ],
-      ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(dlgL10n.actionCancel),
+            ),
+            FilledButton(
+              onPressed: selectedIndexes.isEmpty
+                  ? null
+                  : () => Navigator.pop(ctx, true),
+              child: Text(dlgL10n.totpBatchImportBtn(selectedIndexes.length)),
+            ),
+          ],
+        );
+      },
     ),
   );
 
@@ -508,12 +531,13 @@ Future<void> importTotpPayloadFlow(
         vaultId: activeVault.summary.id,
         cfg: parsed.configs[i],
         now: now,
+        defaultTitle: l10n.totpDefaultLoginTitle,
       ),
     );
   }
   final importedCount = await notifier.saveItemsBatch(toSave);
   if (!context.mounted) return;
   ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(content: Text('成功批量导入 $importedCount 个 2FA 登录条目')),
+    SnackBar(content: Text(l10n.totpBatchImportedToast(importedCount))),
   );
 }

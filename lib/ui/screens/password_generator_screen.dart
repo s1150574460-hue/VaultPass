@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/security/password_generator.dart';
+import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
 import '../widgets/category_icon.dart';
 
@@ -42,13 +43,14 @@ class _PasswordGeneratorScreenState
   Future<void> _copy() async {
     await ref.read(vaultSessionProvider.notifier).copySensitive(_generated);
     if (!mounted) return;
+    final l10n = context.l10n;
     final clearSec = ref.read(settingsProvider).clipboardClearSeconds;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
           clearSec > 0
-              ? '已复制密码到剪贴板（$clearSec 秒后自动清除）'
-              : '已复制密码到剪贴板',
+              ? l10n.pwdGenCopiedAutoClear(clearSec)
+              : l10n.pwdGenCopied,
         ),
       ),
     );
@@ -56,9 +58,10 @@ class _PasswordGeneratorScreenState
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('强密码生成器'),
+        title: Text(l10n.pwdGenTitle),
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),
@@ -87,7 +90,7 @@ class _PasswordGeneratorScreenState
                         child: OutlinedButton.icon(
                           onPressed: _regenerate,
                           icon: const Icon(Icons.refresh_rounded),
-                          label: const Text('重新生成'),
+                          label: Text(l10n.pwdGenRegenerate),
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -101,7 +104,11 @@ class _PasswordGeneratorScreenState
                                 ? Icons.check_rounded
                                 : Icons.copy_rounded,
                           ),
-                          label: Text(widget.pickMode ? '使用此密码' : '复制密码'),
+                          label: Text(
+                            widget.pickMode
+                                ? l10n.pwdGenUseThis
+                                : l10n.pwdGenCopy,
+                          ),
                         ),
                       ),
                     ],
@@ -112,16 +119,16 @@ class _PasswordGeneratorScreenState
           ),
           const SizedBox(height: 16),
           SegmentedButton<bool>(
-            segments: const [
+            segments: [
               ButtonSegment(
                 value: false,
-                icon: Icon(Icons.password_rounded),
-                label: Text('随机强密码'),
+                icon: const Icon(Icons.password_rounded),
+                label: Text(l10n.pwdGenModeRandom),
               ),
               ButtonSegment(
                 value: true,
-                icon: Icon(Icons.short_text_rounded),
-                label: Text('易记短语'),
+                icon: const Icon(Icons.short_text_rounded),
+                label: Text(l10n.pwdGenModePassphrase),
               ),
             ],
             selected: {_passphraseMode},
@@ -141,9 +148,9 @@ class _PasswordGeneratorScreenState
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text('密码长度'),
+                        Text(l10n.pwdGenLengthLabel),
                         Text(
-                          '${_randomOpts.length} 位',
+                          l10n.pwdGenLengthValue(_randomOpts.length),
                           style: const TextStyle(fontWeight: FontWeight.bold),
                         ),
                       ],
@@ -160,7 +167,7 @@ class _PasswordGeneratorScreenState
                     ),
                     SwitchListTile(
                       value: _randomOpts.includeUppercase,
-                      title: const Text('包含大写字母 (A-Z)'),
+                      title: Text(l10n.pwdGenUppercase),
                       onChanged: (v) {
                         _randomOpts = _randomOpts.copyWith(includeUppercase: v);
                         _regenerate();
@@ -168,7 +175,7 @@ class _PasswordGeneratorScreenState
                     ),
                     SwitchListTile(
                       value: _randomOpts.includeLowercase,
-                      title: const Text('包含小写字母 (a-z)'),
+                      title: Text(l10n.pwdGenLowercase),
                       onChanged: (v) {
                         _randomOpts = _randomOpts.copyWith(includeLowercase: v);
                         _regenerate();
@@ -176,7 +183,7 @@ class _PasswordGeneratorScreenState
                     ),
                     SwitchListTile(
                       value: _randomOpts.includeDigits,
-                      title: const Text('包含数字 (0-9)'),
+                      title: Text(l10n.pwdGenDigits),
                       onChanged: (v) {
                         _randomOpts = _randomOpts.copyWith(includeDigits: v);
                         _regenerate();
@@ -184,7 +191,7 @@ class _PasswordGeneratorScreenState
                     ),
                     SwitchListTile(
                       value: _randomOpts.includeSymbols,
-                      title: const Text('包含特殊符号 (!@#\$...)'),
+                      title: Text(l10n.pwdGenSymbols),
                       onChanged: (v) {
                         _randomOpts = _randomOpts.copyWith(includeSymbols: v);
                         _regenerate();
@@ -192,7 +199,7 @@ class _PasswordGeneratorScreenState
                     ),
                     SwitchListTile(
                       value: _randomOpts.excludeAmbiguous,
-                      title: const Text('排除易混淆字符 (0/O, 1/l/I)'),
+                      title: Text(l10n.pwdGenExcludeAmbiguous),
                       onChanged: (v) {
                         _randomOpts = _randomOpts.copyWith(excludeAmbiguous: v);
                         _regenerate();
@@ -212,9 +219,9 @@ class _PasswordGeneratorScreenState
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text('单词数量'),
+                        Text(l10n.pwdGenWordCountLabel),
                         Text(
-                          '${_phraseOpts.wordCount} 个',
+                          l10n.pwdGenWordCountValue(_phraseOpts.wordCount),
                           style: const TextStyle(fontWeight: FontWeight.bold),
                         ),
                       ],
@@ -231,12 +238,12 @@ class _PasswordGeneratorScreenState
                       },
                     ),
                     const SizedBox(height: 8),
-                    const Text('分隔符'),
+                    Text(l10n.pwdGenSeparatorLabel),
                     const SizedBox(height: 8),
                     Wrap(
                       spacing: 8,
                       children: ['-', '_', '.', ' '].map((sep) {
-                        final label = sep == ' ' ? '空格' : sep;
+                        final label = sep == ' ' ? l10n.pwdGenSpace : sep;
                         return ChoiceChip(
                           label: Text(label),
                           selected: _phraseOpts.separator == sep,
@@ -249,7 +256,7 @@ class _PasswordGeneratorScreenState
                     ),
                     SwitchListTile(
                       value: _phraseOpts.capitalize,
-                      title: const Text('首字母大写'),
+                      title: Text(l10n.pwdGenCapitalize),
                       onChanged: (v) {
                         _phraseOpts = _phraseOpts.copyWith(capitalize: v);
                         _regenerate();
@@ -257,7 +264,7 @@ class _PasswordGeneratorScreenState
                     ),
                     SwitchListTile(
                       value: _phraseOpts.includeNumber,
-                      title: const Text('附加随机数字'),
+                      title: Text(l10n.pwdGenIncludeNumber),
                       onChanged: (v) {
                         _phraseOpts = _phraseOpts.copyWith(includeNumber: v);
                         _regenerate();
@@ -266,7 +273,7 @@ class _PasswordGeneratorScreenState
                     Padding(
                       padding: const EdgeInsets.only(top: 6),
                       child: Text(
-                        '词表：EFF 7,776 词标准词库（约 12.9 bits/词）',
+                        l10n.pwdGenWordlistHint,
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ),

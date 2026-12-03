@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:cryptography/cryptography.dart';
 
 import '../models/vault_models.dart';
+import '../utils/text_encoding_repair.dart';
 import 'native_crypto.dart';
 
 class VaultDecryptionException implements Exception {
@@ -172,10 +173,12 @@ class VaultHeader {
         'updatedAt': updatedAt.toUtc().toIso8601String(),
       };
 
+  static String repairMojibakeName(String raw) => repairMojibakeText(raw);
+
   factory VaultHeader.fromJson(Map<String, dynamic> json) => VaultHeader(
         formatVersion: json['formatVersion'] as int? ?? 1,
         vaultId: json['vaultId'] as String? ?? '',
-        vaultName: json['vaultName'] as String? ?? 'Vault',
+        vaultName: repairMojibakeName(json['vaultName'] as String? ?? 'Vault'),
         kdfParams:
             KdfParams.fromJson(json['kdfParams'] as Map<String, dynamic>),
         wrappedDek:

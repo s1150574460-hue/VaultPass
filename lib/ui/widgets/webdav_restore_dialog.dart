@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/sync/webdav_sync_service.dart';
+import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
 import 'english_ime_guard.dart';
 
@@ -32,6 +33,7 @@ class _WebDavRestoreDialogState extends ConsumerState<_WebDavRestoreDialog> {
   final _pwdCtrl = TextEditingController();
   final _folderCtrl = TextEditingController(text: '/VaultPass');
   final _manualIdCtrl = TextEditingController();
+  final _vaultNameCtrl = TextEditingController();
   final _masterPwdCtrl = TextEditingController();
 
   bool _obscureDavPwd = true;
@@ -52,6 +54,7 @@ class _WebDavRestoreDialogState extends ConsumerState<_WebDavRestoreDialog> {
     _pwdCtrl.dispose();
     _folderCtrl.dispose();
     _manualIdCtrl.dispose();
+    _vaultNameCtrl.dispose();
     _masterPwdCtrl.dispose();
     super.dispose();
   }
@@ -66,8 +69,9 @@ class _WebDavRestoreDialogState extends ConsumerState<_WebDavRestoreDialog> {
       );
 
   Future<void> _scanRemote() async {
+    final l10n = context.l10n;
     if (_urlCtrl.text.trim().isEmpty || _userCtrl.text.trim().isEmpty) {
-      setState(() => _statusError = '请先填写 WebDAV 服务器地址和用户名');
+      setState(() => _statusError = l10n.webdavRequireUrlAndUser);
       return;
     }
     setState(() {
@@ -85,7 +89,7 @@ class _WebDavRestoreDialogState extends ConsumerState<_WebDavRestoreDialog> {
         _remoteFiles = list;
         _selectedVaultId = list.isNotEmpty ? list.first.vaultId : null;
         if (list.isEmpty) {
-          _statusError = '目录中暂未发现 .vpx 文件，可在下方手动输入保险库文件名恢复';
+          _statusError = l10n.webdavRestoreNoFiles;
         }
       });
     } catch (e) {
@@ -100,15 +104,16 @@ class _WebDavRestoreDialogState extends ConsumerState<_WebDavRestoreDialog> {
   }
 
   Future<void> _restore() async {
+    final l10n = context.l10n;
     final targetId = (_selectedVaultId != null && _selectedVaultId!.isNotEmpty)
         ? _selectedVaultId!
         : _manualIdCtrl.text.trim();
     if (targetId.isEmpty) {
-      setState(() => _statusError = '请选择或输入要恢复的远端保险库文件 ID');
+      setState(() => _statusError = l10n.webdavRestoreMissingId);
       return;
     }
     if (_masterPwdCtrl.text.isEmpty) {
-      setState(() => _statusError = '请输入该保险库的主密码以解密验证');
+      setState(() => _statusError = l10n.webdavRestoreMissingPwd);
       return;
     }
 
@@ -117,12 +122,14 @@ class _WebDavRestoreDialogState extends ConsumerState<_WebDavRestoreDialog> {
       _statusError = null;
     });
     try {
+      final overrideName = _vaultNameCtrl.text.trim();
       final result = await ref
           .read(vaultSessionProvider.notifier)
           .restoreVaultFromWebDav(
             config: _buildConfig(),
             vaultId: targetId,
             masterPassword: _masterPwdCtrl.text,
+            overrideName: overrideName.isEmpty ? null : overrideName,
           );
       if (!mounted) return;
       Navigator.of(context).pop();
@@ -130,8 +137,8 @@ class _WebDavRestoreDialogState extends ConsumerState<_WebDavRestoreDialog> {
         SnackBar(
           content: Text(
             result.preservedId
-                ? '已从 WebDAV 恢复「${result.vault.summary.name}」并关联原同步 ID'
-                : '检测到本地已存在同 ID 保险库，已作为新副本「${result.vault.summary.name}」导入',
+                ? l10n.webdavRestoreLinkedToast(result.vault.summary.name)
+                : l10n.webdavRestoreClonedToast(result.vault.summary.name),
           ),
         ),
       );
@@ -149,9 +156,10 @@ class _WebDavRestoreDialogState extends ConsumerState<_WebDavRestoreDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final busy = _scanning || _restoring;
     return AlertDialog(
-      title: const Text('从 WebDAV 恢复保险库'),
+      title: Text(l10n.webdavRestoreTitle),
       content: SizedBox(
         width: 460,
         child: SingleChildScrollView(
@@ -163,7 +171,7 @@ class _WebDavRestoreDialogState extends ConsumerState<_WebDavRestoreDialog> {
                 spacing: 8,
                 children: [
                   ActionChip(
-                    label: const Text('坚果云预设'),
+                    label: Text(l10n.webdavPresetJianguoyun),
                     onPressed: busy
                         ? null
                         : () => _urlCtrl.text = 'https://dav.jianguoyun.com/dav',
@@ -174,8 +182,8 @@ class _WebDavRestoreDialogState extends ConsumerState<_WebDavRestoreDialog> {
               TextField(
                 controller: _urlCtrl,
                 enabled: !busy,
-                decoration: const InputDecoration(
-                  labelText: 'WebDAV 服务器地址',
+                decoration: InputDecoration(
+                  labelText: l10n.webdavServerUrlLabel,
                   hintText: 'https://dav.jianguoyun.com/dav',
                 ),
               ),
@@ -183,7 +191,7 @@ class _WebDavRestoreDialogState extends ConsumerState<_WebDavRestoreDialog> {
               TextField(
                 controller: _userCtrl,
                 enabled: !busy,
-                decoration: const InputDecoration(labelText: '用户名 / 邮箱'),
+                decoration: InputDecoration(labelText: l10n.webdavUsernameLabel),
               ),
               const SizedBox(height: 8),
               TextField(
@@ -191,7 +199,7 @@ class _WebDavRestoreDialogState extends ConsumerState<_WebDavRestoreDialog> {
                 enabled: !busy,
                 obscureText: _obscureDavPwd,
                 decoration: InputDecoration(
-                  labelText: '应用专用密码 / WebDAV 密码',
+                  labelText: l10n.webdavPasswordLabel,
                   suffixIcon: IconButton(
                     icon: Icon(
                       _obscureDavPwd
@@ -207,8 +215,8 @@ class _WebDavRestoreDialogState extends ConsumerState<_WebDavRestoreDialog> {
               TextField(
                 controller: _folderCtrl,
                 enabled: !busy,
-                decoration: const InputDecoration(
-                  labelText: '远程目录路径',
+                decoration: InputDecoration(
+                  labelText: l10n.webdavRemoteDirLabel,
                   hintText: '/VaultPass',
                 ),
               ),
@@ -222,12 +230,16 @@ class _WebDavRestoreDialogState extends ConsumerState<_WebDavRestoreDialog> {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : const Icon(Icons.travel_explore_rounded),
-                label: Text(_scanning ? '正在扫描...' : '扫描远端保险库 (.vpx / 增量目录)'),
+                label: Text(
+                  _scanning
+                      ? l10n.webdavRestoreScanningBtn
+                      : l10n.webdavRestoreScanBtn,
+                ),
               ),
               if (_remoteFiles.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 Text(
-                  '发现 ${_remoteFiles.length} 个远端保险库：',
+                  l10n.webdavRestoreFoundCount(_remoteFiles.length),
                   style: Theme.of(context).textTheme.labelMedium,
                 ),
                 const SizedBox(height: 6),
@@ -262,13 +274,22 @@ class _WebDavRestoreDialogState extends ConsumerState<_WebDavRestoreDialog> {
                 TextField(
                   controller: _manualIdCtrl,
                   enabled: !busy,
-                  decoration: const InputDecoration(
-                    labelText: '手动输入远端文件名或保险库 ID',
-                    hintText: '例如：6f1a2b3c-... 或 myvault.vpx',
+                  decoration: InputDecoration(
+                    labelText: l10n.webdavRestoreManualIdLabel,
+                    hintText: l10n.webdavRestoreManualIdHint,
                   ),
                 ),
               ],
               if (_remoteFiles.isNotEmpty || _scanned) ...[
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _vaultNameCtrl,
+                  enabled: !busy,
+                  decoration: InputDecoration(
+                    labelText: l10n.onboardingVaultNameLabel,
+                    hintText: l10n.onboardingDefaultVaultName,
+                  ),
+                ),
                 const SizedBox(height: 10),
                 EnglishImeGuard(
                   child: TextField(
@@ -276,7 +297,7 @@ class _WebDavRestoreDialogState extends ConsumerState<_WebDavRestoreDialog> {
                     enabled: !busy,
                     obscureText: _obscureMaster,
                     decoration: InputDecoration(
-                      labelText: '保险库主密码',
+                      labelText: l10n.webdavRestoreVaultPwdLabel,
                       suffixIcon: IconButton(
                         icon: Icon(
                           _obscureMaster
@@ -304,13 +325,15 @@ class _WebDavRestoreDialogState extends ConsumerState<_WebDavRestoreDialog> {
       actions: [
         TextButton(
           onPressed: busy ? null : () => Navigator.of(context).pop(),
-          child: const Text('取消'),
+          child: Text(l10n.actionCancel),
         ),
         FilledButton(
           onPressed: busy || (!_scanned && _remoteFiles.isEmpty)
               ? null
               : _restore,
-          child: Text(_restoring ? '正在恢复...' : '拉取并解锁'),
+          child: Text(
+            _restoring ? l10n.webdavRestoreActionBusy : l10n.webdavRestoreAction,
+          ),
         ),
       ],
     );

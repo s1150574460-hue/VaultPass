@@ -9,6 +9,7 @@ import 'package:xml/xml.dart';
 import '../crypto/vault_crypto.dart';
 import '../models/vault_models.dart';
 import '../storage/attachment_store.dart';
+import '../utils/text_encoding_repair.dart';
 import 'hlc_merge.dart';
 
 class WebDavConfig {
@@ -348,6 +349,7 @@ class RestoredRemoteVault {
     required this.dek,
     required this.restoredAttachments,
     this.fromV2Incremental = false,
+    this.repairedVaultName = false,
   });
 
   final VaultHeader header;
@@ -355,6 +357,7 @@ class RestoredRemoteVault {
   final Uint8List dek;
   final Map<String, Uint8List> restoredAttachments;
   final bool fromV2Incremental;
+  final bool repairedVaultName;
 }
 
 class WebDavSyncService {
@@ -621,14 +624,19 @@ class WebDavSyncService {
 
     final manifestBody = _decodeUtf8Body(manifestResp);
     if (manifestResp.statusCode == 200 && manifestBody.trim().isNotEmpty) {
+      final Map<String, dynamic> manifestJson;
       final RemoteSyncManifest manifest;
       try {
-        manifest = RemoteSyncManifest.fromJson(
-          jsonDecode(manifestBody) as Map<String, dynamic>,
-        );
+        manifestJson = jsonDecode(manifestBody) as Map<String, dynamic>;
+        manifest = RemoteSyncManifest.fromJson(manifestJson);
       } catch (_) {
         throw WebDavSyncException('远程 manifest.json 解析失败');
       }
+      final rawVaultName =
+          (manifestJson['header'] as Map<String, dynamic>?)?['vaultName']
+              as String?;
+      final repairedVaultName =
+          rawVaultName != null && rawVaultName != manifest.header.vaultName;
 
       if (manifest.vaultId != cleanId) {
         throw WebDavSyncException('远程 manifest 与所选保险库 ID 不匹配');
@@ -718,6 +726,7 @@ class WebDavSyncService {
           dek: dek,
           restoredAttachments: attBytesMap,
           fromV2Incremental: true,
+          repairedVaultName: repairedVaultName,
         );
       } catch (_) {
         VaultCrypto.zeroize(dek);
@@ -732,12 +741,23 @@ class WebDavSyncService {
       masterPassword: masterPassword,
       useIsolate: useIsolate,
     );
+    var repairedVaultName = false;
+    try {
+      final rawHeader =
+          (jsonDecode(envelope) as Map<String, dynamic>)['header'];
+      if (rawHeader is Map<String, dynamic>) {
+        final rawVaultName = rawHeader['vaultName'] as String?;
+        repairedVaultName =
+            rawVaultName != null && rawVaultName != decrypted.header.vaultName;
+      }
+    } catch (_) {}
     return RestoredRemoteVault(
       header: decrypted.header,
       data: decrypted.data,
       dek: decrypted.dek,
       restoredAttachments: const {},
       fromV2Incremental: false,
+      repairedVaultName: repairedVaultName,
     );
   }
 
@@ -1182,9 +1202,13 @@ class WebDavSyncService {
         }
       }
 
+      final sanitizedHeader = header.copyWith(
+        vaultName: repairMojibakeText(header.vaultName),
+        updatedAt: DateTime.now().toUtc(),
+      );
       final nextManifest = RemoteSyncManifest(
         vaultId: vaultId,
-        header: header.copyWith(updatedAt: DateTime.now().toUtc()),
+        header: sanitizedHeader,
         updatedAt: latestUpdatedAt,
         items: nextManifestItems,
         attachments: nextManifestAttachments,
@@ -1330,10 +1354,13 @@ class WebDavSyncService {
         throw WebDavSyncException('拉取远程保险库失败: HTTP ${getResp.statusCode}');
       }
 
+      final sanitizedHeader = header.copyWith(
+        vaultName: repairMojibakeText(header.vaultName),
+      );
       final encryptedBytes = utf8.encode(
         await VaultCrypto.encryptVaultContainer(
           data: mergedData,
-          header: header,
+          header: sanitizedHeader,
           dek: dek,
         ),
       );

@@ -91,6 +91,47 @@ class PlatformBridge {
   static bool get isDesktop =>
       !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
 
+  static bool get isLaunchAtStartupSupported => isWindows;
+
+  static Future<bool?> getWindowsLaunchAtStartup() async {
+    if (!isWindows) return null;
+    try {
+      return await _windowsChannel.invokeMethod<bool>('getLaunchAtStartup');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<bool> setWindowsLaunchAtStartup(bool enabled) async {
+    if (!isWindows) return false;
+    try {
+      final ok = await _windowsChannel.invokeMethod<bool>(
+        'setLaunchAtStartup',
+        {'enabled': enabled},
+      );
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> setWindowsTrayMenuLabels({
+    required String showMain,
+    required String assistant,
+    required String lock,
+    required String exit,
+  }) async {
+    if (!isWindows) return;
+    try {
+      await _windowsChannel.invokeMethod('setTrayMenuLabels', {
+        'showMain': showMain,
+        'assistant': assistant,
+        'lock': lock,
+        'exit': exit,
+      });
+    } catch (_) {}
+  }
+
   static Future<String?> getSystemBootId() async {
     if (!isAndroid) return null;
     try {

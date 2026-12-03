@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
 import '../theme/app_theme.dart';
 import '../widgets/item_list_pane.dart';
@@ -18,26 +19,32 @@ class BrowseScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final session = ref.watch(vaultSessionProvider);
+    final l10n = context.l10n;
+    ref.watch(
+      vaultSessionProvider.select(
+        (s) => (s.filter, s.primaryVaultSummary?.name),
+      ),
+    );
+    final session = ref.read(vaultSessionProvider);
     final notifier = ref.read(vaultSessionProvider.notifier);
 
     return Scaffold(
       appBar: AppBar(
         leading: onOpenDrawer != null
             ? IconButton(
-                tooltip: '打开分类菜单',
+                tooltip: l10n.browseOpenMenuTooltip,
                 icon: const Icon(Icons.menu_rounded),
                 onPressed: onOpenDrawer,
               )
             : null,
         title: Text(
           session.filter.kind == BrowseFilterKind.all
-              ? (session.primaryVaultSummary?.name ?? '全部项目')
-              : session.filter.label,
+              ? (session.primaryVaultSummary?.name ?? l10n.browseAllItems)
+              : session.filter.localizedLabel(l10n),
         ),
         actions: [
           IconButton(
-            tooltip: '立即锁定',
+            tooltip: l10n.homeToolbarLockTooltip,
             icon: const Icon(Icons.lock_outline_rounded),
             onPressed: notifier.lockAll,
           ),
@@ -48,7 +55,7 @@ class BrowseScreen extends ConsumerWidget {
         foregroundColor: Colors.white,
         onPressed: () => showNewItemCategoryPicker(context),
         icon: const Icon(Icons.add_rounded),
-        label: const Text('新项目'),
+        label: Text(l10n.actionNewItem),
       ),
       body: ItemListPane(
         highlightSelection: false,

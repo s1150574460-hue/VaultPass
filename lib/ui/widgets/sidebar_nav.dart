@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/vault_models.dart';
 import '../../core/platform/platform_bridge.dart';
+import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
 import '../theme/app_theme.dart';
 import 'category_icon.dart';
@@ -38,6 +39,7 @@ Future<bool> showUnlockVaultDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) {
+          final l10n = ctx.l10n;
           Future<void> submitInput() async {
             if (pwdCtrl.text.isEmpty || busy) return;
             setDialogState(() {
@@ -71,7 +73,9 @@ Future<bool> showUnlockVaultDialog(
                   pwdCtrl.clear();
                 }
                 errorMsg = curSession.errorMessage ??
-                    (usePinMode ? 'PIN 码错误' : '主密码错误');
+                    (usePinMode
+                        ? l10n.sidebarPinWrong
+                        : l10n.sidebarMasterWrong);
               });
             }
           }
@@ -91,14 +95,14 @@ Future<bool> showUnlockVaultDialog(
             } else {
               setDialogState(() {
                 busy = false;
-                errorMsg =
-                    ref.read(vaultSessionProvider).errorMessage ?? '快捷解锁未通过';
+                errorMsg = ref.read(vaultSessionProvider).errorMessage ??
+                    l10n.sidebarQuickUnlockFailed;
               });
             }
           }
 
           return AlertDialog(
-            title: Text('解锁「${summary.name}」'),
+            title: Text(l10n.sidebarUnlockVaultTitle(summary.name)),
             content: SizedBox(
               width: 360,
               child: Column(
@@ -114,7 +118,9 @@ Future<bool> showUnlockVaultDialog(
                       enabled: !busy,
                       onSubmitted: (_) => submitInput(),
                       decoration: InputDecoration(
-                        labelText: usePinMode ? 'PIN 码' : '主密码',
+                        labelText: usePinMode
+                            ? l10n.labelPinCode
+                            : l10n.labelMasterPassword,
                         suffixIcon: IconButton(
                           icon: Icon(
                             obscure
@@ -153,7 +159,9 @@ Future<bool> showUnlockVaultDialog(
                           size: 18,
                         ),
                         label: Text(
-                          usePinMode ? '改用主密码解锁' : '改用快捷 PIN 码解锁',
+                          usePinMode
+                              ? l10n.sidebarSwitchToMaster
+                              : l10n.sidebarSwitchToPin,
                         ),
                       ),
                     ),
@@ -165,8 +173,8 @@ Future<bool> showUnlockVaultDialog(
                       icon: const Icon(Icons.fingerprint_rounded),
                       label: Text(
                         PlatformBridge.isDesktop
-                            ? 'Windows Hello 解锁'
-                            : '生物识别解锁',
+                            ? l10n.sidebarUnlockWithWindowsHello
+                            : l10n.sidebarUnlockWithBiometric,
                       ),
                     ),
                   ],
@@ -176,11 +184,11 @@ Future<bool> showUnlockVaultDialog(
             actions: [
               TextButton(
                 onPressed: busy ? null : () => Navigator.pop(ctx, false),
-                child: const Text('取消'),
+                child: Text(l10n.actionCancel),
               ),
               FilledButton(
                 onPressed: busy ? null : submitInput,
-                child: Text(busy ? '解锁中...' : '解锁'),
+                child: Text(busy ? l10n.sidebarUnlocking : l10n.sidebarUnlock),
               ),
             ],
           );
@@ -243,6 +251,7 @@ class SidebarNav extends ConsumerWidget {
     final hasWebDav = selectedVault?.webDavEnabled ??
         unlockedVaults.any((v) => v.webDavEnabled);
 
+    final l10n = context.l10n;
     return Container(
       color: AppTheme.sidebarBg(context),
       child: Column(
@@ -251,7 +260,7 @@ class SidebarNav extends ConsumerWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
             child: PopupMenuButton<String>(
-              tooltip: '切换或解锁保险库',
+              tooltip: l10n.sidebarSwitchVaultTooltip,
               onSelected: (value) {
                 if (value == '__all__') {
                   notifier.selectVault(null);
@@ -267,53 +276,58 @@ class SidebarNav extends ConsumerWidget {
                   }
                 }
               },
-              itemBuilder: (ctx) => [
-                const PopupMenuItem<String>(
-                  value: '__all__',
-                  child: Text('全部已解锁保险库'),
-                ),
-                ...allVaults.map((v) {
-                  final isUnlocked = session.unlockedVaults.containsKey(v.id);
-                  return PopupMenuItem<String>(
-                    value: v.id,
-                    child: Row(
-                      children: [
-                        Icon(
-                          isUnlocked
-                              ? Icons.lock_open_rounded
-                              : Icons.lock_outline_rounded,
-                          size: 16,
-                          color: isUnlocked
-                              ? Theme.of(ctx).colorScheme.primary
-                              : Theme.of(ctx).colorScheme.onSurfaceVariant,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            isUnlocked ? v.name : '${v.name}（已锁定）',
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        if (v.webDavEnabled)
-                          const Icon(Icons.cloud_done_outlined, size: 16),
-                      ],
-                    ),
-                  );
-                }),
-                if (onCreateVault != null) ...[
-                  const PopupMenuDivider(),
-                  const PopupMenuItem<String>(
-                    value: '__new__',
-                    child: Row(
-                      children: [
-                        Icon(Icons.add_rounded, size: 18),
-                        SizedBox(width: 8),
-                        Text('新建保险库'),
-                      ],
-                    ),
+              itemBuilder: (ctx) {
+                final menuL10n = ctx.l10n;
+                return [
+                  PopupMenuItem<String>(
+                    value: '__all__',
+                    child: Text(menuL10n.sidebarAllUnlockedVaults),
                   ),
-                ],
-              ],
+                  ...allVaults.map((v) {
+                    final isUnlocked = session.unlockedVaults.containsKey(v.id);
+                    return PopupMenuItem<String>(
+                      value: v.id,
+                      child: Row(
+                        children: [
+                          Icon(
+                            isUnlocked
+                                ? Icons.lock_open_rounded
+                                : Icons.lock_outline_rounded,
+                            size: 16,
+                            color: isUnlocked
+                                ? Theme.of(ctx).colorScheme.primary
+                                : Theme.of(ctx).colorScheme.onSurfaceVariant,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              isUnlocked
+                                  ? v.name
+                                  : menuL10n.sidebarVaultLockedSuffix(v.name),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          if (v.webDavEnabled)
+                            const Icon(Icons.cloud_done_outlined, size: 16),
+                        ],
+                      ),
+                    );
+                  }),
+                  if (onCreateVault != null) ...[
+                    const PopupMenuDivider(),
+                    PopupMenuItem<String>(
+                      value: '__new__',
+                      child: Row(
+                        children: [
+                          const Icon(Icons.add_rounded, size: 18),
+                          const SizedBox(width: 8),
+                          Text(menuL10n.sidebarNewVault),
+                        ],
+                      ),
+                    ),
+                  ],
+                ];
+              },
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
                 child: Row(
@@ -339,9 +353,11 @@ class SidebarNav extends ConsumerWidget {
                           Text(
                             selectedVault?.name ??
                                 (unlockedVaults.length > 1
-                                    ? '全部已解锁 (${unlockedVaults.length})'
+                                    ? l10n.sidebarAllUnlockedTitle(
+                                        unlockedVaults.length,
+                                      )
                                     : (unlockedVaults.firstOrNull?.name ??
-                                        '主保险库')),
+                                        l10n.sidebarPrimaryVaultDefault)),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -350,7 +366,7 @@ class SidebarNav extends ConsumerWidget {
                             ),
                           ),
                           Text(
-                            hasWebDav ? 'WebDAV' : '本地离线',
+                            hasWebDav ? 'WebDAV' : l10n.sidebarLocalOffline,
                             style: Theme.of(context)
                                 .textTheme
                                 .bodySmall
@@ -376,7 +392,7 @@ class SidebarNav extends ConsumerWidget {
                 _NavRow(
                   icon: Icons.home_rounded,
                   iconColor: AppTheme.brandBlue,
-                  label: '主页',
+                  label: l10n.sidebarHome,
                   count: session.activeItems.length,
                   selected: isHomeSelected &&
                       session.filter.kind == BrowseFilterKind.all,
@@ -391,21 +407,21 @@ class SidebarNav extends ConsumerWidget {
                 _NavRow(
                   icon: Icons.star_rounded,
                   iconColor: const Color(0xFFF59E0B),
-                  label: '收藏夹',
+                  label: l10n.browseFavorites,
                   count: session.favoritesCount,
                   selected: session.filter.kind == BrowseFilterKind.favorites,
                   onTap: () => onSelectFilter(
                     const BrowseFilter(kind: BrowseFilterKind.favorites),
                   ),
                 ),
-                const _SectionHeader('类别'),
+                _SectionHeader(l10n.sidebarCategories),
                 ...ItemCategory.values
                     .where((cat) => cat != ItemCategory.passkey)
                     .map(
                       (cat) => _NavRow(
                         icon: iconForCategory(cat),
                         iconColor: colorForCategory(cat),
-                        label: cat.label,
+                        label: cat.localizedLabel(l10n),
                         count: session.countForCategory(cat),
                         selected:
                             session.filter.kind == BrowseFilterKind.category &&
@@ -418,13 +434,13 @@ class SidebarNav extends ConsumerWidget {
                         ),
                       ),
                     ),
-                const _SectionHeader('标签'),
+                _SectionHeader(l10n.sidebarTags),
                 if (tags.isEmpty)
                   Padding(
                     padding:
                         const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                     child: Text(
-                      '暂无标签',
+                      l10n.sidebarNoTags,
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
                             color: Theme.of(context).colorScheme.outline,
                             fontSize: 12,
@@ -444,11 +460,11 @@ class SidebarNav extends ConsumerWidget {
                       ),
                     ),
                   ),
-                const _SectionHeader('审计'),
+                _SectionHeader(l10n.sidebarAudit),
                 _NavRow(
                   icon: Icons.mark_chat_read_rounded,
                   iconColor: const Color(0xFF16A34A),
-                  label: '非常好',
+                  label: AuditFilterType.strong.localizedLabel(l10n),
                   count: report.strongItems.length,
                   selected: _isAuditSelected(session, AuditFilterType.strong),
                   onTap: () => onSelectFilter(
@@ -461,7 +477,7 @@ class SidebarNav extends ConsumerWidget {
                 _NavRow(
                   icon: Icons.warning_amber_rounded,
                   iconColor: const Color(0xFFDC2626),
-                  label: '已外泄',
+                  label: AuditFilterType.breached.localizedLabel(l10n),
                   count: session.breachedItems.length,
                   selected: _isAuditSelected(session, AuditFilterType.breached),
                   onTap: () {
@@ -479,7 +495,7 @@ class SidebarNav extends ConsumerWidget {
                 _NavRow(
                   icon: Icons.lock_open_rounded,
                   iconColor: const Color(0xFFF97316),
-                  label: '弱',
+                  label: AuditFilterType.weak.localizedLabel(l10n),
                   count: report.weakItems.length,
                   selected: _isAuditSelected(session, AuditFilterType.weak),
                   onTap: () => onSelectFilter(
@@ -492,7 +508,7 @@ class SidebarNav extends ConsumerWidget {
                 _NavRow(
                   icon: Icons.vpn_key_rounded,
                   iconColor: const Color(0xFFD97706),
-                  label: '相似',
+                  label: AuditFilterType.similar.localizedLabel(l10n),
                   count: report.similarItems.length,
                   selected: _isAuditSelected(session, AuditFilterType.similar),
                   onTap: () => onSelectFilter(
@@ -505,7 +521,7 @@ class SidebarNav extends ConsumerWidget {
                 _NavRow(
                   icon: Icons.history_rounded,
                   iconColor: const Color(0xFF0284C7),
-                  label: '长期未换',
+                  label: AuditFilterType.old.localizedLabel(l10n),
                   count: report.oldItems.length,
                   selected: _isAuditSelected(session, AuditFilterType.old),
                   onTap: () => onSelectFilter(
@@ -518,7 +534,7 @@ class SidebarNav extends ConsumerWidget {
                 _NavRow(
                   icon: Icons.phonelink_lock_rounded,
                   iconColor: const Color(0xFF2563EB),
-                  label: '缺失 2FA',
+                  label: AuditFilterType.missing2fa.localizedLabel(l10n),
                   count: report.missing2faItems.length,
                   selected:
                       _isAuditSelected(session, AuditFilterType.missing2fa),
@@ -532,7 +548,7 @@ class SidebarNav extends ConsumerWidget {
                 _NavRow(
                   icon: Icons.credit_card_off_rounded,
                   iconColor: const Color(0xFF7C3AED),
-                  label: '已过期',
+                  label: AuditFilterType.expiring.localizedLabel(l10n),
                   count: report.expiringCards.length,
                   selected: _isAuditSelected(session, AuditFilterType.expiring),
                   onTap: () => onSelectFilter(
@@ -542,11 +558,11 @@ class SidebarNav extends ConsumerWidget {
                     ),
                   ),
                 ),
-                const _SectionHeader('其他'),
+                _SectionHeader(l10n.sidebarOther),
                 _NavRow(
                   icon: Icons.manage_accounts_rounded,
                   iconColor: const Color(0xFF0284C7),
-                  label: '密钥',
+                  label: ItemCategory.passkey.localizedLabel(l10n),
                   count: session.passkeyItems.length,
                   selected: session.filter.kind == BrowseFilterKind.passkey,
                   onTap: () => onSelectFilter(
@@ -556,7 +572,7 @@ class SidebarNav extends ConsumerWidget {
                 _NavRow(
                   icon: Icons.av_timer_rounded,
                   iconColor: const Color(0xFF0284C7),
-                  label: '一次性代码',
+                  label: l10n.sidebarTotp,
                   count: session.totpItems.length,
                   selected: session.filter.kind == BrowseFilterKind.totp,
                   onTap: onOpenTotp,
@@ -564,7 +580,7 @@ class SidebarNav extends ConsumerWidget {
                 _NavRow(
                   icon: Icons.attach_file_rounded,
                   iconColor: const Color(0xFF0284C7),
-                  label: '附件',
+                  label: l10n.sidebarAttachments,
                   count: attachmentCount,
                   showCountPill: attachmentCount > 0,
                   selected: session.filter.kind == BrowseFilterKind.attachments,
@@ -575,7 +591,7 @@ class SidebarNav extends ConsumerWidget {
                 _NavRow(
                   icon: Icons.archive_rounded,
                   iconColor: const Color(0xFFD97706),
-                  label: '已归档',
+                  label: l10n.sidebarArchived,
                   count: session.archivedCount,
                   selected: session.filter.kind == BrowseFilterKind.archived,
                   onTap: () => onSelectFilter(
@@ -585,7 +601,7 @@ class SidebarNav extends ConsumerWidget {
                 _NavRow(
                   icon: Icons.delete_outline_rounded,
                   iconColor: const Color(0xFFEF4444),
-                  label: '已丢弃',
+                  label: l10n.sidebarTrash,
                   count: session.trashCount,
                   selected: session.filter.kind == BrowseFilterKind.trash,
                   onTap: () => onSelectFilter(

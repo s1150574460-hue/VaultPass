@@ -24,8 +24,11 @@ import '../core/sync/hlc_merge.dart';
 import '../core/sync/webdav_sync_service.dart';
 import '../core/totp/totp_service.dart';
 import '../core/utils/chinese_sort.dart';
+import '../l10n/app_language.dart';
 
 enum VaultScreenPhase { loading, onboarding, locked, unlocked }
+
+enum QuickUnlockBlockKind { loadingSettings, osRebooted, appRestarted }
 
 enum BrowseFilterKind {
   all,
@@ -77,6 +80,18 @@ class BrowseFilter {
   final String? tag;
   final AuditFilterType? auditType;
 
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BrowseFilter &&
+          other.kind == kind &&
+          other.category == category &&
+          other.tag == tag &&
+          other.auditType == auditType;
+
+  @override
+  int get hashCode => Object.hash(kind, category, tag, auditType);
+
   String get label {
     switch (kind) {
       case BrowseFilterKind.all:
@@ -106,12 +121,14 @@ class BrowseFilter {
 class AppSettingsState {
   AppSettingsState({
     this.themeMode = ThemeMode.system,
+    this.language = AppLanguage.system,
     this.autoLockMinutes = 5,
     this.clipboardClearSeconds = 30,
     bool? flagSecure,
     this.lockOnSystemLock = true,
     this.minimizeToTrayOnClose = true,
     this.enableGlobalAssistantHotkey = true,
+    this.launchAtStartup = false,
     bool? requireMasterPasswordOnAppStart,
     this.loaded = false,
   })  : flagSecure = flagSecure ?? defaultFlagSecure,
@@ -123,28 +140,33 @@ class AppSettingsState {
   static bool get defaultRequireMasterOnAppStart => PlatformBridge.isDesktop;
 
   final ThemeMode themeMode;
+  final AppLanguage language;
   final int autoLockMinutes;
   final int clipboardClearSeconds;
   final bool flagSecure;
   final bool lockOnSystemLock;
   final bool minimizeToTrayOnClose;
   final bool enableGlobalAssistantHotkey;
+  final bool launchAtStartup;
   final bool requireMasterPasswordOnAppStart;
   final bool loaded;
 
   AppSettingsState copyWith({
     ThemeMode? themeMode,
+    AppLanguage? language,
     int? autoLockMinutes,
     int? clipboardClearSeconds,
     bool? flagSecure,
     bool? lockOnSystemLock,
     bool? minimizeToTrayOnClose,
     bool? enableGlobalAssistantHotkey,
+    bool? launchAtStartup,
     bool? requireMasterPasswordOnAppStart,
     bool? loaded,
   }) {
     return AppSettingsState(
       themeMode: themeMode ?? this.themeMode,
+      language: language ?? this.language,
       autoLockMinutes: autoLockMinutes ?? this.autoLockMinutes,
       clipboardClearSeconds:
           clipboardClearSeconds ?? this.clipboardClearSeconds,
@@ -154,6 +176,7 @@ class AppSettingsState {
           minimizeToTrayOnClose ?? this.minimizeToTrayOnClose,
       enableGlobalAssistantHotkey:
           enableGlobalAssistantHotkey ?? this.enableGlobalAssistantHotkey,
+      launchAtStartup: launchAtStartup ?? this.launchAtStartup,
       requireMasterPasswordOnAppStart: requireMasterPasswordOnAppStart ??
           this.requireMasterPasswordOnAppStart,
       loaded: loaded ?? this.loaded,
@@ -163,12 +186,14 @@ class AppSettingsState {
 
 class SettingsNotifier extends Notifier<AppSettingsState> {
   static const _kTheme = 'settings_theme_mode';
+  static const _kLanguage = 'settings_app_language';
   static const _kAutoLock = 'settings_auto_lock_minutes';
   static const _kClipClear = 'settings_clipboard_clear_seconds';
   static const _kFlagSecure = 'settings_flag_secure';
   static const _kLockOnSystemLock = 'settings_lock_on_system_lock';
   static const _kMinimizeToTray = 'settings_minimize_to_tray_on_close';
   static const _kAssistantHotkey = 'settings_enable_assistant_hotkey';
+  static const _kLaunchAtStartup = 'settings_launch_at_startup';
   static const _kRequireMasterOnStart = 'settings_require_master_on_start';
 
   @override
@@ -180,6 +205,7 @@ class SettingsNotifier extends Notifier<AppSettingsState> {
   Future<void> _load() async {
     final prefs = await SharedPreferences.getInstance();
     final themeIdx = prefs.getInt(_kTheme) ?? ThemeMode.system.index;
+    final language = AppLanguage.fromStorageKey(prefs.getString(_kLanguage));
     final autoLock = prefs.getInt(_kAutoLock) ?? 5;
     final clipClear = prefs.getInt(_kClipClear) ?? 30;
     final flagSecure =
@@ -187,17 +213,33 @@ class SettingsNotifier extends Notifier<AppSettingsState> {
     final lockOnSystemLock = prefs.getBool(_kLockOnSystemLock) ?? true;
     final minimizeToTray = prefs.getBool(_kMinimizeToTray) ?? true;
     final assistantHotkey = prefs.getBool(_kAssistantHotkey) ?? true;
+    var launchAtStartup = prefs.getBool(_kLaunchAtStartup) ?? false;
     final requireMasterOnStart = prefs.getBool(_kRequireMasterOnStart) ??
         AppSettingsState.defaultRequireMasterOnAppStart;
 
+    if (PlatformBridge.isWindows) {
+      final osStartup = await PlatformBridge.getWindowsLaunchAtStartup();
+      if (osStartup != null) {
+        if (osStartup != launchAtStartup) {
+          await prefs.setBool(_kLaunchAtStartup, osStartup);
+        }
+        launchAtStartup = osStartup;
+        if (osStartup) {
+          await PlatformBridge.setWindowsLaunchAtStartup(true);
+        }
+      }
+    }
+
     state = AppSettingsState(
       themeMode: ThemeMode.values[themeIdx.clamp(0, ThemeMode.values.length - 1)],
+      language: language,
       autoLockMinutes: autoLock,
       clipboardClearSeconds: clipClear,
       flagSecure: flagSecure,
       lockOnSystemLock: lockOnSystemLock,
       minimizeToTrayOnClose: minimizeToTray,
       enableGlobalAssistantHotkey: assistantHotkey,
+      launchAtStartup: launchAtStartup,
       requireMasterPasswordOnAppStart: requireMasterOnStart,
       loaded: true,
     );
@@ -212,6 +254,12 @@ class SettingsNotifier extends Notifier<AppSettingsState> {
     state = state.copyWith(themeMode: mode);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_kTheme, mode.index);
+  }
+
+  Future<void> setLanguage(AppLanguage language) async {
+    state = state.copyWith(language: language);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kLanguage, language.storageKey);
   }
 
   Future<void> setAutoLockMinutes(int minutes) async {
@@ -253,11 +301,41 @@ class SettingsNotifier extends Notifier<AppSettingsState> {
     return PlatformBridge.setWindowsAssistantHotkey(enabled);
   }
 
+  Future<bool> setLaunchAtStartup(bool enabled) async {
+    if (!PlatformBridge.isLaunchAtStartupSupported) return false;
+    final ok = await PlatformBridge.setWindowsLaunchAtStartup(enabled);
+    if (!ok) return false;
+    state = state.copyWith(launchAtStartup: enabled);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kLaunchAtStartup, enabled);
+    return true;
+  }
+
   Future<void> setRequireMasterPasswordOnAppStart(bool enabled) async {
     state = state.copyWith(requireMasterPasswordOnAppStart: enabled);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kRequireMasterOnStart, enabled);
   }
+}
+
+class _VaultSessionDerivedCache {
+  _VaultSessionDerivedCache({
+    this.allUnlockedItems,
+    this.itemsById,
+    this.activeItems,
+    this.sidebarStats,
+    this.allTags,
+    this.auditReport,
+    this.filteredItems,
+  });
+
+  List<VaultItem>? allUnlockedItems;
+  Map<String, VaultItem>? itemsById;
+  List<VaultItem>? activeItems;
+  _SidebarStats? sidebarStats;
+  List<String>? allTags;
+  PasswordAuditReport? auditReport;
+  List<VaultItem>? filteredItems;
 }
 
 class VaultSessionState {
@@ -290,17 +368,11 @@ class VaultSessionState {
     this.pairedBrowsers = const [],
   });
 
-  static final Expando<PasswordAuditReport> _auditCache =
-      Expando<PasswordAuditReport>();
-  static final Expando<List<VaultItem>> _allUnlockedItemsCache =
-      Expando<List<VaultItem>>();
-  static final Expando<List<VaultItem>> _activeItemsCache =
-      Expando<List<VaultItem>>();
-  static final Expando<List<VaultItem>> _filteredItemsCache =
-      Expando<List<VaultItem>>();
-  static final Expando<List<String>> _allTagsCache = Expando<List<String>>();
-  static final Expando<_SidebarStats> _sidebarStatsCache =
-      Expando<_SidebarStats>();
+  static final Expando<_VaultSessionDerivedCache> _fallbackCache =
+      Expando<_VaultSessionDerivedCache>();
+
+  _VaultSessionDerivedCache get _derived =>
+      _fallbackCache[this] ??= _VaultSessionDerivedCache();
 
   final VaultScreenPhase phase;
   final List<VaultSummary> vaults;
@@ -329,24 +401,67 @@ class VaultSessionState {
   final PendingBrowserPairing? pendingBrowserPairing;
   final List<PairedBrowserClient> pairedBrowsers;
 
-  String? _quickUnlockBlockReason(
+  QuickUnlockBlockKind? quickUnlockBlockKind(
     VaultSummary vault, {
     required bool enabled,
     required bool requireOnAppStart,
     bool settingsLoaded = true,
   }) {
     if (!enabled) return null;
-    if (!settingsLoaded) {
-      return '正在加载安全设置...';
-    }
+    if (!settingsLoaded) return QuickUnlockBlockKind.loadingSettings;
     if (!masterUnlockedVaultIdsThisOsBoot.contains(vault.id)) {
-      return '检测到系统已重启，为保障安全请先输入主密码解锁';
+      return QuickUnlockBlockKind.osRebooted;
     }
     if (requireOnAppStart &&
         !masterUnlockedVaultIdsThisAppRun.contains(vault.id)) {
-      return '应用重新启动后，为保障安全请先输入主密码解锁';
+      return QuickUnlockBlockKind.appRestarted;
     }
     return null;
+  }
+
+  String? _quickUnlockBlockReason(
+    VaultSummary vault, {
+    required bool enabled,
+    required bool requireOnAppStart,
+    bool settingsLoaded = true,
+  }) {
+    return switch (quickUnlockBlockKind(
+      vault,
+      enabled: enabled,
+      requireOnAppStart: requireOnAppStart,
+      settingsLoaded: settingsLoaded,
+    )) {
+      null => null,
+      QuickUnlockBlockKind.loadingSettings => '正在加载安全设置...',
+      QuickUnlockBlockKind.osRebooted => '检测到系统已重启，为保障安全请先输入主密码解锁',
+      QuickUnlockBlockKind.appRestarted => '应用重新启动后，为保障安全请先输入主密码解锁',
+    };
+  }
+
+  QuickUnlockBlockKind? biometricBlockKind(
+    VaultSummary vault, {
+    required bool requireOnAppStart,
+    bool settingsLoaded = true,
+  }) {
+    return quickUnlockBlockKind(
+      vault,
+      enabled: vault.biometricEnabled,
+      requireOnAppStart: requireOnAppStart,
+      settingsLoaded: settingsLoaded,
+    );
+  }
+
+  QuickUnlockBlockKind? pinBlockKind(
+    VaultSummary vault, {
+    required bool requireOnAppStart,
+    bool settingsLoaded = true,
+  }) {
+    return quickUnlockBlockKind(
+      vault,
+      enabled: vault.pinEnabled,
+      requireOnAppStart: requireOnAppStart,
+      settingsLoaded: settingsLoaded,
+    );
   }
 
   String? biometricBlockReason(
@@ -421,7 +536,8 @@ class VaultSessionState {
   }
 
   List<VaultItem> get allUnlockedItems {
-    final cached = _allUnlockedItemsCache[this];
+    final cache = _derived;
+    final cached = cache.allUnlockedItems;
     if (cached != null) return cached;
     final list = selectedVaultId != null
         ? List<VaultItem>.unmodifiable(
@@ -430,22 +546,40 @@ class VaultSessionState {
         : List<VaultItem>.unmodifiable(
             unlockedVaults.values.expand((v) => v.data.items),
           );
-    _allUnlockedItemsCache[this] = list;
+    cache.allUnlockedItems = list;
     return list;
   }
 
+  VaultItem? itemById(String? id) => id == null ? null : findUnlockedItemById(id);
+
+  VaultItem? findUnlockedItemById(String id) {
+    final cache = _derived;
+    var byId = cache.itemsById;
+    if (byId == null) {
+      final map = <String, VaultItem>{};
+      for (final item in allUnlockedItems) {
+        map[item.id] = item;
+      }
+      byId = Map<String, VaultItem>.unmodifiable(map);
+      cache.itemsById = byId;
+    }
+    return byId[id];
+  }
+
   List<VaultItem> get activeItems {
-    final cached = _activeItemsCache[this];
+    final cache = _derived;
+    final cached = cache.activeItems;
     if (cached != null) return cached;
     final list = List<VaultItem>.unmodifiable(
       allUnlockedItems.where((i) => !i.isDeleted && !i.isArchived),
     );
-    _activeItemsCache[this] = list;
+    cache.activeItems = list;
     return list;
   }
 
   _SidebarStats get _sidebarStats {
-    final cached = _sidebarStatsCache[this];
+    final cache = _derived;
+    final cached = cache.sidebarStats;
     if (cached != null) return cached;
 
     final categoryCounts = <ItemCategory, int>{};
@@ -489,7 +623,7 @@ class VaultSessionState {
       archivedItems: List<VaultItem>.unmodifiable(archived),
       breachedItems: List<VaultItem>.unmodifiable(breached),
     );
-    _sidebarStatsCache[this] = stats;
+    cache.sidebarStats = stats;
     return stats;
   }
 
@@ -513,7 +647,8 @@ class VaultSessionState {
   int get trashCount => _sidebarStats.trashCount;
 
   List<VaultItem> get filteredItems {
-    final cached = _filteredItemsCache[this];
+    final cache = _derived;
+    final cached = cache.filteredItems;
     if (cached != null) return cached;
     final query = searchQuery.trim().toLowerCase();
     Set<String>? auditIds;
@@ -622,30 +757,32 @@ class VaultSessionState {
         items.sort((a, b) => b.createdAt.compareTo(a.createdAt));
     }
     final frozen = List<VaultItem>.unmodifiable(items);
-    _filteredItemsCache[this] = frozen;
+    cache.filteredItems = frozen;
     return frozen;
   }
 
   List<String> get allTags {
-    final cached = _allTagsCache[this];
+    final cache = _derived;
+    final cached = cache.allTags;
     if (cached != null) return cached;
     final tags = <String>{};
     for (final item in activeItems) {
       tags.addAll(item.tags);
     }
     final list = List<String>.unmodifiable(tags.toList()..sort());
-    _allTagsCache[this] = list;
+    cache.allTags = list;
     return list;
   }
 
   PasswordAuditReport get auditReport {
-    final cached = _auditCache[this];
+    final cache = _derived;
+    final cached = cache.auditReport;
     if (cached != null) return cached;
     final computed = PasswordAuditService.analyze(
       allUnlockedItems,
       breachedItemIds: breachCountsByItemId.keys.toSet(),
     );
-    _auditCache[this] = computed;
+    cache.auditReport = computed;
     return computed;
   }
 
@@ -686,22 +823,70 @@ class VaultSessionState {
     bool clearPendingBrowserPairing = false,
     List<PairedBrowserClient>? pairedBrowsers,
   }) {
-    return VaultSessionState(
+    final nextUnlockedVaults = unlockedVaults ?? this.unlockedVaults;
+    final nextSelectedVaultId = clearSelectedVaultId
+        ? null
+        : (selectedVaultId ?? this.selectedVaultId);
+    final nextSearchQuery = searchQuery ?? this.searchQuery;
+    final nextFtsIds = clearFtsMatchedItemIds
+        ? null
+        : (ftsMatchedItemIds ?? this.ftsMatchedItemIds);
+    final nextFilter = filter ?? this.filter;
+    final nextSortOrder = sortOrder ?? this.sortOrder;
+    final nextBreachCounts = breachCountsByItemId ?? this.breachCountsByItemId;
+
+    final sameVaultScope =
+        identical(nextUnlockedVaults, this.unlockedVaults) &&
+            nextSelectedVaultId == this.selectedVaultId;
+    final sameBreach =
+        identical(nextBreachCounts, this.breachCountsByItemId);
+    final sameFilterDeps = sameVaultScope &&
+        sameBreach &&
+        nextSearchQuery == this.searchQuery &&
+        identical(nextFtsIds, this.ftsMatchedItemIds) &&
+        nextFilter == this.filter &&
+        nextSortOrder == this.sortOrder;
+
+    final _VaultSessionDerivedCache? nextCache;
+    if (sameFilterDeps) {
+      nextCache = _derived;
+    } else if (sameVaultScope && sameBreach) {
+      final src = _derived;
+      nextCache = _VaultSessionDerivedCache(
+        allUnlockedItems: src.allUnlockedItems,
+        itemsById: src.itemsById,
+        activeItems: src.activeItems,
+        sidebarStats: src.sidebarStats,
+        allTags: src.allTags,
+        auditReport: src.auditReport,
+      );
+    } else if (sameVaultScope) {
+      final src = _derived;
+      nextCache = _VaultSessionDerivedCache(
+        allUnlockedItems: src.allUnlockedItems,
+        itemsById: src.itemsById,
+        activeItems: src.activeItems,
+        allTags: src.allTags,
+        filteredItems: nextFilter.kind != BrowseFilterKind.audit
+            ? src.filteredItems
+            : null,
+      );
+    } else {
+      nextCache = null;
+    }
+
+    final next = VaultSessionState(
       phase: phase ?? this.phase,
       vaults: vaults ?? this.vaults,
-      unlockedVaults: unlockedVaults ?? this.unlockedVaults,
-      selectedVaultId: clearSelectedVaultId
-          ? null
-          : (selectedVaultId ?? this.selectedVaultId),
+      unlockedVaults: nextUnlockedVaults,
+      selectedVaultId: nextSelectedVaultId,
       selectedItemId: clearSelectedItemId
           ? null
           : (selectedItemId ?? this.selectedItemId),
-      searchQuery: searchQuery ?? this.searchQuery,
-      ftsMatchedItemIds: clearFtsMatchedItemIds
-          ? null
-          : (ftsMatchedItemIds ?? this.ftsMatchedItemIds),
-      filter: filter ?? this.filter,
-      sortOrder: sortOrder ?? this.sortOrder,
+      searchQuery: nextSearchQuery,
+      ftsMatchedItemIds: nextFtsIds,
+      filter: nextFilter,
+      sortOrder: nextSortOrder,
       isBusy: isBusy ?? this.isBusy,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       pendingAutofill: clearPendingAutofill
@@ -712,7 +897,7 @@ class VaultSessionState {
           : (pendingAutofillSave ?? this.pendingAutofillSave),
       clipboardCountdown: clipboardCountdown ?? this.clipboardCountdown,
       lastSyncMessage: lastSyncMessage ?? this.lastSyncMessage,
-      breachCountsByItemId: breachCountsByItemId ?? this.breachCountsByItemId,
+      breachCountsByItemId: nextBreachCounts,
       breachCheckedAt: clearBreachCheckedAt
           ? null
           : (breachCheckedAt ?? this.breachCheckedAt),
@@ -730,6 +915,10 @@ class VaultSessionState {
           : (pendingBrowserPairing ?? this.pendingBrowserPairing),
       pairedBrowsers: pairedBrowsers ?? this.pairedBrowsers,
     );
+    if (nextCache != null) {
+      _fallbackCache[next] = nextCache;
+    }
+    return next;
   }
 }
 
@@ -769,6 +958,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
   Timer? _autoLockTimer;
   Timer? _windowsIdleCheckTimer;
   DateTime _lastActivityAt = DateTime.now();
+  DateTime _lastAutoLockTimerResetAt = DateTime.fromMillisecondsSinceEpoch(0);
   Timer? _clipboardTimer;
   String? _lastCopiedSensitiveValue;
   final Map<String, Timer> _autoSyncTimers = {};
@@ -987,18 +1177,29 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
   }
 
   void recordUserActivity() {
-    _lastActivityAt = DateTime.now();
+    final now = DateTime.now();
+    _lastActivityAt = now;
     if (state.phase != VaultScreenPhase.unlocked) return;
     _syncWindowsIdleTimer();
     final minutes = ref.read(settingsProvider).autoLockMinutes;
-    _autoLockTimer?.cancel();
-    if (minutes > 0) {
+    if (minutes <= 0) {
+      _autoLockTimer?.cancel();
+      _autoLockTimer = null;
+      return;
+    }
+    if (_autoLockTimer == null ||
+        !_autoLockTimer!.isActive ||
+        now.difference(_lastAutoLockTimerResetAt).inSeconds >= 5) {
+      _autoLockTimer?.cancel();
       _autoLockTimer = Timer(Duration(minutes: minutes), lockAll);
+      _lastAutoLockTimerResetAt = now;
     }
   }
 
   Future<void> lockAll() async {
     _autoLockTimer?.cancel();
+    _autoLockTimer = null;
+    _lastAutoLockTimerResetAt = DateTime.fromMillisecondsSinceEpoch(0);
     _windowsIdleCheckTimer?.cancel();
     _windowsIdleCheckTimer = null;
     for (final timer in _autoSyncTimers.values) {
@@ -1413,6 +1614,10 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
   }
 
   void selectItem(String? itemId) {
+    if (itemId == state.selectedItemId) {
+      recordUserActivity();
+      return;
+    }
     state = itemId == null
         ? state.copyWith(clearSelectedItemId: true)
         : state.copyWith(selectedItemId: itemId);
@@ -1425,6 +1630,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
   }
 
   void setSearchQuery(String query) {
+    if (query == state.searchQuery) return;
     final ftsIds = _computeFtsMatchIds(query, state.unlockedVaults.keys);
     state = state.copyWith(
       searchQuery: query,
@@ -1435,11 +1641,13 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
   }
 
   void setFilter(BrowseFilter filter) {
+    if (filter == state.filter) return;
     state = state.copyWith(filter: filter);
     recordUserActivity();
   }
 
   void setSortOrder(ItemSortOrder order) {
+    if (order == state.sortOrder) return;
     state = state.copyWith(sortOrder: order);
     recordUserActivity();
     unawaited(_saveSortOrder(order));
@@ -1497,6 +1705,9 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     final nextMap = Map<String, UnlockedVault>.from(state.unlockedVaults)
       ..[vault.summary.id] = updated;
     state = state.copyWith(vaults: vaults, unlockedVaults: nextMap);
+    if (updated.summary.webDavEnabled) {
+      _scheduleAutoSync(updated.summary.id);
+    }
     recordUserActivity();
   }
 
@@ -2260,6 +2471,12 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       clearError: true,
     );
     await _syncAutofillCache();
+    if (preservedId &&
+        config.autoSyncOnChange &&
+        (restored.repairedVaultName ||
+            (overrideName != null && overrideName.trim().isNotEmpty))) {
+      _scheduleAutoSync(finalVault.summary.id);
+    }
     recordUserActivity();
     return (vault: finalVault, preservedId: preservedId);
   }

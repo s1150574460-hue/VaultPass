@@ -57,8 +57,11 @@ std::string ReadStringArg(const flutter::EncodableMap* args, const char* key) {
 
 }  // namespace
 
-FlutterWindow::FlutterWindow(const flutter::DartProject& project)
-    : project_(project) {}
+FlutterWindow::FlutterWindow(const flutter::DartProject& project,
+                             bool start_minimized)
+    : project_(project),
+      window_visible_(!start_minimized),
+      start_minimized_(start_minimized) {}
 
 FlutterWindow::~FlutterWindow() {}
 
@@ -104,14 +107,12 @@ void FlutterWindow::ShowTrayMenu() {
   if (!menu) return;
 
   ::AppendMenuW(menu, MF_STRING, kTrayCmdShowMain,
-                L"\u6253\u5F00 VaultPass \u4E3B\u7A97\u53E3");
-  ::AppendMenuW(
-      menu, MF_STRING, kTrayCmdAssistant,
-      L"\u60AC\u6D6E\u5FEB\u6377\u52A9\u624B (Ctrl+Alt+V)");
-  ::AppendMenuW(menu, MF_STRING, kTrayCmdLock,
-                L"\u7ACB\u5373\u9501\u5B9A\u4FDD\u9669\u5E93");
+                tray_label_show_main_.c_str());
+  ::AppendMenuW(menu, MF_STRING, kTrayCmdAssistant,
+                tray_label_assistant_.c_str());
+  ::AppendMenuW(menu, MF_STRING, kTrayCmdLock, tray_label_lock_.c_str());
   ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-  ::AppendMenuW(menu, MF_STRING, kTrayCmdExit, L"\u9000\u51FA VaultPass");
+  ::AppendMenuW(menu, MF_STRING, kTrayCmdExit, tray_label_exit_.c_str());
 
   POINT pt{};
   ::GetCursorPos(&pt);
@@ -249,6 +250,201 @@ void FlutterWindow::PopImeMode() {
     ::ImmSetConversionStatus(himc, saved.conversion, saved.sentence);
   }
   ::ImmReleaseContext(ime_hwnd, himc);
+}
+
+std::wstring FlutterWindow::Utf8ToWide(const std::string& utf8) {
+  if (utf8.empty()) return L"";
+  const int wide_len = ::MultiByteToWideChar(
+      CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+  if (wide_len <= 0) return L"";
+  std::wstring out(static_cast<size_t>(wide_len), L'\0');
+  ::MultiByteToWideChar(
+      CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), out.data(),
+      wide_len);
+  return out;
+}
+
+std::wstring FlutterWindow::GetCurrentExecutablePath() {
+  std::wstring buf(MAX_PATH, L'\0');
+  while (true) {
+    const DWORD len = ::GetModuleFileNameW(
+        nullptr, buf.data(), static_cast<DWORD>(buf.size()));
+    if (len == 0) {
+      return L"";
+    }
+    if (len < buf.size()) {
+      buf.resize(len);
+      return buf;
+    }
+    if (buf.size() >= 32768) {
+      return L"";
+    }
+    buf.resize(buf.size() * 2);
+  }
+}
+
+bool FlutterWindow::GetLaunchAtStartupEnabled() {
+  HKEY hkey = nullptr;
+  const LSTATUS open_status = ::RegOpenKeyExW(
+      HKEY_CURRENT_USER,
+      L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0,
+      KEY_QUERY_VALUE, &hkey);
+  if (open_status != ERROR_SUCCESS || hkey == nullptr) {
+    return false;
+  }
+
+  DWORD type = 0;
+  DWORD cb_data = 0;
+  const LSTATUS query_status = ::RegQueryValueExW(
+      hkey, L"VaultPass", nullptr, &type, nullptr, &cb_data);
+  ::RegCloseKey(hkey);
+
+  if (query_status != ERROR_SUCCESS ||
+      (type != REG_SZ && type != REG_EXPAND_SZ) ||
+      cb_data <= sizeof(wchar_t)) {
+    return false;
+  }
+
+  HKEY hkey_approved = nullptr;
+  const LSTATUS approved_open = ::RegOpenKeyExW(
+      HKEY_CURRENT_USER,
+      L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run",
+      0, KEY_QUERY_VALUE, &hkey_approved);
+  if (approved_open == ERROR_SUCCESS && hkey_approved != nullptr) {
+    BYTE data[32]{};
+    DWORD approved_type = 0;
+    DWORD approved_size = sizeof(data);
+    const LSTATUS approved_query = ::RegQueryValueExW(
+        hkey_approved, L"VaultPass", nullptr, &approved_type, data,
+        &approved_size);
+    ::RegCloseKey(hkey_approved);
+    if (approved_query == ERROR_SUCCESS && approved_type == REG_BINARY &&
+        approved_size >= 1 && (data[0] & 0x01) != 0) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+bool FlutterWindow::SetLaunchAtStartupEnabled(bool enabled) {
+  if (enabled) {
+    const std::wstring exe_path = GetCurrentExecutablePath();
+    if (exe_path.empty()) return false;
+    const std::wstring cmd = L"\"" + exe_path + L"\" --autostart";
+
+    HKEY existing_key = nullptr;
+    if (::RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0,
+            KEY_QUERY_VALUE, &existing_key) == ERROR_SUCCESS &&
+        existing_key != nullptr) {
+      DWORD existing_type = 0;
+      DWORD existing_bytes = 0;
+      const LSTATUS size_status = ::RegQueryValueExW(
+          existing_key, L"VaultPass", nullptr, &existing_type, nullptr,
+          &existing_bytes);
+      bool matches_cmd = false;
+      if (size_status == ERROR_SUCCESS && existing_type == REG_SZ &&
+          existing_bytes >= sizeof(wchar_t)) {
+        std::wstring existing_val(
+            static_cast<size_t>(existing_bytes / sizeof(wchar_t)), L'\0');
+        DWORD read_bytes = existing_bytes;
+        if (::RegQueryValueExW(
+                existing_key, L"VaultPass", nullptr, &existing_type,
+                reinterpret_cast<BYTE*>(existing_val.data()), &read_bytes) ==
+                ERROR_SUCCESS &&
+            existing_type == REG_SZ) {
+          while (!existing_val.empty() && existing_val.back() == L'\0') {
+            existing_val.pop_back();
+          }
+          matches_cmd = (existing_val == cmd);
+        }
+      }
+      ::RegCloseKey(existing_key);
+
+      if (matches_cmd) {
+        bool is_disabled = false;
+        HKEY approved_query_key = nullptr;
+        if (::RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run",
+                0, KEY_QUERY_VALUE, &approved_query_key) == ERROR_SUCCESS &&
+            approved_query_key != nullptr) {
+          BYTE data[32]{};
+          DWORD approved_type = 0;
+          DWORD approved_size = sizeof(data);
+          if (::RegQueryValueExW(approved_query_key, L"VaultPass", nullptr,
+                                 &approved_type, data,
+                                 &approved_size) == ERROR_SUCCESS &&
+              approved_type == REG_BINARY && approved_size >= 1 &&
+              (data[0] & 0x01) != 0) {
+            is_disabled = true;
+          }
+          ::RegCloseKey(approved_query_key);
+        }
+        if (!is_disabled) {
+          return true;
+        }
+      }
+    }
+
+    HKEY hkey = nullptr;
+    const LSTATUS create_status = ::RegCreateKeyExW(
+        HKEY_CURRENT_USER,
+        L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, nullptr,
+        REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, nullptr, &hkey, nullptr);
+    if (create_status != ERROR_SUCCESS || hkey == nullptr) {
+      return false;
+    }
+    const DWORD cb_data =
+        static_cast<DWORD>((cmd.size() + 1) * sizeof(wchar_t));
+    const LSTATUS set_status = ::RegSetValueExW(
+        hkey, L"VaultPass", 0, REG_SZ,
+        reinterpret_cast<const BYTE*>(cmd.c_str()), cb_data);
+    ::RegCloseKey(hkey);
+    if (set_status != ERROR_SUCCESS) {
+      return false;
+    }
+
+    HKEY hkey_approved = nullptr;
+    if (::RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run",
+            0, KEY_SET_VALUE, &hkey_approved) == ERROR_SUCCESS &&
+        hkey_approved != nullptr) {
+      ::RegDeleteValueW(hkey_approved, L"VaultPass");
+      ::RegCloseKey(hkey_approved);
+    }
+    return true;
+  }
+
+  bool ok = true;
+  HKEY hkey = nullptr;
+  const LSTATUS open_status = ::RegOpenKeyExW(
+      HKEY_CURRENT_USER,
+      L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0,
+      KEY_SET_VALUE, &hkey);
+  if (open_status == ERROR_SUCCESS && hkey != nullptr) {
+    const LSTATUS del_status = ::RegDeleteValueW(hkey, L"VaultPass");
+    ::RegCloseKey(hkey);
+    if (del_status != ERROR_SUCCESS && del_status != ERROR_FILE_NOT_FOUND) {
+      ok = false;
+    }
+  } else if (open_status != ERROR_FILE_NOT_FOUND) {
+    ok = false;
+  }
+
+  HKEY hkey_approved = nullptr;
+  if (::RegOpenKeyExW(
+          HKEY_CURRENT_USER,
+          L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run",
+          0, KEY_SET_VALUE, &hkey_approved) == ERROR_SUCCESS &&
+      hkey_approved != nullptr) {
+    ::RegDeleteValueW(hkey_approved, L"VaultPass");
+    ::RegCloseKey(hkey_approved);
+  }
+  return ok;
 }
 
 void FlutterWindow::SetAssistantMode(bool active, bool hide_if_inactive) {
@@ -510,6 +706,26 @@ bool FlutterWindow::OnCreate() {
         } else if (call.method_name() == "deleteHardwareKey") {
           VaultPassTpmKeystore::DeleteKey(ReadStringArg(args, "vaultId"));
           result->Success();
+        } else if (call.method_name() == "getLaunchAtStartup") {
+          result->Success(
+              flutter::EncodableValue(GetLaunchAtStartupEnabled()));
+        } else if (call.method_name() == "setLaunchAtStartup") {
+          const bool ok = SetLaunchAtStartupEnabled(
+              ReadBoolArg(args, "enabled", false));
+          result->Success(flutter::EncodableValue(ok));
+        } else if (call.method_name() == "setTrayMenuLabels") {
+          const std::wstring show_main =
+              Utf8ToWide(ReadStringArg(args, "showMain"));
+          const std::wstring assistant =
+              Utf8ToWide(ReadStringArg(args, "assistant"));
+          const std::wstring lock = Utf8ToWide(ReadStringArg(args, "lock"));
+          const std::wstring exit_label =
+              Utf8ToWide(ReadStringArg(args, "exit"));
+          if (!show_main.empty()) tray_label_show_main_ = show_main;
+          if (!assistant.empty()) tray_label_assistant_ = assistant;
+          if (!lock.empty()) tray_label_lock_ = lock;
+          if (!exit_label.empty()) tray_label_exit_ = exit_label;
+          result->Success();
         } else if (call.method_name() == "launchExternalUrl") {
           const std::string url = ReadStringArg(args, "url");
           const bool is_http =
@@ -561,7 +777,18 @@ bool FlutterWindow::OnCreate() {
       FALSE;
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
-    this->Show();
+    if (this->start_minimized_) {
+      this->SaveNormalPlacement();
+      this->window_visible_ = false;
+      if (this->windows_channel_) {
+        this->windows_channel_->InvokeMethod(
+            "onWindowVisibilityChanged",
+            std::make_unique<flutter::EncodableValue>(false));
+      }
+      this->TrimWorkingSet();
+    } else {
+      this->Show();
+    }
   });
 
   // Flutter can complete the first frame before the "show window" callback is

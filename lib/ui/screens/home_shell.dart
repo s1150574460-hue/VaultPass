@@ -11,6 +11,7 @@ import '../../core/models/vault_models.dart';
 import '../../core/platform/platform_bridge.dart';
 import '../../core/storage/vault_repository.dart';
 import '../../core/totp/totp_service.dart';
+import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
 import '../theme/app_theme.dart';
 import '../widgets/category_icon.dart';
@@ -118,9 +119,12 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   Future<void> _handlePendingAutofillSave(PendingAutofillSave save) async {
     if (_showingAutofillSaveDialog || !mounted) return;
     _showingAutofillSaveDialog = true;
+    final l10n = context.l10n;
     final notifier = ref.read(vaultSessionProvider.notifier);
     final session = ref.read(vaultSessionProvider);
-    final targetLabel = save.displayTarget.isNotEmpty ? save.displayTarget : '未知应用';
+    final targetLabel = save.displayTarget.isNotEmpty
+        ? save.displayTarget
+        : l10n.homeSaveCredUnknownApp;
     final urlValue =
         save.webDomain.isNotEmpty ? 'https://${save.webDomain}' : '';
 
@@ -143,32 +147,50 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     try {
       final action = await showDialog<String>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(matchingExisting != null ? '更新或保存凭据' : '保存新凭据到 VaultPass'),
-          content: Text(
-            '检测到来自「$targetLabel」的登录凭据'
-            '${save.username.isNotEmpty ? '（账号：${save.username}）' : ''}。\n\n'
-            '${matchingExisting != null ? '本地已存在条目「${matchingExisting.title}」，是否更新其密码或另存为新条目？' : '是否将其保存到当前保险库？'}',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, 'dismiss'),
-              child: const Text('忽略'),
+        builder: (ctx) {
+          final dlgL10n = ctx.l10n;
+          final accountSuffix = save.username.isNotEmpty
+              ? dlgL10n.homeSaveCredAccountSuffix(save.username)
+              : '';
+          return AlertDialog(
+            title: Text(
+              matchingExisting != null
+                  ? dlgL10n.homeSaveCredUpdateTitle
+                  : dlgL10n.homeSaveCredNewTitle,
             ),
-            if (matchingExisting != null)
-              OutlinedButton(
-                onPressed: () => Navigator.pop(ctx, 'new'),
-                child: const Text('另存为新条目'),
-              ),
-            FilledButton(
-              onPressed: () => Navigator.pop(
-                ctx,
-                matchingExisting != null ? 'update' : 'new',
-              ),
-              child: Text(matchingExisting != null ? '更新密码' : '去保存'),
+            content: Text(
+              matchingExisting != null
+                  ? dlgL10n.homeSaveCredUpdateBody(
+                      targetLabel,
+                      accountSuffix,
+                      matchingExisting.title,
+                    )
+                  : dlgL10n.homeSaveCredNewBody(targetLabel, accountSuffix),
             ),
-          ],
-        ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, 'dismiss'),
+                child: Text(dlgL10n.homeSaveCredIgnore),
+              ),
+              if (matchingExisting != null)
+                OutlinedButton(
+                  onPressed: () => Navigator.pop(ctx, 'new'),
+                  child: Text(dlgL10n.homeSaveCredSaveNew),
+                ),
+              FilledButton(
+                onPressed: () => Navigator.pop(
+                  ctx,
+                  matchingExisting != null ? 'update' : 'new',
+                ),
+                child: Text(
+                  matchingExisting != null
+                      ? dlgL10n.homeSaveCredUpdateBtn
+                      : dlgL10n.homeSaveCredSaveBtn,
+                ),
+              ),
+            ],
+          );
+        },
       );
 
       if (!mounted) return;
@@ -184,7 +206,11 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         );
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('已更新「${matchingExisting.title}」的密码')),
+            SnackBar(
+              content: Text(
+                context.l10n.homeSaveCredUpdatedToast(matchingExisting.title),
+              ),
+            ),
           );
         }
       } else if (action == 'new') {
@@ -213,36 +239,40 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     try {
       final ok = await showDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('新建保险库'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nameCtrl,
-                decoration: const InputDecoration(labelText: '保险库名称（如：工作）'),
-              ),
-              const SizedBox(height: 12),
-              EnglishImeGuard(
-                child: TextField(
-                  controller: pwdCtrl,
-                  obscureText: true,
-                  decoration: const InputDecoration(labelText: '主密码（至少 8 位）'),
+        builder: (ctx) {
+          final l10n = ctx.l10n;
+          return AlertDialog(
+            title: Text(l10n.settingsCreateVaultTitle),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nameCtrl,
+                  decoration: InputDecoration(labelText: l10n.homeCreateVaultHint),
                 ),
+                const SizedBox(height: 12),
+                EnglishImeGuard(
+                  child: TextField(
+                    controller: pwdCtrl,
+                    obscureText: true,
+                    decoration:
+                        InputDecoration(labelText: l10n.settingsMasterPwdMin8),
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(l10n.actionCancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(l10n.actionCreate),
               ),
             ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('创建'),
-            ),
-          ],
-        ),
+          );
+        },
       );
       if (ok == true) {
         final name = nameCtrl.text;
@@ -254,7 +284,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
               );
         } else if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('主密码至少需要 8 位字符')),
+            SnackBar(content: Text(context.l10n.settingsMasterPwdMin8Error)),
           );
         }
       }
@@ -268,21 +298,27 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   void _showAboutDialog() {
     showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('关于 VaultPass'),
-        content: Text(
-          'VaultPass v${AppInfo.version}\n\n'
-          '• 离线优先跨平台密码管理器（Argon2id + AES-256-GCM · '
-          '${VaultCrypto.isNativeCryptoActive ? 'Rust 原生加密引擎' : 'Dart 兼容加密引擎'}）\n'
-          '• 支持多保险库隔离、TOTP 2FA、${LoginTemplates.all.length} 套热门登录模板、WebDAV 端到端加密同步与 k-匿名泄露检测。',
-        ),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('确定'),
+      builder: (ctx) {
+        final l10n = ctx.l10n;
+        return AlertDialog(
+          title: Text(l10n.menuHelpAbout),
+          content: Text(
+            l10n.homeAboutBody(
+              AppInfo.version,
+              VaultCrypto.isNativeCryptoActive
+                  ? l10n.homeAboutEngineNative
+                  : l10n.homeAboutEngineDart,
+              LoginTemplates.all.length,
+            ),
           ),
-        ],
-      ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(l10n.actionConfirm),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -300,9 +336,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
 
     final selectedId = session.selectedItemId;
     if (selectedId == null) return false;
-    final selectedItem = session.allUnlockedItems
-        .where((i) => i.id == selectedId)
-        .firstOrNull;
+    final selectedItem = session.itemById(selectedId);
     if (selectedItem == null) return false;
 
     final kb = HardwareKeyboard.instance;
@@ -382,76 +416,84 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   Future<void> _copyFieldForMenu(String label, String value) async {
     await ref.read(vaultSessionProvider.notifier).copySensitive(value);
     if (!mounted) return;
+    final l10n = context.l10n;
     final clearSec = ref.read(settingsProvider).clipboardClearSeconds;
     _showSnack(
       clearSec > 0
-          ? '已复制「$label」（$clearSec 秒后自动清除）'
-          : '已复制「$label」',
+          ? l10n.copiedWithAutoClear(label, clearSec)
+          : l10n.copiedWithoutAutoClear(label),
     );
   }
 
   Future<void> _showChangeCategoryDialog(VaultItem item) async {
     final chosen = await showDialog<ItemCategory>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('更改类别'),
-        content: SizedBox(
-          width: 440,
-          child: GridView.count(
-            shrinkWrap: true,
-            crossAxisCount: 4,
-            mainAxisSpacing: 10,
-            crossAxisSpacing: 10,
-            children: ItemCategory.values.map((cat) {
-              final isCurrent = cat == item.category;
-              return InkWell(
-                borderRadius: BorderRadius.circular(12),
-                onTap: () => Navigator.pop(ctx, cat),
-                child: Container(
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(12),
-                    color: isCurrent
-                        ? Theme.of(ctx).colorScheme.primaryContainer
-                        : null,
-                    border: isCurrent
-                        ? Border.all(
-                            color: Theme.of(ctx).colorScheme.primary,
-                            width: 1.5,
-                          )
-                        : null,
+      builder: (ctx) {
+        final l10n = ctx.l10n;
+        return AlertDialog(
+          title: Text(l10n.menuItemChangeCategory),
+          content: SizedBox(
+            width: 440,
+            child: GridView.count(
+              shrinkWrap: true,
+              crossAxisCount: 4,
+              mainAxisSpacing: 10,
+              crossAxisSpacing: 10,
+              children: ItemCategory.values.map((cat) {
+                final isCurrent = cat == item.category;
+                return InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => Navigator.pop(ctx, cat),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(12),
+                      color: isCurrent
+                          ? Theme.of(ctx).colorScheme.primaryContainer
+                          : null,
+                      border: isCurrent
+                          ? Border.all(
+                              color: Theme.of(ctx).colorScheme.primary,
+                              width: 1.5,
+                            )
+                          : null,
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        CategoryAvatar(category: cat, size: 40),
+                        const SizedBox(height: 6),
+                        Text(
+                          cat.localizedLabel(l10n),
+                          textAlign: TextAlign.center,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ],
+                    ),
                   ),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      CategoryAvatar(category: cat, size: 40),
-                      const SizedBox(height: 6),
-                      Text(
-                        cat.label,
-                        textAlign: TextAlign.center,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            }).toList(),
+                );
+              }).toList(),
+            ),
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('取消'),
-          ),
-        ],
-      ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(l10n.actionCancel),
+            ),
+          ],
+        );
+      },
     );
     if (!mounted || chosen == null || chosen == item.category) return;
     await ref
         .read(vaultSessionProvider.notifier)
         .saveItem(item.copyWith(category: chosen));
-    _showSnack('已将「${item.title}」的类别更改为「${chosen.label}」');
+    if (!mounted) return;
+    final l10n = context.l10n;
+    _showSnack(
+      l10n.homeCategoryChangedToast(item.title, chosen.localizedLabel(l10n)),
+    );
   }
 
   Future<void> _showAddToVaultDialog(
@@ -461,41 +503,48 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     if (otherVaults.isEmpty) return;
     final target = await showDialog<UnlockedVault>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('添加到保险库'),
-        content: SizedBox(
-          width: 340,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: otherVaults
-                .map(
-                  (v) => ListTile(
-                    leading: const Icon(Icons.folder_outlined),
-                    title: Text(v.summary.name),
-                    subtitle: Text('${v.data.items.length} 个项目'),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
+      builder: (ctx) {
+        final l10n = ctx.l10n;
+        return AlertDialog(
+          title: Text(l10n.menuItemAddToVault),
+          content: SizedBox(
+            width: 340,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: otherVaults
+                  .map(
+                    (v) => ListTile(
+                      leading: const Icon(Icons.folder_outlined),
+                      title: Text(v.summary.name),
+                      subtitle: Text(
+                        l10n.homeVaultItemCount(v.data.items.length),
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      onTap: () => Navigator.pop(ctx, v),
                     ),
-                    onTap: () => Navigator.pop(ctx, v),
-                  ),
-                )
-                .toList(),
+                  )
+                  .toList(),
+            ),
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('取消'),
-          ),
-        ],
-      ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(l10n.actionCancel),
+            ),
+          ],
+        );
+      },
     );
     if (!mounted || target == null) return;
     final copied = await ref
         .read(vaultSessionProvider.notifier)
         .copyItemToVault(item, target.summary.id);
-    if (copied != null) {
-      _showSnack('已将「${item.title}」添加到保险库「${target.summary.name}」');
+    if (copied != null && mounted) {
+      _showSnack(
+        context.l10n.homeAddedToVaultToast(item.title, target.summary.name),
+      );
     }
   }
 
@@ -505,6 +554,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   ) async {
     final notifier = ref.read(vaultSessionProvider.notifier);
     final session = ref.read(vaultSessionProvider);
+    final l10n = context.l10n;
     switch (action) {
       case _DesktopItemMenuAction.duplicate:
         final duplicated = await notifier.duplicateItem(item);
@@ -513,7 +563,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           _desktopEditorDraft = null;
           _desktopView = _DesktopRightView.home;
         });
-        _showSnack('已复制项目「${duplicated.title}」');
+        _showSnack(context.l10n.homeDuplicatedToast(duplicated.title));
       case _DesktopItemMenuAction.archive:
         if (item.isArchived) {
           await notifier.unarchiveItem(item);
@@ -521,14 +571,14 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           if (session.filter.kind == BrowseFilterKind.archived) {
             notifier.selectItem(null);
           }
-          _showSnack('已取消归档「${item.title}」');
+          _showSnack(context.l10n.homeUnarchivedToast(item.title));
         } else {
           await notifier.archiveItem(item);
           if (!mounted) return;
           if (session.filter.kind != BrowseFilterKind.archived) {
             notifier.selectItem(null);
           }
-          _showSnack('已归档「${item.title}」');
+          _showSnack(context.l10n.homeArchivedToast(item.title));
         }
       case _DesktopItemMenuAction.trash:
         await notifier.moveToTrash(item);
@@ -536,21 +586,21 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         if (session.filter.kind != BrowseFilterKind.trash) {
           notifier.selectItem(null);
         }
-        _showSnack('已将「${item.title}」移到垃圾桶');
+        _showSnack(context.l10n.homeTrashedToast(item.title));
       case _DesktopItemMenuAction.copyUsername:
         final username = item.copyableUsername;
         if (username != null) {
-          await _copyFieldForMenu('用户名', username);
+          await _copyFieldForMenu(l10n.fieldLabelUsernameShort, username);
         }
       case _DesktopItemMenuAction.copyEmail:
         final email = item.primaryEmail;
         if (email != null) {
-          await _copyFieldForMenu('电子邮件', email);
+          await _copyFieldForMenu(l10n.fieldLabelEmail, email);
         }
       case _DesktopItemMenuAction.copyPassword:
         final pwd = item.primaryPassword;
         if (pwd != null) {
-          await _copyFieldForMenu('密码', pwd);
+          await _copyFieldForMenu(l10n.fieldLabelPassword, pwd);
         }
       case _DesktopItemMenuAction.togglePassword:
         if (item.primaryPassword == null) return;
@@ -573,8 +623,8 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         final url = item.primaryUrl;
         if (url == null) return;
         final ok = await PlatformBridge.launchExternalUrl(url);
-        if (!ok) {
-          _showSnack('无法打开无效网址');
+        if (!ok && mounted) {
+          _showSnack(context.l10n.homeInvalidUrlToast);
         }
       case _DesktopItemMenuAction.changeCategory:
         await _showChangeCategoryDialog(item);
@@ -664,11 +714,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       vaultSessionProvider.select((s) => s.selectedItemId),
     );
     final selectedItem = ref.watch(
-      vaultSessionProvider.select((s) {
-        final id = s.selectedItemId;
-        if (id == null) return null;
-        return s.allUnlockedItems.where((i) => i.id == id).firstOrNull;
-      }),
+      vaultSessionProvider.select((s) => s.itemById(s.selectedItemId)),
     );
     final unlockedVaults = ref.watch(
       vaultSessionProvider.select((s) => s.unlockedVaults),
@@ -716,6 +762,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     required UnlockedVault? activeVault,
     required VaultSessionNotifier notifier,
   }) {
+    final l10n = context.l10n;
     final settingsNotifier = ref.read(settingsProvider.notifier);
 
     Widget rightPane;
@@ -804,7 +851,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             child: Row(
               children: [
                 _TopMenuButton<String>(
-                  label: '文件',
+                  label: l10n.menuFile,
                   onSelected: (v) {
                     if (v == 'new_vault') {
                       _showCreateVaultDialog();
@@ -817,25 +864,28 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                     }
                   },
                   items: [
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'new_vault',
-                      child: Text('新建保险库...'),
+                      child: Text(l10n.menuFileNewVault),
                     ),
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'import_file',
-                      child: Text('导入密码文件 (CSV / JSON / TXT)...'),
+                      child: Text(l10n.menuFileImport),
                     ),
                     if (activeVault != null)
-                      const PopupMenuItem(
+                      PopupMenuItem(
                         value: 'export_vault',
-                        child: Text('导出密码...'),
+                        child: Text(l10n.menuFileExport),
                       ),
                     const PopupMenuDivider(),
-                    const PopupMenuItem(value: 'lock', child: Text('立即锁定')),
+                    PopupMenuItem(
+                      value: 'lock',
+                      child: Text(l10n.menuFileLockNow),
+                    ),
                   ],
                 ),
                 _TopMenuButton<String>(
-                  label: '查看',
+                  label: l10n.menuView,
                   onSelected: (v) {
                     if (v == 'light') {
                       settingsNotifier.setThemeMode(ThemeMode.light);
@@ -853,28 +903,40 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                       notifier.setSortOrder(ItemSortOrder.createdAt);
                     }
                   },
-                  items: const [
-                    PopupMenuItem(value: 'light', child: Text('浅色模式')),
-                    PopupMenuItem(value: 'dark', child: Text('深色模式')),
-                    PopupMenuItem(value: 'system', child: Text('跟随系统主题')),
-                    PopupMenuDivider(),
-                    PopupMenuItem(value: 'sort_title', child: Text('按头衔排序')),
+                  items: [
+                    PopupMenuItem(
+                      value: 'light',
+                      child: Text(l10n.menuViewLight),
+                    ),
+                    PopupMenuItem(
+                      value: 'dark',
+                      child: Text(l10n.menuViewDark),
+                    ),
+                    PopupMenuItem(
+                      value: 'system',
+                      child: Text(l10n.menuViewSystemTheme),
+                    ),
+                    const PopupMenuDivider(),
+                    PopupMenuItem(
+                      value: 'sort_title',
+                      child: Text(l10n.menuViewSortTitle),
+                    ),
                     PopupMenuItem(
                       value: 'sort_zh_first',
-                      child: Text('按中文首字排序'),
+                      child: Text(l10n.menuViewSortChinese),
                     ),
                     PopupMenuItem(
                       value: 'sort_updated',
-                      child: Text('按更新时间排序'),
+                      child: Text(l10n.menuViewSortUpdated),
                     ),
                     PopupMenuItem(
                       value: 'sort_created',
-                      child: Text('按创建时间排序'),
+                      child: Text(l10n.menuViewSortCreated),
                     ),
                   ],
                 ),
                 _TopMenuButton<_DesktopItemMenuAction>(
-                  label: '项目',
+                  label: l10n.menuItem,
                   constraints: const BoxConstraints(minWidth: 260),
                   onSelected: (action) {
                     if (selectedItem == null) return;
@@ -884,22 +946,23 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                     _buildShortcutMenuItem(
                       context,
                       value: _DesktopItemMenuAction.duplicate,
-                      label: '复制',
+                      label: l10n.menuItemDuplicate,
                       shortcut: 'Ctrl+D',
                       enabled: itemActive,
                     ),
                     _buildShortcutMenuItem(
                       context,
                       value: _DesktopItemMenuAction.archive,
-                      label:
-                          selectedItem?.isArchived == true ? '取消归档' : '归档',
+                      label: selectedItem?.isArchived == true
+                          ? l10n.menuItemUnarchive
+                          : l10n.menuItemArchive,
                       shortcut: 'Shift+Backspace',
                       enabled: itemActive,
                     ),
                     _buildShortcutMenuItem(
                       context,
                       value: _DesktopItemMenuAction.trash,
-                      label: '移到垃圾桶',
+                      label: l10n.menuItemTrash,
                       shortcut: 'Backspace',
                       enabled: itemActive,
                     ),
@@ -907,49 +970,51 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                     _buildShortcutMenuItem(
                       context,
                       value: _DesktopItemMenuAction.copyUsername,
-                      label: '复制用户名',
+                      label: l10n.menuItemCopyUsername,
                       shortcut: 'Shift+Ctrl+U',
                       enabled: copyableUsername != null,
                     ),
                     _buildShortcutMenuItem(
                       context,
                       value: _DesktopItemMenuAction.copyEmail,
-                      label: '复制电子邮件',
+                      label: l10n.menuItemCopyEmail,
                       shortcut: 'Shift+Ctrl+E',
                       enabled: copyableEmail != null,
                     ),
                     _buildShortcutMenuItem(
                       context,
                       value: _DesktopItemMenuAction.copyPassword,
-                      label: '复制密码',
+                      label: l10n.menuItemCopyPassword,
                       shortcut: 'Shift+Ctrl+P',
                       enabled: copyablePassword != null,
                     ),
                     _buildShortcutMenuItem(
                       context,
                       value: _DesktopItemMenuAction.togglePassword,
-                      label: _revealSelectedPasswords ? '隐藏密码' : '显示密码',
+                      label: _revealSelectedPasswords
+                          ? l10n.menuItemHidePassword
+                          : l10n.menuItemShowPassword,
                       shortcut: 'Shift+Ctrl+H',
                       enabled: copyablePassword != null,
                     ),
                     _buildShortcutMenuItem(
                       context,
                       value: _DesktopItemMenuAction.copyUrl,
-                      label: '复制 URL',
+                      label: l10n.menuItemCopyUrl,
                       shortcut: 'Shift+Ctrl+R',
                       enabled: copyableUrl != null,
                     ),
                     _buildShortcutMenuItem(
                       context,
                       value: _DesktopItemMenuAction.copyOtp,
-                      label: '复制 OTP',
+                      label: l10n.menuItemCopyOtp,
                       shortcut: 'Shift+Ctrl+T',
                       enabled: parsedTotp != null,
                     ),
                     _buildShortcutMenuItem(
                       context,
                       value: _DesktopItemMenuAction.launchUrl,
-                      label: '启动 URL',
+                      label: l10n.menuItemLaunchUrl,
                       shortcut: 'Shift+Ctrl+L',
                       enabled: copyableUrl != null,
                     ),
@@ -957,19 +1022,19 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                     _buildShortcutMenuItem(
                       context,
                       value: _DesktopItemMenuAction.changeCategory,
-                      label: '更改类别',
+                      label: l10n.menuItemChangeCategory,
                       enabled: itemActive,
                     ),
                     _buildShortcutMenuItem(
                       context,
                       value: _DesktopItemMenuAction.addToVault,
-                      label: '添加到保险库',
+                      label: l10n.menuItemAddToVault,
                       enabled: itemActive && otherUnlockedVaults.isNotEmpty,
                     ),
                   ],
                 ),
                 _TopMenuButton<String>(
-                  label: '工具',
+                  label: l10n.menuTools,
                   onSelected: (v) {
                     if (v == 'gen') {
                       Navigator.push(
@@ -994,34 +1059,37 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                     }
                   },
                   items: [
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'gen',
-                      child: Text('强密码生成器'),
+                      child: Text(l10n.settingsPasswordGeneratorTitle),
                     ),
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'totp',
-                      child: Text('动态验证码 (2FA)'),
+                      child: Text(l10n.totpScreenTitle),
                     ),
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'breach',
-                      child: Text('联网泄露检测 (k-匿名)'),
+                      child: Text(l10n.menuToolsBreachCheck),
                     ),
                     if (activeVault != null)
-                      const PopupMenuItem(
+                      PopupMenuItem(
                         value: 'webdav',
-                        child: Text('WebDAV 云同步配置'),
+                        child: Text(l10n.settingsWebDavConfig),
                       ),
                   ],
                 ),
                 _TopMenuButton<String>(
-                  label: '帮助',
+                  label: l10n.menuHelp,
                   onSelected: (v) {
                     if (v == 'about') {
                       _showAboutDialog();
                     }
                   },
-                  items: const [
-                    PopupMenuItem(value: 'about', child: Text('关于 VaultPass')),
+                  items: [
+                    PopupMenuItem(
+                      value: 'about',
+                      child: Text(l10n.menuHelpAbout),
+                    ),
                   ],
                 ),
                 const Spacer(),
@@ -1049,7 +1117,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                     },
                   ),
                   icon: const Icon(Icons.add_rounded, size: 18),
-                  label: const Text('新项目'),
+                  label: Text(l10n.actionNewItem),
                 ),
                 const SizedBox(width: 10),
                 OutlinedButton.icon(
@@ -1069,16 +1137,16 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                     ),
                   ),
                   icon: const Icon(Icons.password_rounded, size: 17),
-                  label: const Text('生成密码'),
+                  label: Text(l10n.homeToolbarGeneratePwd),
                 ),
                 const SizedBox(width: 6),
                 IconButton(
-                  tooltip: '立即锁定',
+                  tooltip: l10n.homeToolbarLockTooltip,
                   icon: const Icon(Icons.lock_outline_rounded, size: 20),
                   onPressed: notifier.lockAll,
                 ),
                 IconButton(
-                  tooltip: '设置与同步',
+                  tooltip: l10n.settingsTitleSync,
                   icon: const Icon(Icons.settings_outlined, size: 20),
                   onPressed: () => showSettingsDialog(context),
                 ),
@@ -1153,18 +1221,19 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     BuildContext context,
     VaultSessionNotifier notifier,
   ) {
+    final l10n = context.l10n;
     final pages = [
       Scaffold(
         appBar: AppBar(
           leading: IconButton(
-            tooltip: '打开导航栏',
+            tooltip: l10n.homeToolbarNavTooltip,
             icon: const Icon(Icons.menu_rounded),
             onPressed: () => _mobileScaffoldKey.currentState?.openDrawer(),
           ),
-          title: const Text('主页'),
+          title: Text(l10n.sidebarHome),
           actions: [
             IconButton(
-              tooltip: '强密码生成器',
+              tooltip: l10n.settingsPasswordGeneratorTitle,
               icon: const Icon(Icons.password_rounded),
               onPressed: () => Navigator.push(
                 context,
@@ -1174,7 +1243,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
               ),
             ),
             IconButton(
-              tooltip: '立即锁定',
+              tooltip: l10n.homeToolbarLockTooltip,
               icon: const Icon(Icons.lock_outline_rounded),
               onPressed: notifier.lockAll,
             ),
@@ -1185,7 +1254,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           foregroundColor: Colors.white,
           onPressed: () => showNewItemCategoryPicker(context),
           icon: const Icon(Icons.add_rounded),
-          label: const Text('新项目'),
+          label: Text(l10n.actionNewItem),
         ),
         body: DashboardPane(
           showHeader: false,
@@ -1246,26 +1315,26 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       bottomNavigationBar: NavigationBar(
         selectedIndex: _mobileTabIndex,
         onDestinationSelected: (i) => setState(() => _mobileTabIndex = i),
-        destinations: const [
+        destinations: [
           NavigationDestination(
-            icon: Icon(Icons.home_outlined),
-            selectedIcon: Icon(Icons.home_rounded),
-            label: '主页',
+            icon: const Icon(Icons.home_outlined),
+            selectedIcon: const Icon(Icons.home_rounded),
+            label: l10n.sidebarHome,
           ),
           NavigationDestination(
-            icon: Icon(Icons.folder_copy_outlined),
-            selectedIcon: Icon(Icons.folder_copy_rounded),
-            label: '项目',
+            icon: const Icon(Icons.folder_copy_outlined),
+            selectedIcon: const Icon(Icons.folder_copy_rounded),
+            label: l10n.homeTabItems,
           ),
           NavigationDestination(
-            icon: Icon(Icons.verified_user_outlined),
-            selectedIcon: Icon(Icons.verified_user_rounded),
-            label: '验证码',
+            icon: const Icon(Icons.verified_user_outlined),
+            selectedIcon: const Icon(Icons.verified_user_rounded),
+            label: l10n.homeTabTotp,
           ),
           NavigationDestination(
-            icon: Icon(Icons.settings_outlined),
-            selectedIcon: Icon(Icons.settings_rounded),
-            label: '设置',
+            icon: const Icon(Icons.settings_outlined),
+            selectedIcon: const Icon(Icons.settings_rounded),
+            label: l10n.settingsTitle,
           ),
         ],
       ),
@@ -1292,9 +1361,11 @@ class _ClipboardBanner extends ConsumerWidget {
             children: [
               const Icon(Icons.timer_outlined, size: 16),
               const SizedBox(width: 8),
-              Text(
-                '剪贴板敏感数据将在 $seconds 秒后自动清空',
-                style: Theme.of(context).textTheme.bodySmall,
+              Expanded(
+                child: Text(
+                  context.l10n.homeClipboardBanner(seconds),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
               ),
             ],
           ),

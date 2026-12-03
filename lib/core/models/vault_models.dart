@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../utils/text_encoding_repair.dart';
+
 /// Enpass-inspired item categories (preserving all legacy IDs).
 enum ItemCategory {
   login('login', '登录', 'login'),
@@ -263,7 +265,8 @@ class VaultItem {
   String? get primaryUsername {
     for (final f in fields) {
       if (f.value.trim().isEmpty) continue;
-      if (f.type == FieldType.email ||
+      if (f.id == 'username' ||
+          f.type == FieldType.email ||
           f.type == FieldType.phone ||
           f.label.contains('用户名') ||
           f.label.contains('账号') ||
@@ -519,7 +522,7 @@ class VaultSummary {
     final explicitEngine = json['storageEngine'] as String?;
     return VaultSummary(
       id: json['id'] as String? ?? '',
-      name: json['name'] as String? ?? '主保险库',
+      name: repairMojibakeText(json['name'] as String? ?? '主保险库'),
       iconName: json['iconName'] as String? ?? 'shield',
       colorValue: json['colorValue'] as int? ?? 0xFF2563EB,
       filePath: filePath,

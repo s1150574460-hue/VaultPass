@@ -5,6 +5,7 @@ import '../../core/models/login_templates.dart';
 import '../../core/models/vault_models.dart';
 import '../../core/platform/platform_bridge.dart';
 import '../../core/totp/totp_service.dart';
+import '../../l10n/l10n.dart';
 import '../screens/item_editor_screen.dart';
 import '../screens/login_template_picker_screen.dart';
 import '../theme/app_theme.dart';
@@ -94,7 +95,7 @@ Future<void> showNewItemCategoryPicker(
                   CategoryAvatar(category: cat, size: 44),
                   const SizedBox(height: 6),
                   Text(
-                    cat.label,
+                    cat.localizedLabel(ctx.l10n),
                     textAlign: TextAlign.center,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -155,12 +156,13 @@ class _AddItemDialogState extends State<_AddItemDialog> {
   }
 
   Future<void> _addFromClipboard() async {
+    final l10n = context.l10n;
     final data = await Clipboard.getData(Clipboard.kTextPlain);
     if (!mounted) return;
     final text = data?.text?.trim() ?? '';
     if (text.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('剪贴板为空')),
+        SnackBar(content: Text(l10n.addItemClipboardEmpty)),
       );
       return;
     }
@@ -201,21 +203,26 @@ class _AddItemDialogState extends State<_AddItemDialog> {
       context,
       NewItemSelection(
         category: ItemCategory.secureNote,
-        initialTitle: '剪贴板备注',
+        initialTitle: l10n.addItemClipboardNoteTitle,
         initialNote: text,
       ),
     );
   }
 
-  List<_GridEntry> _buildEntries(String trimmedQuery) {
+  List<_GridEntry> _buildEntries(
+    AppLocalizations l10n,
+    String trimmedQuery,
+  ) {
     final entries = <_GridEntry>[];
     if (trimmedQuery.isNotEmpty) {
       final qLower = trimmedQuery.toLowerCase();
       final matchedTemplates = LoginTemplates.search(query: trimmedQuery);
       for (final cat in ItemCategory.values) {
-        if (cat.label.toLowerCase().contains(qLower) ||
+        final locLabel = cat.localizedLabel(l10n);
+        if (locLabel.toLowerCase().contains(qLower) ||
+            cat.label.toLowerCase().contains(qLower) ||
             cat.id.toLowerCase().contains(qLower)) {
-          entries.add(_GridEntry.category(cat, label: cat.label));
+          entries.add(_GridEntry.category(cat, label: locLabel));
         }
       }
       for (final tpl in matchedTemplates) {
@@ -237,7 +244,7 @@ class _AddItemDialogState extends State<_AddItemDialog> {
     entries.add(
       _GridEntry.category(
         _selectedCategory,
-        label: '默认',
+        label: l10n.addItemDefault,
         highlighted: true,
       ),
     );
@@ -245,6 +252,7 @@ class _AddItemDialogState extends State<_AddItemDialog> {
   }
 
   Widget _buildTile(BuildContext context, _GridEntry entry) {
+    final l10n = context.l10n;
     if (entry.isDefaultLogin) {
       return _TemplateGridTile(
         highlighted: true,
@@ -262,7 +270,7 @@ class _AddItemDialogState extends State<_AddItemDialog> {
             size: 24,
           ),
         ),
-        label: '默认',
+        label: l10n.addItemDefault,
         onTap: () => Navigator.pop(
           context,
           const NewItemSelection(category: ItemCategory.login),
@@ -287,7 +295,7 @@ class _AddItemDialogState extends State<_AddItemDialog> {
     return _TemplateGridTile(
       highlighted: entry.highlighted,
       avatar: CategoryAvatar(category: cat, size: 42),
-      label: entry.label ?? cat.label,
+      label: entry.label ?? cat.localizedLabel(l10n),
       onTap: () => Navigator.pop(
         context,
         NewItemSelection(category: cat),
@@ -297,6 +305,7 @@ class _AddItemDialogState extends State<_AddItemDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final isDark = AppTheme.isDark(context);
     final colorScheme = Theme.of(context).colorScheme;
     final borderColor = AppTheme.borderColor(context);
@@ -304,7 +313,7 @@ class _AddItemDialogState extends State<_AddItemDialog> {
     final panelBg = isDark ? colorScheme.surface : Colors.white;
     final trimmedQuery = _query.trim();
     final isSearching = trimmedQuery.isNotEmpty;
-    final entries = _buildEntries(trimmedQuery);
+    final entries = _buildEntries(l10n, trimmedQuery);
 
     return Dialog(
       backgroundColor: Colors.transparent,
@@ -334,10 +343,10 @@ class _AddItemDialogState extends State<_AddItemDialog> {
                       padding: const EdgeInsets.fromLTRB(16, 16, 12, 10),
                       child: Row(
                         children: [
-                          const Expanded(
+                          Expanded(
                             child: Text(
-                              '添加项目',
-                              style: TextStyle(
+                              l10n.addItemTitle,
+                              style: const TextStyle(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w600,
                               ),
@@ -403,7 +412,7 @@ class _AddItemDialogState extends State<_AddItemDialog> {
                                       const SizedBox(width: 10),
                                       Expanded(
                                         child: Text(
-                                          cat.label,
+                                          cat.localizedLabel(l10n),
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
@@ -443,7 +452,7 @@ class _AddItemDialogState extends State<_AddItemDialog> {
                           onChanged: (v) => setState(() => _query = v),
                           style: const TextStyle(fontSize: 13.5),
                           decoration: InputDecoration(
-                            hintText: '在所有类别中搜索...',
+                            hintText: l10n.addItemSearchHint,
                             hintStyle: TextStyle(
                               fontSize: 13,
                               color: colorScheme.onSurfaceVariant
@@ -500,7 +509,7 @@ class _AddItemDialogState extends State<_AddItemDialog> {
                                   ),
                                   const SizedBox(height: 10),
                                   Text(
-                                    '未找到匹配的模板或类别',
+                                    l10n.addItemNoMatch,
                                     style:
                                         Theme.of(context).textTheme.bodyMedium,
                                   ),
@@ -513,7 +522,7 @@ class _AddItemDialogState extends State<_AddItemDialog> {
                                         initialTitle: trimmedQuery,
                                       ),
                                     ),
-                                    child: const Text('创建默认登录'),
+                                    child: Text(l10n.addItemCreateDefaultLogin),
                                   ),
                                 ],
                               ),
@@ -556,7 +565,7 @@ class _AddItemDialogState extends State<_AddItemDialog> {
                               Icons.content_paste_rounded,
                               size: 16,
                             ),
-                            label: const Text('从剪贴板添加项目'),
+                            label: Text(l10n.addItemFromClipboard),
                           ),
                           const Spacer(),
                           OutlinedButton(
@@ -571,7 +580,7 @@ class _AddItemDialogState extends State<_AddItemDialog> {
                               side: BorderSide(color: borderColor),
                             ),
                             onPressed: () => Navigator.pop(context),
-                            child: const Text('取消'),
+                            child: Text(l10n.actionCancel),
                           ),
                         ],
                       ),

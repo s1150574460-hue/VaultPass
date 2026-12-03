@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/platform/platform_bridge.dart';
+import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
 import '../widgets/category_icon.dart';
 import '../widgets/english_ime_guard.dart';
@@ -16,13 +17,23 @@ class OnboardingScreen extends ConsumerStatefulWidget {
 }
 
 class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
-  final _nameCtrl = TextEditingController(text: '个人保险库');
+  final _nameCtrl = TextEditingController();
+  bool _nameInitialized = false;
   final _pwdCtrl = TextEditingController();
   final _confirmCtrl = TextEditingController();
   bool _obscure = true;
   bool _enableBiometric = true;
   bool _biometricSupported = false;
   String? _localError;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_nameInitialized) {
+      _nameInitialized = true;
+      _nameCtrl.text = context.l10n.onboardingDefaultVaultName;
+    }
+  }
 
   @override
   void initState() {
@@ -49,14 +60,15 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   }
 
   Future<void> _submitCreate() async {
+    final l10n = context.l10n;
     final pwd = _pwdCtrl.text;
     final confirm = _confirmCtrl.text;
     if (pwd.length < 8) {
-      setState(() => _localError = '主密码建议至少 8 个字符');
+      setState(() => _localError = l10n.onboardingPwdTooShort);
       return;
     }
     if (pwd != confirm) {
-      setState(() => _localError = '两次输入的主密码不一致');
+      setState(() => _localError = l10n.onboardingPwdMismatch);
       return;
     }
     setState(() => _localError = null);
@@ -68,9 +80,10 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   }
 
   Future<void> _restoreFromVpx() async {
+    final l10n = context.l10n;
     final picked = await FilePicker.platform.pickFiles(
       type: FileType.any,
-      dialogTitle: '选择 .vpx 加密备份文件',
+      dialogTitle: l10n.onboardingPickVpxTitle,
     );
     if (picked == null || picked.files.single.path == null || !mounted) return;
 
@@ -79,31 +92,34 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     try {
       final confirmed = await showDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('输入备份主密码'),
-          content: EnglishImeGuard(
-            activeOnMount: true,
-            child: TextField(
-              controller: pwdCtrl,
-              obscureText: true,
-              autofocus: true,
-              decoration: const InputDecoration(
-                labelText: '主密码',
-                hintText: '输入该 .vpx 保险库的主密码',
+        builder: (ctx) {
+          final dlgL10n = ctx.l10n;
+          return AlertDialog(
+            title: Text(dlgL10n.onboardingBackupPwdDialogTitle),
+            content: EnglishImeGuard(
+              activeOnMount: true,
+              child: TextField(
+                controller: pwdCtrl,
+                obscureText: true,
+                autofocus: true,
+                decoration: InputDecoration(
+                  labelText: dlgL10n.labelMasterPassword,
+                  hintText: dlgL10n.onboardingBackupPwdHint,
+                ),
               ),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('恢复'),
-            ),
-          ],
-        ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(dlgL10n.actionCancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(dlgL10n.onboardingRestoreAction),
+              ),
+            ],
+          );
+        },
       );
       if (confirmed != true) return;
       try {
@@ -112,7 +128,9 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
             .importEncryptedVaultFile(filePath, pwdCtrl.text);
       } catch (e) {
         if (mounted) {
-          setState(() => _localError = '恢复失败: $e');
+          setState(
+            () => _localError = context.l10n.onboardingRestoreFailed('$e'),
+          );
         }
       }
     } finally {
@@ -123,7 +141,11 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final session = ref.watch(vaultSessionProvider);
+    final l10n = context.l10n;
+    ref.watch(
+      vaultSessionProvider.select((s) => (s.isBusy, s.errorMessage)),
+    );
+    final session = ref.read(vaultSessionProvider);
     final error = _localError ?? session.errorMessage;
 
     return Scaffold(
@@ -161,14 +183,14 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  'VaultPass',
+                                  l10n.appTitle,
                                   style: Theme.of(context)
                                       .textTheme
                                       .headlineSmall
                                       ?.copyWith(fontWeight: FontWeight.bold),
                                 ),
                                 Text(
-                                  '离线优先 · Argon2id + AES-256-GCM',
+                                  l10n.onboardingSubtitle,
                                   style: Theme.of(context).textTheme.bodySmall,
                                 ),
                               ],
@@ -177,15 +199,13 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                         ],
                       ),
                       const SizedBox(height: 20),
-                      const Text(
-                        '你的所有密码均在本地加密存储，不依赖中心服务器。请设置主密码——忘记主密码将无法恢复数据。',
-                      ),
+                      Text(l10n.onboardingIntro),
                       const SizedBox(height: 20),
                       TextField(
                         controller: _nameCtrl,
-                        decoration: const InputDecoration(
-                          labelText: '保险库名称',
-                          prefixIcon: Icon(Icons.folder_special_outlined),
+                        decoration: InputDecoration(
+                          labelText: l10n.onboardingVaultNameLabel,
+                          prefixIcon: const Icon(Icons.folder_special_outlined),
                         ),
                       ),
                       const SizedBox(height: 14),
@@ -195,7 +215,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                           obscureText: _obscure,
                           onChanged: (_) => setState(() {}),
                           decoration: InputDecoration(
-                            labelText: '设置主密码',
+                            labelText: l10n.onboardingMasterPwdLabel,
                             prefixIcon: const Icon(Icons.lock_outline_rounded),
                             suffixIcon: IconButton(
                               icon: Icon(
@@ -216,10 +236,10 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                         child: TextField(
                           controller: _confirmCtrl,
                           obscureText: _obscure,
-                          decoration: const InputDecoration(
-                            labelText: '确认主密码',
+                          decoration: InputDecoration(
+                            labelText: l10n.onboardingConfirmPwdLabel,
                             prefixIcon:
-                                Icon(Icons.check_circle_outline_rounded),
+                                const Icon(Icons.check_circle_outline_rounded),
                           ),
                         ),
                       ),
@@ -232,13 +252,13 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                               setState(() => _enableBiometric = v),
                           title: Text(
                             PlatformBridge.isDesktop
-                                ? '启用 Windows Hello 快捷解锁（可选）'
-                                : '启用指纹 / 面容快速解锁',
+                                ? l10n.onboardingEnableWinHello
+                                : l10n.onboardingEnableBiometric,
                           ),
                           subtitle: Text(
                             PlatformBridge.isDesktop
-                                ? '可能允许系统 PIN 解锁；重启电脑或重启软件后仍强制要求主密码'
-                                : '使用系统安全硬件密钥库保管解锁凭据（重启设备后仍需先验证主密码）',
+                                ? l10n.onboardingEnableWinHelloSubtitle
+                                : l10n.onboardingEnableBiometricSubtitle,
                           ),
                         ),
                       ],
@@ -273,14 +293,16 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                               )
                             : const Icon(Icons.arrow_forward_rounded),
                         label: Text(
-                          session.isBusy ? '正在派生密钥...' : '创建保险库并开始',
+                          session.isBusy
+                              ? l10n.onboardingCreatingBtn
+                              : l10n.onboardingCreateBtn,
                         ),
                       ),
                       const SizedBox(height: 8),
                       OutlinedButton.icon(
                         onPressed: session.isBusy ? null : _restoreFromVpx,
                         icon: const Icon(Icons.restore_page_outlined),
-                        label: const Text('从 .vpx 加密备份恢复'),
+                        label: Text(l10n.onboardingRestoreVpxBtn),
                       ),
                       const SizedBox(height: 8),
                       OutlinedButton.icon(
@@ -288,7 +310,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                             ? null
                             : () => showRestoreFromWebDavDialog(context, ref),
                         icon: const Icon(Icons.cloud_download_outlined),
-                        label: const Text('从 WebDAV 云端恢复'),
+                        label: Text(l10n.onboardingRestoreWebDavBtn),
                       ),
                     ],
                   ),
