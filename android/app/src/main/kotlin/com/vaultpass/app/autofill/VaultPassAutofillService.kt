@@ -51,11 +51,8 @@ class VaultPassAutofillService : AutofillService() {
         } else {
             PendingIntent.FLAG_CANCEL_CURRENT
         }
-        val immutableFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        val immutableFlags =
             PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        } else {
-            PendingIntent.FLAG_CANCEL_CURRENT
-        }
         val sender = PendingIntent.getActivity(
             this,
             request.id,
@@ -277,16 +274,11 @@ class VaultPassAutofillService : AutofillService() {
             putExtra(MainActivity.EXTRA_AUTOFILL_SAVE_MODE, true)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
-        val immutableFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            PendingIntent.FLAG_IMMUTABLE
-        } else {
-            0
-        }
         val sender = PendingIntent.getActivity(
             this,
             request.hashCode(),
             saveIntent,
-            PendingIntent.FLAG_CANCEL_CURRENT or immutableFlag,
+            PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             callback.onSuccess(sender.intentSender)
