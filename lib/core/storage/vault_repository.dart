@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
@@ -433,7 +433,7 @@ class VaultRepository {
       vaultId: vaultId,
       vaultName: name,
       masterPassword: masterPassword,
-      useIsolate: !kIsWeb,
+      useIsolate: true,
     );
 
     final now = DateTime.now().toUtc();
@@ -532,7 +532,7 @@ class VaultRepository {
     final kek = await VaultCrypto.deriveKek(
       masterPassword,
       header.kdfParams,
-      useIsolate: !kIsWeb,
+      useIsolate: true,
     );
     final Uint8List dek;
     try {
@@ -605,7 +605,7 @@ class VaultRepository {
       envelope,
       masterPassword: masterPassword,
       dek: dek,
-      useIsolate: !kIsWeb,
+      useIsolate: true,
     );
 
     final dir = await _vaultsDir();
@@ -776,7 +776,7 @@ class VaultRepository {
   Future<bool> verifyMasterPassword(
     UnlockedVault vault,
     String masterPassword, {
-    bool useIsolate = !kIsWeb,
+    bool useIsolate = true,
   }) async {
     final kek = await VaultCrypto.deriveKek(
       masterPassword,
@@ -809,7 +809,7 @@ class VaultRepository {
     final kek = await VaultCrypto.deriveKek(
       currentPassword,
       vault.header.kdfParams,
-      useIsolate: !kIsWeb,
+      useIsolate: true,
     );
     try {
       final unwrapped = await VaultCrypto.unwrapDek(
@@ -828,7 +828,7 @@ class VaultRepository {
       currentHeader: vault.header,
       dek: vault.dek,
       newMasterPassword: newPassword,
-      useIsolate: !kIsWeb,
+      useIsolate: true,
     );
 
     final updated = vault.copyWith(header: newHeader);
@@ -881,7 +881,7 @@ class VaultRepository {
     final kek = await VaultCrypto.deriveKek(
       pin,
       kdfParams,
-      useIsolate: !kIsWeb,
+      useIsolate: true,
     );
     try {
       final wrapped = await VaultCrypto.wrapDek(
@@ -934,7 +934,7 @@ class VaultRepository {
       final kek = await VaultCrypto.deriveKek(
         pin,
         envelope.kdfParams,
-        useIsolate: !kIsWeb,
+        useIsolate: true,
       );
       final Uint8List dek;
       try {
@@ -990,7 +990,7 @@ class VaultRepository {
     final result = await VaultCrypto.decryptVaultContainer(
       envelopeJson,
       masterPassword: masterPassword,
-      useIsolate: !kIsWeb,
+      useIsolate: true,
     );
 
     return _persistImportedVault(
@@ -1070,7 +1070,7 @@ class VaultRepository {
         currentHeader: newHeader,
         dek: dek,
         newMasterPassword: masterPassword,
-        useIsolate: !kIsWeb,
+        useIsolate: true,
       );
 
       final remappedItems = <VaultItem>[];

@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
@@ -10,13 +9,11 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../core/crypto/vault_crypto.dart';
 import '../../core/import_export/backup_service.dart';
+import '../../core/platform/platform_bridge.dart';
 import '../../core/storage/vault_repository.dart';
 import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
 import 'english_ime_guard.dart';
-
-bool get _isDesktop =>
-    !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
 
 const int _maxImportBytes = 50 * 1024 * 1024;
 
@@ -418,7 +415,7 @@ Future<void> showExportVaultFlow(
       );
   }
 
-  if (_isDesktop) {
+  if (PlatformBridge.isDesktop) {
     final savePath = await FilePicker.platform.saveFile(
       dialogTitle: chosenFormat.isEncrypted
           ? l10n.exportDialogTitleEncrypted(chosenFormat.label)
@@ -500,8 +497,8 @@ Future<void> showImportPasswordFileFlow(
 
   final picked = await FilePicker.platform.pickFiles(
     dialogTitle: l10n.importPickTitle,
-    type: _isDesktop ? FileType.custom : FileType.any,
-    allowedExtensions: _isDesktop ? ['csv', 'json', 'txt', 'tsv'] : null,
+    type: PlatformBridge.isDesktop ? FileType.custom : FileType.any,
+    allowedExtensions: PlatformBridge.isDesktop ? ['csv', 'json', 'txt', 'tsv'] : null,
   );
   if (picked == null || picked.files.single.path == null || !context.mounted) {
     return;

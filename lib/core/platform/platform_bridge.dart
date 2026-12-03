@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../ipc/browser_ipc_protocol.dart';
@@ -80,16 +79,16 @@ class PlatformBridge {
   static const _windowsChannel =
       MethodChannel('com.vaultpass.app/windows_native');
 
-  static bool get isAndroid => !kIsWeb && Platform.isAndroid;
+  static bool get isAndroid => Platform.isAndroid;
 
-  static bool get isWindows => !kIsWeb && Platform.isWindows;
+  static bool get isWindows => Platform.isWindows;
 
-  static bool get isIOS => !kIsWeb && Platform.isIOS;
+  static bool get isIOS => Platform.isIOS;
 
-  static bool get isMacOS => !kIsWeb && Platform.isMacOS;
+  static bool get isMacOS => Platform.isMacOS;
 
   static bool get isDesktop =>
-      !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
+      Platform.isWindows || Platform.isMacOS || Platform.isLinux;
 
   static bool get isLaunchAtStartupSupported => isWindows;
 

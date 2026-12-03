@@ -406,15 +406,6 @@ class WebDavSyncService {
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw WebDavSyncException('WebDAV 连接异常: HTTP ${response.statusCode}');
     }
-    // Verify XML response is readable when present
-    final bodyText = _decodeUtf8Body(response).trim();
-    if (bodyText.isNotEmpty && bodyText.startsWith('<')) {
-      try {
-        XmlDocument.parse(bodyText);
-      } catch (_) {
-        // Some servers return HTML or minimal DAV XML; status 2xx/207 is still valid.
-      }
-    }
   }
 
   Future<void> ensureRemoteFolder(WebDavConfig config) async {
@@ -606,7 +597,7 @@ class WebDavSyncService {
     required WebDavConfig config,
     required String vaultId,
     required String masterPassword,
-    bool useIsolate = !kIsWeb,
+    bool useIsolate = true,
   }) async {
     config.validate();
     final cleanId = vaultId

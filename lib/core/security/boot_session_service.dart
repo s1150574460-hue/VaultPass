@@ -1,7 +1,6 @@
 import 'dart:ffi';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../platform/platform_bridge.dart';
@@ -102,7 +101,6 @@ class BootSessionService {
     if (_bootIdProvider != null) {
       return _bootIdProvider();
     }
-    if (kIsWeb) return null;
 
     try {
       if (Platform.isWindows) {

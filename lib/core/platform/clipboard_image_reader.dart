@@ -1,7 +1,6 @@
 import 'dart:ffi';
 import 'dart:io';
-
-import 'package:flutter/foundation.dart';
+import 'dart:typed_data';
 
 typedef _OpenClipboardNative = Int32 Function(IntPtr hWndNewOwner);
 typedef _OpenClipboardDart = int Function(int hWndNewOwner);
@@ -27,7 +26,7 @@ class ClipboardImageReader {
   static const int _biBitfields = 3;
 
   static Future<Uint8List?> readImageBytes() async {
-    if (kIsWeb || !Platform.isWindows) return null;
+    if (!Platform.isWindows) return null;
 
     try {
       final user32 = DynamicLibrary.open('user32.dll');

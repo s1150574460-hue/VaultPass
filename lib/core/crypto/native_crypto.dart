@@ -1,8 +1,7 @@
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
-
-import 'package:flutter/foundation.dart';
+import 'dart:typed_data';
 
 typedef _AbiVersionNative = Uint32 Function();
 typedef _AbiVersionDart = int Function();
@@ -158,7 +157,6 @@ class NativeCrypto {
   static bool get isAvailable => _bindings != null;
 
   static _NativeBindings? _loadBindings() {
-    if (kIsWeb) return null;
     final DynamicLibrary? lib = _openPlatformLibrary();
     if (lib == null) return null;
 

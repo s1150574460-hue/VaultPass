@@ -1,8 +1,6 @@
 import 'dart:ffi';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
-
 typedef _GetLastInputInfoNative = Int32 Function(Pointer<Uint32> plii);
 typedef _GetLastInputInfoDart = int Function(Pointer<Uint32> plii);
 typedef _GetTickCountNative = Uint32 Function();
@@ -15,9 +13,9 @@ class WindowsIdleMonitor {
   static const int _gmemFixedZero = 0x0040; // GPTR
 
   static final DynamicLibrary? _user32 =
-      (!kIsWeb && Platform.isWindows) ? DynamicLibrary.open('user32.dll') : null;
+      Platform.isWindows ? DynamicLibrary.open('user32.dll') : null;
   static final DynamicLibrary? _kernel32 =
-      (!kIsWeb && Platform.isWindows) ? DynamicLibrary.open('kernel32.dll') : null;
+      Platform.isWindows ? DynamicLibrary.open('kernel32.dll') : null;
 
   static final _GetLastInputInfoDart _getLastInputInfo =
       _user32!.lookupFunction<_GetLastInputInfoNative, _GetLastInputInfoDart>(
@@ -36,7 +34,7 @@ class WindowsIdleMonitor {
   // allocating/freeing Win32 heap memory on every idle poll.
   static int? _cachedStructAddr;
 
-  static bool get isSupported => !kIsWeb && Platform.isWindows;
+  static bool get isSupported => Platform.isWindows;
 
   /// Returns OS-wide time elapsed since the last keyboard or mouse input event.
   /// Returns `null` on non-Windows platforms or if the Win32 query fails.

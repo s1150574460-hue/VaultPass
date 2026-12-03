@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -18,9 +17,9 @@ import 'category_icon.dart';
 enum _QrInputMethod { camera, clipboardImage, imageFile, pasteText }
 
 bool get _supportsLiveCamera =>
-    !kIsWeb && (Platform.isAndroid || Platform.isIOS || Platform.isMacOS);
+    Platform.isAndroid || Platform.isIOS || Platform.isMacOS;
 
-bool get _supportsClipboardImage => !kIsWeb && Platform.isWindows;
+bool get _supportsClipboardImage => Platform.isWindows;
 
 /// Lets the user scan a live QR code (mobile), decode a Windows clipboard
 /// screenshot, pick a QR image file, or paste an `otpauth://` / migration URI.
@@ -251,7 +250,6 @@ Future<void> importTotpPayloadFlow(
   final parsed = TotpService.parseImportPayload(rawPayload);
   if (parsed == null ||
       (parsed.configs.isEmpty && parsed.skippedHotpCount == 0)) {
-    if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(l10n.totpInvalidData)),
     );
@@ -259,7 +257,6 @@ Future<void> importTotpPayloadFlow(
   }
 
   if (parsed.configs.isEmpty && parsed.skippedHotpCount > 0) {
-    if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(l10n.totpHotpUnsupported)),
     );
@@ -382,7 +379,6 @@ Future<void> importTotpPayloadFlow(
         .toList()
       ..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
     if (candidates.isEmpty) {
-      if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(l10n.totpNoBindableItems)),
       );

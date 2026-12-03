@@ -1,8 +1,6 @@
 import 'dart:ffi';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
-
 typedef _OpenClipboardNative = Int32 Function(IntPtr hWndNewOwner);
 typedef _OpenClipboardDart = int Function(int hWndNewOwner);
 typedef _EmptyClipboardNative = Int32 Function();
@@ -44,9 +42,9 @@ class WindowsClipboard {
   static const String fmtCanUploadCloud = 'CanUploadToCloudClipboard';
 
   static final DynamicLibrary? _user32 =
-      (!kIsWeb && Platform.isWindows) ? DynamicLibrary.open('user32.dll') : null;
+      Platform.isWindows ? DynamicLibrary.open('user32.dll') : null;
   static final DynamicLibrary? _kernel32 =
-      (!kIsWeb && Platform.isWindows) ? DynamicLibrary.open('kernel32.dll') : null;
+      Platform.isWindows ? DynamicLibrary.open('kernel32.dll') : null;
 
   static final _OpenClipboardDart _openClipboard =
       _user32!.lookupFunction<_OpenClipboardNative, _OpenClipboardDart>(
@@ -96,7 +94,7 @@ class WindowsClipboard {
     'GlobalSize',
   );
 
-  static bool get isSupported => !kIsWeb && Platform.isWindows;
+  static bool get isSupported => Platform.isWindows;
 
   static Future<bool> _openClipboardWithRetry() async {
     for (var i = 0; i < 4; i++) {

@@ -1,8 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
-
 class BrowserRegistrationResult {
   const BrowserRegistrationResult({
     required this.success,
@@ -28,7 +26,7 @@ class BrowserExtensionRegistrar {
   static final RegExp chromeExtensionIdPattern = RegExp(r'^[a-p]{32}$');
 
   static String? resolveNmhExecutablePath() {
-    if (kIsWeb || !Platform.isWindows) return null;
+    if (!Platform.isWindows) return null;
     final sep = Platform.pathSeparator;
     final exeDir = File(Platform.resolvedExecutable).parent.path;
     final candidates = [
@@ -53,7 +51,7 @@ class BrowserExtensionRegistrar {
   }
 
   static Future<List<String>> readRegisteredChromeExtensionIds() async {
-    if (kIsWeb || !Platform.isWindows) return const [];
+    if (!Platform.isWindows) return const [];
     final sep = Platform.pathSeparator;
     final file = File('${_manifestDir().path}$sep$hostName.chrome.json');
     if (!await file.exists()) return const [];
@@ -86,7 +84,7 @@ class BrowserExtensionRegistrar {
   static Future<BrowserRegistrationResult> registerWindowsHosts({
     required List<String> chromeExtensionIds,
   }) async {
-    if (kIsWeb || !Platform.isWindows) {
+    if (!Platform.isWindows) {
       return const BrowserRegistrationResult(
         success: false,
         message: '仅 Windows 桌面端支持注册浏览器 Native Messaging Host',
