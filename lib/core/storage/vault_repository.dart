@@ -416,9 +416,14 @@ class VaultRepository {
     return '$dbPath.vph';
   }
 
-  bool _usesSqlcipher(VaultSummary summary) =>
-      summary.storageEngine == 'sqlcipher' ||
-      summary.filePath.toLowerCase().endsWith('.db');
+  void _ensureSqlcipherSummary(VaultSummary summary) {
+    if (summary.storageEngine != 'sqlcipher' &&
+        !summary.filePath.toLowerCase().endsWith('.db')) {
+      throw VaultDecryptionException(
+        '不再支持 v1.x 本地 .vpx 存储格式，请通过导入加密备份迁移至 v2.0+',
+      );
+    }
+  }
 
   Future<void> _writeHeaderFile(File headerFile, VaultHeader header) async {
     final payload = {
@@ -635,10 +640,8 @@ class VaultRepository {
     VaultSummary summary,
     String masterPassword,
   ) async {
-    if (_usesSqlcipher(summary)) {
-      return _unlockSqlcipherWithPassword(summary, masterPassword);
-    }
-    return _unlockAndMigrateLegacyVpx(summary, masterPassword: masterPassword);
+    _ensureSqlcipherSummary(summary);
+    return _unlockSqlcipherWithPassword(summary, masterPassword);
   }
 
   Future<UnlockedVault> unlockWithBiometric(VaultSummary summary) async {
@@ -653,15 +656,13 @@ class VaultRepository {
     VaultSummary summary,
     Uint8List dek,
   ) async {
-    if (_usesSqlcipher(summary)) {
-      return _unlockSqlcipherWithDek(summary, dek);
-    }
     try {
-      return await _unlockAndMigrateLegacyVpx(summary, dek: dek);
+      _ensureSqlcipherSummary(summary);
     } catch (_) {
       VaultCrypto.zeroize(dek);
       rethrow;
     }
+    return _unlockSqlcipherWithDek(summary, dek);
   }
 
   Future<UnlockedVault> _unlockSqlcipherWithPassword(
@@ -738,72 +739,8 @@ class VaultRepository {
     }
   }
 
-  Future<UnlockedVault> _unlockAndMigrateLegacyVpx(
-    VaultSummary summary, {
-    String? masterPassword,
-    Uint8List? dek,
-  }) async {
-    final legacyFile = File(summary.filePath);
-    if (!await legacyFile.exists()) {
-      throw VaultDecryptionException('保险库文件不存在');
-    }
-    final envelope = await legacyFile.readAsString();
-    final result = await VaultCrypto.decryptVaultContainer(
-      envelope,
-      masterPassword: masterPassword,
-      dek: dek,
-      useIsolate: true,
-    );
-
-    final dir = await _vaultsDir();
-    final dbPath = _dbPathForVault(dir, summary.id);
-    final headerPath = _headerFilePathFromDbPath(dbPath);
-    final aadHash =
-        await SqlcipherVaultStore.computeHeaderAadSha256(result.header);
-
-    closeVaultStore(summary.id);
-    final store = SqlcipherVaultStore.open(dbPath: dbPath, dek: result.dek);
-    try {
-      final migratedData = result.data.copyWith(
-        schemaVersion: SqlcipherVaultStore.currentSchemaVersion,
-      );
-      store.replaceAllItems(migratedData, headerAadSha256: aadHash);
-      final verify = store.loadVaultData(vaultId: result.header.vaultId);
-      if (verify.items.length != result.data.items.length) {
-        throw StateError('SQLCipher 迁移条目数量校验失败');
-      }
-      await _writeHeaderFile(File(headerPath), result.header);
-
-      final updatedSummary = summary.copyWith(
-        filePath: dbPath,
-        storageEngine: 'sqlcipher',
-      );
-      await updateSummary(updatedSummary);
-
-      final migratedBak = File('${legacyFile.path}.migrated.bak');
-      if (await legacyFile.exists() && legacyFile.path != dbPath) {
-        if (await migratedBak.exists()) {
-          await migratedBak.delete();
-        }
-        await legacyFile.rename(migratedBak.path);
-      }
-
-      _openStores[summary.id] = store;
-      return UnlockedVault(
-        summary: updatedSummary,
-        header: result.header,
-        data: migratedData,
-        dek: result.dek,
-      );
-    } catch (_) {
-      store.close();
-      VaultCrypto.zeroize(result.dek);
-      rethrow;
-    }
-  }
-
-  SqlcipherVaultStore? _getOrOpenStore(UnlockedVault vault) {
-    if (!_usesSqlcipher(vault.summary)) return null;
+  SqlcipherVaultStore _getOrOpenStore(UnlockedVault vault) {
+    _ensureSqlcipherSummary(vault.summary);
     final existing = _openStores[vault.summary.id];
     if (existing != null && !existing.isClosed) return existing;
     final opened = SqlcipherVaultStore.open(
@@ -816,10 +753,6 @@ class VaultRepository {
 
   Future<void> saveItem(UnlockedVault vault, VaultItem item) async {
     final store = _getOrOpenStore(vault);
-    if (store == null) {
-      await saveUnlockedVault(vault);
-      return;
-    }
     store.upsertItem(item, vault.data.updatedAt);
   }
 
@@ -828,10 +761,6 @@ class VaultRepository {
     List<VaultItem> items,
   ) async {
     final store = _getOrOpenStore(vault);
-    if (store == null) {
-      await saveUnlockedVault(vault);
-      return;
-    }
     store.upsertItemsBatch(items, vault.data.updatedAt);
   }
 
@@ -840,10 +769,6 @@ class VaultRepository {
     String itemId,
   ) async {
     final store = _getOrOpenStore(vault);
-    if (store == null) {
-      await saveUnlockedVault(vault);
-      return;
-    }
     store.deleteItemPermanently(itemId, vault.data.updatedAt);
   }
 
@@ -852,10 +777,6 @@ class VaultRepository {
     List<String> itemIds,
   ) async {
     final store = _getOrOpenStore(vault);
-    if (store == null) {
-      await saveUnlockedVault(vault);
-      return;
-    }
     store.deleteItemsPermanently(itemIds, vault.data.updatedAt);
   }
 
@@ -879,39 +800,26 @@ class VaultRepository {
 
   Future<void> saveUnlockedVault(UnlockedVault vault) async {
     final store = _getOrOpenStore(vault);
-    if (store != null) {
-      final updatedHeader =
-          vault.header.copyWith(updatedAt: DateTime.now().toUtc());
-      final aadHash =
-          await SqlcipherVaultStore.computeHeaderAadSha256(updatedHeader);
-      store.replaceAllItems(vault.data, headerAadSha256: aadHash);
-      await _writeHeaderFile(
-        File(_headerFilePathFromDbPath(vault.summary.filePath)),
-        updatedHeader,
-      );
-      return;
-    }
-    final envelope = await VaultCrypto.encryptVaultContainer(
-      data: vault.data,
-      header: vault.header,
-      dek: vault.dek,
+    final updatedHeader =
+        vault.header.copyWith(updatedAt: DateTime.now().toUtc());
+    final aadHash =
+        await SqlcipherVaultStore.computeHeaderAadSha256(updatedHeader);
+    store.replaceAllItems(vault.data, headerAadSha256: aadHash);
+    await _writeHeaderFile(
+      File(_headerFilePathFromDbPath(vault.summary.filePath)),
+      updatedHeader,
     );
-    await _atomicWriteString(File(vault.summary.filePath), envelope);
   }
 
   Future<void> _saveHeaderOnly(UnlockedVault vault, VaultHeader newHeader) async {
     final store = _getOrOpenStore(vault);
-    if (store != null) {
-      final aadHash =
-          await SqlcipherVaultStore.computeHeaderAadSha256(newHeader);
-      store.storeHeaderAadHash(aadHash);
-      await _writeHeaderFile(
-        File(_headerFilePathFromDbPath(vault.summary.filePath)),
-        newHeader,
-      );
-      return;
-    }
-    await saveUnlockedVault(vault.copyWith(header: newHeader));
+    final aadHash =
+        await SqlcipherVaultStore.computeHeaderAadSha256(newHeader);
+    store.storeHeaderAadHash(aadHash);
+    await _writeHeaderFile(
+      File(_headerFilePathFromDbPath(vault.summary.filePath)),
+      newHeader,
+    );
   }
 
   Future<void> updateSummary(VaultSummary updated) async {

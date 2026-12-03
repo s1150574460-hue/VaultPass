@@ -76,21 +76,6 @@ enum _FieldRole {
   custom,
 }
 
-/// Backward-compatible wrapper preserving [BackupCsvService] API.
-class BackupCsvService {
-  static String exportToCsv(List<VaultItem> items) =>
-      VaultImportExportService.exportToCsv(items);
-
-  static List<VaultItem> importFromCsv(
-    String csvContent, {
-    required String vaultId,
-  }) =>
-      VaultImportExportService.importFromCsv(
-        csvContent,
-        vaultId: vaultId,
-      ).items;
-}
-
 /// Multi-format import & export service supporting CSV (Tabular & Enpass KV),
 /// JSON (VaultPass / Enpass / Bitwarden / Generic), and structured/delimited TXT.
 class VaultImportExportService {

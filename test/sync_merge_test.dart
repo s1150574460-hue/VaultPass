@@ -105,8 +105,9 @@ void main() {
         ),
       ];
 
-      final csvText = BackupCsvService.exportToCsv(original);
-      final restored = BackupCsvService.importFromCsv(csvText, vaultId: 'v');
+      final csvText = VaultImportExportService.exportToCsv(original);
+      final restored =
+          VaultImportExportService.importFromCsv(csvText, vaultId: 'v').items;
 
       expect(restored.length, 1);
       expect(restored.first.title, 'Example');

@@ -225,7 +225,7 @@ void main() {
     });
 
     test(
-        'losslessly auto-migrates legacy .vpx container to SQLCipher + .vph on unlock and re-exports .vpx',
+        'rejects legacy local .vpx storage engine while importing/re-exporting v2 .vpx encrypted backups cleanly',
         () async {
       final tmp = await Directory.systemTemp.createTemp('vp_migrate_');
       final repo = VaultRepository(
@@ -240,19 +240,19 @@ void main() {
         const vaultId = 'legacy-vault-001';
         final keys = await VaultCrypto.createNewVaultKeys(
           vaultId: vaultId,
-          vaultName: 'Legacy Vault',
+          vaultName: 'Backup Vault',
           masterPassword: 'LegacyPwd#2026',
           useIsolate: false,
           memoryKiB: 4096,
           iterations: 1,
         );
         final now = DateTime.utc(2026, 11, 20, 8, 30);
-        final legacyItems = [
+        final backupItems = [
           VaultItem(
             id: 'leg-1',
             vaultId: vaultId,
             category: ItemCategory.login,
-            title: 'Legacy Entry',
+            title: 'Backup Entry',
             fields: const [
               ItemField(
                 id: 'password',
@@ -266,13 +266,13 @@ void main() {
             updatedAt: now,
           ),
         ];
-        final legacyData = VaultData(
+        final backupData = VaultData(
           vaultId: vaultId,
-          items: legacyItems,
+          items: backupItems,
           updatedAt: now,
         );
         final vpxEnvelope = await VaultCrypto.encryptVaultContainer(
-          data: legacyData,
+          data: backupData,
           header: keys.header,
           dek: keys.dek,
         );
@@ -288,29 +288,33 @@ void main() {
           storageEngine: 'vpx',
           createdAt: now,
         );
-        await File(
-          '${vaultsDir.path}${Platform.pathSeparator}vaults_index.json',
-        ).writeAsString(jsonEncode([legacySummary.toJson()]));
+        await expectLater(
+          () => repo.unlockWithPassword(legacySummary, 'LegacyPwd#2026'),
+          throwsA(isA<VaultDecryptionException>()),
+        );
 
-        // Unlock triggers lossless migration
-        final unlocked =
-            await repo.unlockWithPassword(legacySummary, 'LegacyPwd#2026');
-        expect(unlocked.summary.storageEngine, 'sqlcipher');
-        expect(unlocked.summary.filePath.endsWith('.db'), isTrue);
-        expect(unlocked.data.items.length, 1);
-        expect(unlocked.data.items.single.primaryPassword, 'LegacySecret!888');
-        expect(await File('${vpxFile.path}.migrated.bak').exists(), isTrue);
+        // v2 .vpx encrypted backup import creates a SQLCipher + .vph vault cleanly.
+        final imported = await repo.importEncryptedBackup(
+          envelopeJson: vpxEnvelope,
+          masterPassword: 'LegacyPwd#2026',
+          overrideName: 'Imported Backup',
+        );
+        expect(imported.summary.storageEngine, 'sqlcipher');
+        expect(imported.summary.filePath.endsWith('.db'), isTrue);
+        expect(imported.summary.name, 'Imported Backup');
+        expect(imported.data.items.length, 1);
+        expect(imported.data.items.single.primaryPassword, 'LegacySecret!888');
 
         // Listed summary points to SQLCipher now
         final listed = await repo.listVaults();
         expect(listed.single.storageEngine, 'sqlcipher');
-        expect(listed.single.filePath, unlocked.summary.filePath);
+        expect(listed.single.filePath, imported.summary.filePath);
 
-        // Re-export valid .vpx snapshot from migrated vault
+        // Re-export valid .vpx snapshot from imported vault
         final reExported = await VaultCrypto.encryptVaultContainer(
-          data: unlocked.data,
-          header: unlocked.header,
-          dek: unlocked.dek,
+          data: imported.data,
+          header: imported.header,
+          dek: imported.dek,
         );
         final roundTrip = await VaultCrypto.decryptVaultContainer(
           reExported,
@@ -321,7 +325,7 @@ void main() {
         expect(roundTrip.data.items.single.primaryPassword, 'LegacySecret!888');
 
         VaultCrypto.zeroize(keys.dek);
-        VaultCrypto.zeroize(unlocked.dek);
+        VaultCrypto.zeroize(imported.dek);
         VaultCrypto.zeroize(roundTrip.dek);
       } finally {
         repo.closeAllStores();

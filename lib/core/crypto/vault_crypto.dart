@@ -150,7 +150,7 @@ class VaultHeader {
   static const int currentFormatVersion = 2;
 
   const VaultHeader({
-    this.formatVersion = 1,
+    this.formatVersion = currentFormatVersion,
     required this.vaultId,
     required this.vaultName,
     required this.kdfParams,
@@ -165,12 +165,11 @@ class VaultHeader {
   final EncryptedBlob wrappedDek;
   final DateTime updatedAt;
 
-  /// Canonical AAD bytes binding header metadata to encrypted payload.
-  /// Version 1 preserves legacy `vpx:1:$vaultId` compatibility;
-  /// Version 2 binds KDF parameters and wrappedDek to prevent header tampering.
+  /// Canonical AAD bytes binding header metadata, KDF parameters, and wrappedDek
+  /// to encrypted payloads (v2.0+ only).
   Uint8List toAadBytes() {
-    if (formatVersion <= 1) {
-      return Uint8List.fromList(utf8.encode('vpx:$formatVersion:$vaultId'));
+    if (formatVersion < currentFormatVersion) {
+      throw VaultDecryptionException('不支持旧版 v1 保险库容器格式，请使用 v2.0+ 格式');
     }
     return Uint8List.fromList(
       utf8.encode(
@@ -218,7 +217,6 @@ class VaultHeader {
     final wrappedRaw = json['wrappedDek'];
     final updatedAtRaw = json['updatedAt'];
     if (formatVersion is! int ||
-        formatVersion < 1 ||
         vaultId is! String ||
         vaultId.isEmpty ||
         vaultName is! String ||
@@ -228,6 +226,9 @@ class VaultHeader {
         updatedAtRaw is! String ||
         updatedAtRaw.isEmpty) {
       throw VaultDecryptionException('保险库头部字段缺失或类型无效');
+    }
+    if (formatVersion < currentFormatVersion) {
+      throw VaultDecryptionException('不支持旧版 v1 保险库容器格式，请使用 v2.0+ 格式');
     }
     final parsedUpdatedAt = DateTime.tryParse(updatedAtRaw)?.toUtc();
     if (parsedUpdatedAt == null) {
@@ -523,8 +524,8 @@ class VaultCrypto {
     required int formatVersion,
     KdfParams? kdfParams,
   }) {
-    if (formatVersion <= 1) {
-      return Uint8List.fromList(utf8.encode('dek:$vaultId'));
+    if (formatVersion < VaultHeader.currentFormatVersion) {
+      throw VaultDecryptionException('不支持旧版 v1 密钥封装格式');
     }
     if (kdfParams == null) {
       throw VaultDecryptionException('缺少 KDF 参数，无法校验 v2 密钥封装');
@@ -540,7 +541,7 @@ class VaultCrypto {
     Uint8List dek,
     Uint8List kek, {
     required String vaultId,
-    int formatVersion = 1,
+    int formatVersion = VaultHeader.currentFormatVersion,
     KdfParams? kdfParams,
   }) {
     return encryptAesGcm(
@@ -558,7 +559,7 @@ class VaultCrypto {
     EncryptedBlob wrappedDek,
     Uint8List kek, {
     required String vaultId,
-    int formatVersion = 1,
+    int formatVersion = VaultHeader.currentFormatVersion,
     KdfParams? kdfParams,
   }) {
     return decryptAesGcm(

@@ -284,7 +284,7 @@ void main() {
       );
     });
 
-    test('preserves legacy formatVersion 1 compatibility and upgrades to v2 on password rotation',
+    test('rejects legacy formatVersion 1 headers/containers and preserves v2 password rotation',
         () async {
       final kdfParams = VaultCrypto.createDefaultKdfParams(
         memoryKiB: 4096,
@@ -296,63 +296,57 @@ void main() {
         useIsolate: false,
       );
       final dek = VaultCrypto.generateRandomBytes(32);
-      final wrappedDek = await VaultCrypto.wrapDek(
-        dek,
-        kek,
-        vaultId: 'v-legacy-1',
-        formatVersion: 1,
-      );
-      VaultCrypto.zeroize(kek);
 
-      final v1Header = VaultHeader(
-        formatVersion: 1,
-        vaultId: 'v-legacy-1',
-        vaultName: 'Legacy Vault',
-        kdfParams: kdfParams,
-        wrappedDek: wrappedDek,
-        updatedAt: DateTime.utc(2026, 1, 1),
-      );
-      final data = VaultData(
-        vaultId: 'v-legacy-1',
-        items: const [],
-        updatedAt: DateTime.utc(2026, 1, 1),
-      );
-      final v1Envelope = await VaultCrypto.encryptVaultContainer(
-        data: data,
-        header: v1Header,
-        dek: dek,
+      // v1 key wrapping and AAD must be rejected under v2.0+ policy.
+      await expectLater(
+        () => VaultCrypto.wrapDek(
+          dek,
+          kek,
+          vaultId: 'v-legacy-1',
+          formatVersion: 1,
+          kdfParams: kdfParams,
+        ),
+        throwsA(isA<VaultDecryptionException>()),
       );
 
-      final decryptedV1 = await VaultCrypto.decryptVaultContainer(
-        v1Envelope,
+      final v2Keys = await VaultCrypto.createNewVaultKeys(
+        vaultId: 'v-modern-2',
+        vaultName: 'Modern Vault',
         masterPassword: 'LegacyPwd#1',
         useIsolate: false,
+        memoryKiB: 4096,
+        iterations: 1,
       );
-      expect(decryptedV1.header.formatVersion, 1);
 
-      // Normal re-encryption keeps v1 for sync compatibility
-      final savedV1Envelope = await VaultCrypto.encryptVaultContainer(
-        data: decryptedV1.data,
-        header: decryptedV1.header,
-        dek: decryptedV1.dek,
+      final forcedV1Header = v2Keys.header.copyWith(formatVersion: 1);
+      expect(
+        () => forcedV1Header.toAadBytes(),
+        throwsA(isA<VaultDecryptionException>()),
       );
-      final savedV1Decoded =
-          jsonDecode(savedV1Envelope) as Map<String, dynamic>;
-      expect((savedV1Decoded['header'] as Map<String, dynamic>)['formatVersion'], 1);
+      final forcedV1Json = v2Keys.header.toJson()..['formatVersion'] = 1;
+      expect(
+        () => VaultHeader.fromJson(forcedV1Json),
+        throwsA(isA<VaultDecryptionException>()),
+      );
 
-      // Password rotation upgrades v1 -> v2
-      final upgradedHeader = await VaultCrypto.rewrapHeaderWithNewPassword(
-        currentHeader: decryptedV1.header,
-        dek: decryptedV1.dek,
+      // Password rotation keeps formatVersion == 2 and decrypts cleanly.
+      final rotatedHeader = await VaultCrypto.rewrapHeaderWithNewPassword(
+        currentHeader: v2Keys.header,
+        dek: v2Keys.dek,
         newMasterPassword: 'NewPwd#2026',
         useIsolate: false,
       );
-      expect(upgradedHeader.formatVersion, VaultHeader.currentFormatVersion);
+      expect(rotatedHeader.formatVersion, VaultHeader.currentFormatVersion);
 
+      final data = VaultData(
+        vaultId: 'v-modern-2',
+        items: const [],
+        updatedAt: DateTime.utc(2026, 1, 1),
+      );
       final v2Envelope = await VaultCrypto.encryptVaultContainer(
-        data: decryptedV1.data,
-        header: upgradedHeader,
-        dek: decryptedV1.dek,
+        data: data,
+        header: rotatedHeader,
+        dek: v2Keys.dek,
       );
       final decryptedV2 = await VaultCrypto.decryptVaultContainer(
         v2Envelope,
@@ -360,12 +354,14 @@ void main() {
         useIsolate: false,
       );
       expect(decryptedV2.header.formatVersion, 2);
+
+      VaultCrypto.zeroize(kek);
       VaultCrypto.zeroize(dek);
-      VaultCrypto.zeroize(decryptedV1.dek);
+      VaultCrypto.zeroize(v2Keys.dek);
       VaultCrypto.zeroize(decryptedV2.dek);
     });
 
-    test('Rust native crypto engine matches pure Dart byte-for-byte across KDF and .vpx v1/v2 containers',
+    test('Rust native crypto engine matches pure Dart byte-for-byte across KDF and .vpx v2 containers',
         () async {
       if (!Platform.isWindows) return;
       expect(VaultCrypto.isNativeCryptoActive, isTrue);

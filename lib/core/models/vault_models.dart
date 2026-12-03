@@ -522,7 +522,7 @@ class VaultSummary {
     this.iconName = 'shield',
     this.colorValue = 0xFF2563EB,
     required this.filePath,
-    this.storageEngine = 'vpx',
+    this.storageEngine = 'sqlcipher',
     this.biometricEnabled = false,
     this.pinEnabled = false,
     this.webDavEnabled = false,
@@ -535,7 +535,7 @@ class VaultSummary {
   final String iconName;
   final int colorValue;
   final String filePath;
-  final String storageEngine; // 'sqlcipher' or legacy 'vpx'
+  final String storageEngine; // 'sqlcipher' (v2.0+)
   final bool biometricEnabled;
   final bool pinEnabled;
   final bool webDavEnabled;
@@ -617,8 +617,7 @@ class VaultSummary {
       iconName: json['iconName'] as String? ?? 'shield',
       colorValue: json['colorValue'] as int? ?? 0xFF2563EB,
       filePath: filePath,
-      storageEngine: explicitEngine ??
-          (filePath.toLowerCase().endsWith('.db') ? 'sqlcipher' : 'vpx'),
+      storageEngine: explicitEngine ?? 'sqlcipher',
       biometricEnabled: json['biometricEnabled'] as bool? ?? false,
       pinEnabled: json['pinEnabled'] as bool? ?? false,
       webDavEnabled: json['webDavEnabled'] as bool? ?? false,
