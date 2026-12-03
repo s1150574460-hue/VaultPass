@@ -114,17 +114,10 @@ object HardwareKeystoreManager {
     }
 
     fun deleteKey(vaultId: String) {
-        val alias = try {
-            safeAlias(vaultId)
-        } catch (_: Exception) {
-            return
-        }
-        try {
-            val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-            if (ks.containsAlias(alias)) {
-                ks.deleteEntry(alias)
-            }
-        } catch (_: Exception) {
+        val alias = safeAlias(vaultId)
+        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        if (ks.containsAlias(alias)) {
+            ks.deleteEntry(alias)
         }
     }
 

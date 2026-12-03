@@ -7,6 +7,7 @@ import android.graphics.drawable.Icon
 import android.os.Build
 import android.service.autofill.FillRequest
 import android.service.autofill.InlinePresentation
+import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.autofill.inline.UiVersions
 import androidx.autofill.inline.v1.InlineSuggestionUi
@@ -54,7 +55,8 @@ object InlineSuggestionHelper {
                 contentBuilder.setSubtitle(subtitle)
             }
             InlinePresentation(contentBuilder.build().slice, spec, pinned)
-        } catch (_: Throwable) {
+        } catch (e: Exception) {
+            Log.w("VaultPassAutofill", "InlinePresentation build failed: ${e.javaClass.simpleName}")
             null
         }
     }

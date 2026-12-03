@@ -63,6 +63,12 @@ class AutofillTotpBridgeActivity : Activity() {
                         "已填充凭据并复制 2FA 验证码（30 秒后清除）",
                         Toast.LENGTH_SHORT,
                     ).show()
+                } else {
+                    Toast.makeText(
+                        applicationContext,
+                        "已填充凭据，但 2FA 验证码生成失败，请检查 TOTP 配置",
+                        Toast.LENGTH_SHORT,
+                    ).show()
                 }
             }
             val reply = Intent().putExtra(

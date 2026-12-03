@@ -1,6 +1,7 @@
 package com.vaultpass.app
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -118,8 +119,16 @@ class MainActivity : FlutterFragmentActivity() {
                     val intent = Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).apply {
                         data = Uri.parse("package:$packageName")
                     }
-                    startActivity(intent)
-                    result.success(null)
+                    try {
+                        startActivity(intent)
+                        result.success(true)
+                    } catch (e: ActivityNotFoundException) {
+                        result.error(
+                            "UNAVAILABLE",
+                            e.message ?: "当前系统不支持自动填充设置页面",
+                            null,
+                        )
+                    }
                 }
 
                 "updateAutofillCache" -> {
@@ -304,8 +313,16 @@ class MainActivity : FlutterFragmentActivity() {
 
                 "deleteHardwareKey" -> {
                     val vaultId = call.argument<String>("vaultId") ?: ""
-                    HardwareKeystoreManager.deleteKey(vaultId)
-                    result.success(null)
+                    try {
+                        HardwareKeystoreManager.deleteKey(vaultId)
+                        result.success(null)
+                    } catch (e: Exception) {
+                        result.error(
+                            "DELETE_KEY_FAILED",
+                            e.message ?: "删除硬件密钥失败",
+                            null,
+                        )
+                    }
                 }
 
                 else -> result.notImplemented()

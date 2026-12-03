@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
+import android.util.Log
 import java.nio.ByteBuffer
 import java.util.Locale
 import javax.crypto.Mac
@@ -29,15 +30,29 @@ object TotpGenerator {
 
         if (trimmed.lowercase(Locale.ROOT).startsWith("otpauth://")) {
             val uri = Uri.parse(trimmed)
+            if (uri.host?.lowercase(Locale.ROOT) != "totp") {
+                return null
+            }
             val s = uri.getQueryParameter("secret") ?: return null
             secret = s
             algo = when ((uri.getQueryParameter("algorithm") ?: "SHA1").uppercase(Locale.ROOT)) {
+                "SHA1" -> "HmacSHA1"
                 "SHA256" -> "HmacSHA256"
                 "SHA512" -> "HmacSHA512"
-                else -> "HmacSHA1"
+                else -> return null
             }
-            digits = (uri.getQueryParameter("digits")?.toIntOrNull() ?: 6).coerceIn(6, 8)
-            period = (uri.getQueryParameter("period")?.toIntOrNull() ?: 30).coerceIn(15, 120)
+            val rawDigits = uri.getQueryParameter("digits")
+            if (rawDigits != null) {
+                val parsedDigits = rawDigits.toIntOrNull() ?: return null
+                if (parsedDigits !in 6..8) return null
+                digits = parsedDigits
+            }
+            val rawPeriod = uri.getQueryParameter("period")
+            if (rawPeriod != null) {
+                val parsedPeriod = rawPeriod.toIntOrNull() ?: return null
+                if (parsedPeriod <= 0) return null
+                period = parsedPeriod
+            }
         }
 
         val keyBytes = decodeBase32(secret) ?: return null
@@ -57,7 +72,8 @@ object TotpGenerator {
             var mod = 1
             repeat(digits) { mod *= 10 }
             (binary % mod).toString().padStart(digits, '0')
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w("VaultPassTotp", "TOTP generation failed: ${e.javaClass.simpleName}")
             null
         } finally {
             keyBytes.fill(0)
