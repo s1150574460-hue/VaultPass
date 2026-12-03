@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cwchar>
 #include <vector>
 
 namespace VaultPassTpmKeystore {
@@ -151,10 +152,14 @@ SECURITY_STATUS SealWithProvider(LPCWSTR provider_name,
   if (st != ERROR_SUCCESS) return st;
 
   DWORD export_policy = 0;
-  // Non-fatal on providers (such as TPM) where export policy is inherently locked.
-  ::NCryptSetProperty(key.handle, NCRYPT_EXPORT_POLICY_PROPERTY,
-                      reinterpret_cast<PBYTE>(&export_policy),
-                      sizeof(export_policy), 0);
+  st = ::NCryptSetProperty(key.handle, NCRYPT_EXPORT_POLICY_PROPERTY,
+                           reinterpret_cast<PBYTE>(&export_policy),
+                           sizeof(export_policy), 0);
+  const bool is_tpm_provider =
+      (::wcscmp(provider_name, MS_PLATFORM_CRYPTO_PROVIDER) == 0);
+  if (st != ERROR_SUCCESS && !(is_tpm_provider && st == NTE_NOT_SUPPORTED)) {
+    return st;
+  }
 
   st = ::NCryptFinalizeKey(key.handle, 0);
   if (st != ERROR_SUCCESS) return st;
@@ -284,17 +289,31 @@ SealResult SealDek(const std::string& vault_id, const std::string& dek_base64) {
   const std::wstring key_name = BuildKeyName(vault_id);
   std::vector<uint8_t> cipher_bytes;
 
-  SECURITY_STATUS st = SealWithProvider(
-      MS_PLATFORM_CRYPTO_PROVIDER, key_name, &dek_secret.bytes, &cipher_bytes);
-  if (st == ERROR_SUCCESS) {
-    res.ok = true;
-    res.backing = "tpm_cng";
-    res.wrapped_base64 = Base64Encode(cipher_bytes.data(), cipher_bytes.size());
+  ScopedProv tpm_probe;
+  const SECURITY_STATUS tpm_open_st = ::NCryptOpenStorageProvider(
+      &tpm_probe.handle, MS_PLATFORM_CRYPTO_PROVIDER, 0);
+  if (tpm_open_st == ERROR_SUCCESS) {
+    const SECURITY_STATUS st = SealWithProvider(
+        MS_PLATFORM_CRYPTO_PROVIDER, key_name, &dek_secret.bytes,
+        &cipher_bytes);
+    if (st == ERROR_SUCCESS) {
+      res.ok = true;
+      res.backing = "tpm_cng";
+      res.wrapped_base64 =
+          Base64Encode(cipher_bytes.data(), cipher_bytes.size());
+      return res;
+    }
+    res.error_code = "TPM_SEAL_FAILED";
+    res.error_message = FormatNtStatus("Windows TPM CNG seal failed", st);
     return res;
   }
 
-  st = SealWithProvider(MS_KEY_STORAGE_PROVIDER, key_name, &dek_secret.bytes,
-                        &cipher_bytes);
+  ::OutputDebugStringA(
+      FormatNtStatus("VaultPass: TPM provider unavailable; using software CNG",
+                     tpm_open_st)
+          .c_str());
+  const SECURITY_STATUS st = SealWithProvider(
+      MS_KEY_STORAGE_PROVIDER, key_name, &dek_secret.bytes, &cipher_bytes);
   if (st == ERROR_SUCCESS) {
     res.ok = true;
     res.backing = "software_cng";
@@ -324,17 +343,21 @@ UnsealResult UnsealDek(const std::string& vault_id,
     return res;
   }
 
-  const std::wstring key_name = BuildKeyName(vault_id);
-  LPCWSTR provider = (backing == "software_cng") ? MS_KEY_STORAGE_PROVIDER
-                                                 : MS_PLATFORM_CRYPTO_PROVIDER;
-
-  ScopedSecretBytes plain_secret;
-  SECURITY_STATUS st =
-      UnsealWithProvider(provider, key_name, &cipher_bytes, &plain_secret.bytes);
-  if (st != ERROR_SUCCESS && backing.empty()) {
-    st = UnsealWithProvider(MS_KEY_STORAGE_PROVIDER, key_name, &cipher_bytes,
-                            &plain_secret.bytes);
+  LPCWSTR provider = nullptr;
+  if (backing == "tpm_cng") {
+    provider = MS_PLATFORM_CRYPTO_PROVIDER;
+  } else if (backing == "software_cng") {
+    provider = MS_KEY_STORAGE_PROVIDER;
+  } else {
+    res.error_code = "INVALID_ARG";
+    res.error_message = "Unsupported Windows CNG backing mode";
+    return res;
   }
+
+  const std::wstring key_name = BuildKeyName(vault_id);
+  ScopedSecretBytes plain_secret;
+  const SECURITY_STATUS st =
+      UnsealWithProvider(provider, key_name, &cipher_bytes, &plain_secret.bytes);
 
   if (st == NTE_BAD_KEYSET || st == NTE_NOT_FOUND) {
     res.error_code = "KEY_MISSING";

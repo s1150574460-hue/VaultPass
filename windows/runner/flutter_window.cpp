@@ -468,38 +468,65 @@ void FlutterWindow::SetAssistantMode(bool active, bool hide_if_inactive) {
           ::MonitorFromRect(&assistant_rect_, MONITOR_DEFAULTTONEAREST);
       MONITORINFO mi{};
       mi.cbSize = sizeof(MONITORINFO);
-      ::GetMonitorInfoW(monitor, &mi);
-      const int work_w = mi.rcWork.right - mi.rcWork.left;
-      const int work_h = mi.rcWork.bottom - mi.rcWork.top;
-      width = std::max(
-          300, std::min(work_w - 16,
-                        static_cast<int>(assistant_rect_.right -
-                                         assistant_rect_.left)));
-      height = std::max(
-          360, std::min(work_h - 16,
-                        static_cast<int>(assistant_rect_.bottom -
-                                         assistant_rect_.top)));
+      if (monitor == nullptr || !::GetMonitorInfoW(monitor, &mi)) {
+        if (!::SystemParametersInfoW(SPI_GETWORKAREA, 0, &mi.rcWork, 0)) {
+          mi.rcWork = {0, 0, std::max(800, ::GetSystemMetrics(SM_CXSCREEN)),
+                       std::max(600, ::GetSystemMetrics(SM_CYSCREEN))};
+        }
+      }
+      const int work_w =
+          std::max(1, static_cast<int>(mi.rcWork.right - mi.rcWork.left));
+      const int work_h =
+          std::max(1, static_cast<int>(mi.rcWork.bottom - mi.rcWork.top));
+      const int max_w = std::max(1, work_w - 16);
+      const int max_h = std::max(1, work_h - 16);
+      const int min_w = std::min(300, max_w);
+      const int min_h = std::min(360, max_h);
+      const int saved_w =
+          static_cast<int>(assistant_rect_.right - assistant_rect_.left);
+      const int saved_h =
+          static_cast<int>(assistant_rect_.bottom - assistant_rect_.top);
+      width = std::clamp(saved_w, min_w, max_w);
+      height = std::clamp(saved_h, min_h, max_h);
+      const int max_x = std::max(static_cast<int>(mi.rcWork.left),
+                                 static_cast<int>(mi.rcWork.right) - width);
+      const int max_y = std::max(static_cast<int>(mi.rcWork.top),
+                                 static_cast<int>(mi.rcWork.bottom) - height);
       x = std::clamp(static_cast<int>(assistant_rect_.left),
-                     static_cast<int>(mi.rcWork.left),
-                     static_cast<int>(mi.rcWork.right) - width);
+                     static_cast<int>(mi.rcWork.left), max_x);
       y = std::clamp(static_cast<int>(assistant_rect_.top),
-                     static_cast<int>(mi.rcWork.top),
-                     static_cast<int>(mi.rcWork.bottom) - height);
+                     static_cast<int>(mi.rcWork.top), max_y);
     } else {
       HMONITOR monitor = ::MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
       MONITORINFO mi{};
       mi.cbSize = sizeof(MONITORINFO);
-      ::GetMonitorInfoW(monitor, &mi);
-      const UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
+      if (monitor == nullptr || !::GetMonitorInfoW(monitor, &mi)) {
+        if (!::SystemParametersInfoW(SPI_GETWORKAREA, 0, &mi.rcWork, 0)) {
+          mi.rcWork = {0, 0, std::max(800, ::GetSystemMetrics(SM_CXSCREEN)),
+                       std::max(600, ::GetSystemMetrics(SM_CYSCREEN))};
+        }
+      }
+      const UINT dpi =
+          (monitor != nullptr) ? FlutterDesktopGetDpiForMonitor(monitor) : 96;
       const double scale = dpi > 0 ? static_cast<double>(dpi) / 96.0 : 1.0;
 
-      const int work_w = mi.rcWork.right - mi.rcWork.left;
-      const int work_h = mi.rcWork.bottom - mi.rcWork.top;
-      width = std::min(work_w - 16, static_cast<int>(420.0 * scale));
-      height = std::min(work_h - 16, static_cast<int>(560.0 * scale));
+      const int work_w =
+          std::max(1, static_cast<int>(mi.rcWork.right - mi.rcWork.left));
+      const int work_h =
+          std::max(1, static_cast<int>(mi.rcWork.bottom - mi.rcWork.top));
+      const int max_w = std::max(1, work_w - 16);
+      const int max_h = std::max(1, work_h - 16);
+      width = std::clamp(static_cast<int>(420.0 * scale), 1, max_w);
+      height = std::clamp(static_cast<int>(560.0 * scale), 1, max_h);
       const int margin = static_cast<int>(18.0 * scale);
-      x = std::max(mi.rcWork.left, mi.rcWork.right - width - margin);
-      y = std::max(mi.rcWork.top, mi.rcWork.top + margin);
+      const int max_x = std::max(static_cast<int>(mi.rcWork.left),
+                                 static_cast<int>(mi.rcWork.right) - width);
+      const int max_y = std::max(static_cast<int>(mi.rcWork.top),
+                                 static_cast<int>(mi.rcWork.bottom) - height);
+      x = std::clamp(static_cast<int>(mi.rcWork.right) - width - margin,
+                     static_cast<int>(mi.rcWork.left), max_x);
+      y = std::clamp(static_cast<int>(mi.rcWork.top) + margin,
+                     static_cast<int>(mi.rcWork.top), max_y);
     }
 
     ::SetWindowPos(hwnd, HWND_TOPMOST, x, y, width, height, SWP_SHOWWINDOW);
