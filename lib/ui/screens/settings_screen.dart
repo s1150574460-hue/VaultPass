@@ -145,10 +145,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         final name = nameCtrl.text;
         final pwd = pwdCtrl.text;
         if (pwd.length >= 8) {
-          await ref.read(vaultSessionProvider.notifier).createAdditionalVault(
+          final err = await ref
+              .read(vaultSessionProvider.notifier)
+              .createAdditionalVault(
                 name: name,
                 masterPassword: pwd,
               );
+          if (err != null && mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(err)),
+            );
+          }
         } else if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(context.l10n.settingsMasterPwdMin8Error)),
@@ -753,7 +760,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     : l10n.settingsAndroidAutofillDisabled,
                 trailing: TextButton(
                   onPressed: () async {
-                    await PlatformBridge.requestEnableAutofillService();
+                    final opened =
+                        await PlatformBridge.requestEnableAutofillService();
+                    if (!opened && context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('无法打开系统自动填充设置，请在系统设置中手动启用 VaultPass'),
+                        ),
+                      );
+                    }
                     await Future<void>.delayed(const Duration(seconds: 1));
                     _refreshAutofillStatus();
                   },
@@ -1689,7 +1704,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ),
                     trailing: TextButton(
                       onPressed: () async {
-                        await PlatformBridge.requestEnableAutofillService();
+                        final opened =
+                            await PlatformBridge.requestEnableAutofillService();
+                        if (!opened && context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                '无法打开系统自动填充设置，请在系统设置中手动启用 VaultPass',
+                              ),
+                            ),
+                          );
+                        }
                         await Future<void>.delayed(const Duration(seconds: 1));
                         _refreshAutofillStatus();
                       },

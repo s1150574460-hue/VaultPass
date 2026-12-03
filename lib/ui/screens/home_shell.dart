@@ -278,10 +278,17 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         final name = nameCtrl.text;
         final pwd = pwdCtrl.text;
         if (pwd.length >= 8) {
-          await ref.read(vaultSessionProvider.notifier).createAdditionalVault(
+          final err = await ref
+              .read(vaultSessionProvider.notifier)
+              .createAdditionalVault(
                 name: name,
                 masterPassword: pwd,
               );
+          if (err != null && mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(err)),
+            );
+          }
         } else if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(context.l10n.settingsMasterPwdMin8Error)),

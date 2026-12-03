@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/diagnostics/app_diagnostics.dart';
 import '../../core/models/login_templates.dart';
 import '../../core/models/vault_models.dart';
 import '../../core/storage/attachment_store.dart';
@@ -435,7 +436,13 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
       for (final removed in _removedAttachments) {
         try {
           await notifier.deleteLocalAttachment(_vaultId, removed.id);
-        } catch (_) {}
+        } on Exception catch (e) {
+          AppDiagnostics.record(
+            'ui.editor_cleanup',
+            'Failed to delete removed attachment after item save',
+            error: e,
+          );
+        }
       }
       if (!mounted) return;
       if (widget.embedded) {
@@ -447,7 +454,13 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
       for (final orphan in encryptedNewAttachments) {
         try {
           await notifier.deleteLocalAttachment(_vaultId, orphan.id);
-        } catch (_) {}
+        } on Exception catch (cleanupErr) {
+          AppDiagnostics.record(
+            'ui.editor_cleanup',
+            'Failed to clean up orphan attachment after save rollback',
+            error: cleanupErr,
+          );
+        }
       }
       if (mounted) {
         setState(() => _saving = false);

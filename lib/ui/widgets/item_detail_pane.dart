@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../core/crypto/vault_crypto.dart';
+import '../../core/diagnostics/app_diagnostics.dart';
 import '../../core/models/vault_models.dart';
 import '../../core/platform/platform_bridge.dart';
 import '../../core/storage/attachment_store.dart';
@@ -320,7 +321,14 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
           Future<void>.delayed(const Duration(seconds: 60), () async {
             try {
               if (await tmpFile.exists()) await tmpFile.delete();
-            } catch (_) {}
+            } on FileSystemException catch (e) {
+              AppDiagnostics.record(
+                'ui.temp_cleanup',
+                'Failed to delete temporary decrypted attachment file',
+                error: e,
+                level: AppDiagnosticLevel.error,
+              );
+            }
           }),
         );
       }

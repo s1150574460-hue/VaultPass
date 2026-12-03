@@ -1435,7 +1435,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     }
   }
 
-  Future<void> createAdditionalVault({
+  Future<String?> createAdditionalVault({
     required String name,
     required String masterPassword,
     int colorValue = 0xFF0EA5E9,
@@ -1466,8 +1466,17 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
         },
       );
       await _syncAutofillCache();
+      return null;
     } catch (e) {
-      state = state.copyWith(isBusy: false, errorMessage: '新增保险库失败: $e');
+      AppDiagnostics.record(
+        'session.create_vault',
+        'Failed to create additional vault',
+        error: e,
+        level: AppDiagnosticLevel.error,
+      );
+      final msg = '新增保险库失败: $e';
+      state = state.copyWith(isBusy: false, errorMessage: msg);
+      return msg;
     }
   }
 
@@ -2395,7 +2404,12 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       if (!available) {
         return '当前设备不支持生物识别解锁';
       }
-      final cap = await PlatformBridge.getHardwareKeyCapability();
+      final HardwareKeyCapability cap;
+      try {
+        cap = await PlatformBridge.getHardwareKeyCapability();
+      } on HardwareKeyException catch (e) {
+        return e.message;
+      }
       if (PlatformBridge.isAndroid && cap.supported) {
         try {
           final sealed = await PlatformBridge.sealDekHardware(
