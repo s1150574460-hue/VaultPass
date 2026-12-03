@@ -555,7 +555,7 @@ class AttachmentStore {
             'storage.attachment',
             'Failed to delete plaintext temp file after decrypt error',
             error: e,
-            level: DiagnosticLevel.error,
+            level: AppDiagnosticLevel.error,
           );
         }
       }

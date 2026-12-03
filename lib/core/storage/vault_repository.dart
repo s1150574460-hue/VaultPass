@@ -200,7 +200,7 @@ class BiometricKeyStore {
         'keystore.paired_browsers',
         'Corrupted paired browser list JSON',
         error: e,
-        level: DiagnosticLevel.error,
+        level: AppDiagnosticLevel.error,
       );
       throw const FormatException('已配对浏览器列表已损坏');
     } on TypeError catch (e) {
@@ -208,7 +208,7 @@ class BiometricKeyStore {
         'keystore.paired_browsers',
         'Invalid structure in paired browser list',
         error: e,
-        level: DiagnosticLevel.error,
+        level: AppDiagnosticLevel.error,
       );
       throw const FormatException('已配对浏览器列表已损坏');
     }
@@ -309,7 +309,7 @@ class BiometricKeyStore {
         'keystore.webdav_config',
         'Corrupted WebDAV config JSON',
         error: e,
-        level: DiagnosticLevel.error,
+        level: AppDiagnosticLevel.error,
       );
       throw const FormatException('WebDAV 配置已损坏');
     } on TypeError catch (e) {
@@ -317,7 +317,7 @@ class BiometricKeyStore {
         'keystore.webdav_config',
         'Invalid structure in WebDAV config',
         error: e,
-        level: DiagnosticLevel.error,
+        level: AppDiagnosticLevel.error,
       );
       throw const FormatException('WebDAV 配置已损坏');
     }
@@ -444,7 +444,7 @@ class VaultRepository {
         'storage.header',
         'Failed to read header file',
         error: e,
-        level: DiagnosticLevel.error,
+        level: AppDiagnosticLevel.error,
       );
       throw VaultDecryptionException('读取保险库密钥头失败: ${e.message}');
     }
@@ -461,7 +461,7 @@ class VaultRepository {
         'storage.header',
         'Corrupted .vph header JSON',
         error: e,
-        level: DiagnosticLevel.error,
+        level: AppDiagnosticLevel.error,
       );
       throw VaultDecryptionException('保险库密钥头格式已损坏');
     } on TypeError catch (e) {
@@ -469,7 +469,7 @@ class VaultRepository {
         'storage.header',
         'Unexpected .vph header JSON structure',
         error: e,
-        level: DiagnosticLevel.error,
+        level: AppDiagnosticLevel.error,
       );
       throw VaultDecryptionException('保险库密钥头格式已损坏');
     }
@@ -491,7 +491,7 @@ class VaultRepository {
         'storage.index',
         'Failed to read vaults_index.json',
         error: e,
-        level: DiagnosticLevel.error,
+        level: AppDiagnosticLevel.error,
       );
       throw VaultIndexCorruptedException('读取保险库索引失败: ${e.message}');
     }
@@ -506,7 +506,7 @@ class VaultRepository {
         'storage.index',
         'Corrupted vaults_index.json',
         error: e,
-        level: DiagnosticLevel.error,
+        level: AppDiagnosticLevel.error,
       );
       throw VaultIndexCorruptedException(
         '保险库索引文件已损坏，已阻止覆盖以保护现有保险库',
@@ -516,7 +516,7 @@ class VaultRepository {
         'storage.index',
         'Invalid structure in vaults_index.json',
         error: e,
-        level: DiagnosticLevel.error,
+        level: AppDiagnosticLevel.error,
       );
       throw VaultIndexCorruptedException(
         '保险库索引文件已损坏，已阻止覆盖以保护现有保险库',

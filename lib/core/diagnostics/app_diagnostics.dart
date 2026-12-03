@@ -1,6 +1,6 @@
 import 'dart:collection';
 
-enum DiagnosticLevel {
+enum AppDiagnosticLevel {
   info,
   warning,
   error,
@@ -17,7 +17,7 @@ class DiagnosticEntry {
   });
 
   final DateTime timestamp;
-  final DiagnosticLevel level;
+  final AppDiagnosticLevel level;
   final String tag;
   final String message;
   final String? errorType;
@@ -82,7 +82,7 @@ class AppDiagnostics {
     String tag,
     String message, {
     Object? error,
-    DiagnosticLevel level = DiagnosticLevel.warning,
+    AppDiagnosticLevel level = AppDiagnosticLevel.warning,
   }) {
     final safeTag = sanitize(tag);
     final safeMessage = sanitize(message);

@@ -38,7 +38,7 @@ void main() {
         error: StateError(
           'password=$secretPass dek=$secretDek raw=$secretDek',
         ),
-        level: DiagnosticLevel.error,
+        level: AppDiagnosticLevel.error,
       );
 
       final exported = AppDiagnostics.exportText();

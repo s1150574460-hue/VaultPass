@@ -193,7 +193,7 @@ class SqlcipherVaultStore {
         AppDiagnostics.record(
           'storage.sqlcipher',
           'Corrupted schema_version metadata',
-          level: DiagnosticLevel.error,
+          level: AppDiagnosticLevel.error,
         );
         throw VaultDecryptionException('数据库 schema_version 元数据已损坏');
       }
@@ -202,7 +202,7 @@ class SqlcipherVaultStore {
       AppDiagnostics.record(
         'storage.sqlcipher',
         'Missing schema_version metadata in non-empty database',
-        level: DiagnosticLevel.error,
+        level: AppDiagnosticLevel.error,
       );
       throw VaultDecryptionException('数据库缺少 schema_version 元数据');
     } else {
@@ -217,7 +217,7 @@ class SqlcipherVaultStore {
         AppDiagnostics.record(
           'storage.sqlcipher',
           'Corrupted updated_at metadata',
-          level: DiagnosticLevel.error,
+          level: AppDiagnosticLevel.error,
         );
         throw VaultDecryptionException('数据库 updated_at 元数据已损坏');
       }
@@ -422,7 +422,7 @@ class SqlcipherVaultStore {
       AppDiagnostics.record(
         'storage.sqlcipher',
         'Database row missing valid id or vault_id',
-        level: DiagnosticLevel.error,
+        level: AppDiagnosticLevel.error,
       );
       throw VaultDecryptionException('数据库条目缺少有效的 id 或 vault_id');
     }
@@ -437,7 +437,7 @@ class SqlcipherVaultStore {
       AppDiagnostics.record(
         'storage.sqlcipher',
         'Database row has invalid created_at or updated_at timestamp',
-        level: DiagnosticLevel.error,
+        level: AppDiagnosticLevel.error,
       );
       throw VaultDecryptionException('数据库条目时间戳已损坏');
     }
@@ -504,7 +504,7 @@ class SqlcipherVaultStore {
         'storage.sqlcipher',
         'Corrupted JSON column in items table',
         error: e,
-        level: DiagnosticLevel.error,
+        level: AppDiagnosticLevel.error,
       );
       throw VaultDecryptionException('数据库条目内容损坏');
     } on TypeError catch (e) {
@@ -512,7 +512,7 @@ class SqlcipherVaultStore {
         'storage.sqlcipher',
         'Invalid column/JSON structure in items table',
         error: e,
-        level: DiagnosticLevel.error,
+        level: AppDiagnosticLevel.error,
       );
       throw VaultDecryptionException('数据库条目内容损坏');
     }
