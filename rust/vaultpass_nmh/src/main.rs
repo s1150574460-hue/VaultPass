@@ -4,8 +4,9 @@ use std::sync::Arc;
 use std::thread;
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, GetLastError, LocalFree, ERROR_IO_PENDING, ERROR_PIPE_BUSY, GENERIC_READ,
-    GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+    CloseHandle, GetLastError, LocalFree, ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND,
+    ERROR_IO_PENDING, ERROR_PIPE_BUSY, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
+    WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
 use windows_sys::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
@@ -264,35 +265,87 @@ fn pipe_write_frame(handle: HANDLE, ev: HANDLE, payload: &[u8]) -> io::Result<()
     pipe_write_exact(handle, ev, &frame)
 }
 
+pub fn classify_pipe_connect_error(err: &io::Error) -> (&'static str, String) {
+    match err.raw_os_error() {
+        Some(c) if c == ERROR_FILE_NOT_FOUND as i32 => (
+            "APP_NOT_RUNNING",
+            "VaultPass Desktop is not running".to_string(),
+        ),
+        Some(c) if c == ERROR_ACCESS_DENIED as i32 => (
+            "PIPE_ACCESS_DENIED",
+            "Access denied connecting to VaultPass Desktop pipe".to_string(),
+        ),
+        Some(c) if c == ERROR_PIPE_BUSY as i32 => (
+            "PIPE_BUSY",
+            "VaultPass Desktop IPC pipe is busy".to_string(),
+        ),
+        _ => (
+            "PIPE_CONNECT_ERROR",
+            format!("Failed to connect to VaultPass Desktop pipe: {}", err),
+        ),
+    }
+}
+
+pub fn format_error_frame(code: &str, message: &str) -> Vec<u8> {
+    let escape = |s: &str| -> String {
+        let mut out = String::with_capacity(s.len());
+        for ch in s.chars() {
+            match ch {
+                '\\' => out.push_str("\\\\"),
+                '"' => out.push_str("\\\""),
+                '\r' => out.push_str("\\r"),
+                '\n' => out.push_str("\\n"),
+                c if c.is_control() => out.push(' '),
+                c => out.push(c),
+            }
+        }
+        out
+    };
+    format!(
+        "{{\"type\":\"error\",\"code\":\"{}\",\"message\":\"{}\"}}",
+        escape(code),
+        escape(message)
+    )
+    .into_bytes()
+}
+
+fn emit_error_frame_stdout(code: &str, message: &str) {
+    let mut stdout = io::stdout().lock();
+    let frame = format_error_frame(code, message);
+    if let Err(err) = write_frame(&mut stdout, &frame) {
+        eprintln!("vaultpass-nmh: failed to write error frame ({}): {}", code, err);
+    }
+}
+
 fn main() {
     let sid = match current_user_sid() {
         Ok(s) => s,
         Err(e) => {
-            let mut stdout = io::stdout().lock();
-            let err_json = format!(
-                "{{\"type\":\"error\",\"code\":\"SID_ERROR\",\"message\":\"{}\"}}",
-                e.to_string().replace('"', "'")
-            );
-            let _ = write_frame(&mut stdout, err_json.as_bytes());
-            return;
+            emit_error_frame_stdout("SID_ERROR", &e.to_string());
+            std::process::exit(1);
         }
     };
 
     let pipe = match connect_desktop_pipe(&sid) {
         Ok(h) => Arc::new(h),
-        Err(_) => {
-            let mut stdin = io::stdin().lock();
-            let mut stdout = io::stdout().lock();
-            let _ = read_frame(&mut stdin);
-            let msg = br#"{"type":"error","code":"APP_NOT_RUNNING","message":"VaultPass Desktop is not running"}"#;
-            let _ = write_frame(&mut stdout, msg);
-            return;
+        Err(e) => {
+            let (code, msg) = classify_pipe_connect_error(&e);
+            {
+                let mut stdin = io::stdin().lock();
+                if let Err(read_err) = read_frame(&mut stdin) {
+                    eprintln!("vaultpass-nmh: stdin drain failed on connect error: {}", read_err);
+                }
+            }
+            emit_error_frame_stdout(code, &msg);
+            std::process::exit(1);
         }
     };
 
     let raw_stop_ev = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
     if raw_stop_ev.is_null() {
-        return;
+        let err = io::Error::last_os_error();
+        emit_error_frame_stdout("EVENT_INIT_ERROR", &format!("CreateEventW failed: {}", err));
+        std::process::exit(1);
     }
     let stop_ev = Arc::new(SendHandle(raw_stop_ev));
     let stopped = Arc::new(AtomicBool::new(false));
@@ -303,30 +356,82 @@ fn main() {
     let reader_handle = thread::spawn(move || {
         let read_ev = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
         if read_ev.is_null() {
-            return;
+            let err = io::Error::last_os_error();
+            eprintln!("vaultpass-nmh: reader CreateEventW failed: {}", err);
+            emit_error_frame_stdout(
+                "EVENT_INIT_ERROR",
+                &format!("Reader event initialization failed: {}", err),
+            );
+            std::process::exit(1);
         }
         let mut stdout = io::stdout().lock();
-        while let Ok(Some(payload)) =
-            pipe_read_frame(pipe_for_reader.0, read_ev, stop_ev_for_reader.0)
-        {
-            if write_frame(&mut stdout, &payload).is_err() {
-                break;
+        let mut reader_fault = false;
+        loop {
+            match pipe_read_frame(pipe_for_reader.0, read_ev, stop_ev_for_reader.0) {
+                Ok(Some(payload)) => {
+                    if let Err(err) = write_frame(&mut stdout, &payload) {
+                        eprintln!("vaultpass-nmh: stdout write_frame failed: {}", err);
+                        reader_fault = true;
+                        break;
+                    }
+                }
+                Ok(None) => break,
+                Err(err) => {
+                    eprintln!("vaultpass-nmh: pipe_read_frame failed: {}", err);
+                    let frame = format_error_frame(
+                        "PIPE_READ_ERROR",
+                        &format!("Desktop pipe read error: {}", err),
+                    );
+                    if let Err(werr) = write_frame(&mut stdout, &frame) {
+                        eprintln!("vaultpass-nmh: failed to emit PIPE_READ_ERROR: {}", werr);
+                    }
+                    reader_fault = true;
+                    break;
+                }
             }
         }
-        let _ = stdout.flush();
+        if let Err(err) = stdout.flush() {
+            eprintln!("vaultpass-nmh: stdout flush failed: {}", err);
+        }
         unsafe { CloseHandle(read_ev) };
+        if reader_fault {
+            std::process::exit(1);
+        }
         if !stopped_for_reader.load(Ordering::Acquire) {
             // Desktop exited or closed the pipe: terminate cleanly instead of blocking on stdin forever.
             std::process::exit(0);
         }
     });
 
+    let mut had_error = false;
     let write_ev = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
-    if !write_ev.is_null() {
+    if write_ev.is_null() {
+        let err = io::Error::last_os_error();
+        eprintln!("vaultpass-nmh: writer CreateEventW failed: {}", err);
+        emit_error_frame_stdout(
+            "EVENT_INIT_ERROR",
+            &format!("Writer event initialization failed: {}", err),
+        );
+        stopped.store(true, Ordering::Release);
+        unsafe { SetEvent(stop_ev.0) };
+        std::process::exit(1);
+    } else {
         let mut stdin = io::stdin().lock();
-        while let Ok(Some(payload)) = read_frame(&mut stdin) {
-            if pipe_write_frame(pipe.0, write_ev, &payload).is_err() {
-                break;
+        loop {
+            match read_frame(&mut stdin) {
+                Ok(Some(payload)) => {
+                    if let Err(err) = pipe_write_frame(pipe.0, write_ev, &payload) {
+                        eprintln!("vaultpass-nmh: pipe_write_frame failed: {}", err);
+                        had_error = true;
+                        break;
+                    }
+                }
+                Ok(None) => break,
+                Err(err) => {
+                    eprintln!("vaultpass-nmh: stdin read_frame failed: {}", err);
+                    had_error = true;
+                    break;
+                }
             }
         }
         unsafe { CloseHandle(write_ev) };
@@ -337,9 +442,15 @@ fn main() {
         SetEvent(stop_ev.0);
         CancelIoEx(pipe.0, std::ptr::null());
     }
-    let _ = reader_handle.join();
+    if let Err(panic_payload) = reader_handle.join() {
+        eprintln!("vaultpass-nmh: reader thread panicked: {:?}", panic_payload);
+        had_error = true;
+    }
     drop(pipe);
     drop(stop_ev);
+    if had_error {
+        std::process::exit(1);
+    }
 }
 
 #[cfg(test)]
@@ -373,5 +484,41 @@ mod tests {
     fn resolves_current_windows_user_sid() {
         let sid = current_user_sid().unwrap();
         assert!(sid.starts_with("S-1-"), "Unexpected SID: {}", sid);
+    }
+
+    #[test]
+    fn classifies_pipe_connect_errors_and_escapes_error_frames() {
+        assert_eq!(
+            classify_pipe_connect_error(&io::Error::from_raw_os_error(
+                ERROR_FILE_NOT_FOUND as i32
+            ))
+            .0,
+            "APP_NOT_RUNNING"
+        );
+        assert_eq!(
+            classify_pipe_connect_error(&io::Error::from_raw_os_error(
+                ERROR_ACCESS_DENIED as i32
+            ))
+            .0,
+            "PIPE_ACCESS_DENIED"
+        );
+        assert_eq!(
+            classify_pipe_connect_error(&io::Error::from_raw_os_error(
+                ERROR_PIPE_BUSY as i32
+            ))
+            .0,
+            "PIPE_BUSY"
+        );
+        assert_eq!(
+            classify_pipe_connect_error(&io::Error::from_raw_os_error(9999)).0,
+            "PIPE_CONNECT_ERROR"
+        );
+
+        let frame = format_error_frame("PIPE_READ_ERROR", "bad \"quote\" \\\nline");
+        let text = String::from_utf8(frame).unwrap();
+        assert_eq!(
+            text,
+            "{\"type\":\"error\",\"code\":\"PIPE_READ_ERROR\",\"message\":\"bad \\\"quote\\\" \\\\\\nline\"}"
+        );
     }
 }
