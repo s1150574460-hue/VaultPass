@@ -1,8 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show FlutterError;
 import 'package:flutter/services.dart';
 
+import '../diagnostics/app_diagnostics.dart';
 import '../ipc/browser_ipc_protocol.dart';
 import '../models/vault_models.dart';
 import 'windows_clipboard.dart';
@@ -79,6 +81,80 @@ class PlatformBridge {
   static const _windowsChannel =
       MethodChannel('com.vaultpass.app/windows_native');
 
+  static Future<T?> _invokeOrNull<T>(
+    MethodChannel ch,
+    String method, {
+    Object? arguments,
+    String tag = 'platform.channel',
+    AppDiagnosticLevel platformErrorLevel = AppDiagnosticLevel.warning,
+  }) async {
+    try {
+      return await ch.invokeMethod<T>(method, arguments);
+    } on MissingPluginException catch (e) {
+      AppDiagnostics.record(
+        tag,
+        '$method unavailable (MissingPluginException)',
+        error: e,
+        level: AppDiagnosticLevel.info,
+      );
+      return null;
+    } on PlatformException catch (e) {
+      AppDiagnostics.record(
+        tag,
+        '$method failed (${e.code})',
+        error: e,
+        level: platformErrorLevel,
+      );
+      return null;
+    } on FlutterError catch (e) {
+      if (!e.message.contains('Binding has not yet been initialized')) rethrow;
+      AppDiagnostics.record(
+        tag,
+        '$method skipped (ServicesBinding not initialized)',
+        error: e,
+        level: AppDiagnosticLevel.info,
+      );
+      return null;
+    }
+  }
+
+  static Future<Map<String, dynamic>?> _invokeMapOrNull(
+    MethodChannel ch,
+    String method, {
+    Object? arguments,
+    String tag = 'platform.channel',
+    AppDiagnosticLevel platformErrorLevel = AppDiagnosticLevel.warning,
+  }) async {
+    try {
+      return await ch.invokeMapMethod<String, dynamic>(method, arguments);
+    } on MissingPluginException catch (e) {
+      AppDiagnostics.record(
+        tag,
+        '$method unavailable (MissingPluginException)',
+        error: e,
+        level: AppDiagnosticLevel.info,
+      );
+      return null;
+    } on PlatformException catch (e) {
+      AppDiagnostics.record(
+        tag,
+        '$method failed (${e.code})',
+        error: e,
+        level: platformErrorLevel,
+      );
+      return null;
+    } on FlutterError catch (e) {
+      if (!e.message.contains('Binding has not yet been initialized')) rethrow;
+      AppDiagnostics.record(
+        tag,
+        '$method skipped (ServicesBinding not initialized)',
+        error: e,
+        level: AppDiagnosticLevel.info,
+      );
+      return null;
+    }
+  }
+
   static bool get isAndroid => Platform.isAndroid;
 
   static bool get isWindows => Platform.isWindows;
@@ -94,24 +170,23 @@ class PlatformBridge {
 
   static Future<bool?> getWindowsLaunchAtStartup() async {
     if (!isWindows) return null;
-    try {
-      return await _windowsChannel.invokeMethod<bool>('getLaunchAtStartup');
-    } catch (_) {
-      return null;
-    }
+    return _invokeOrNull<bool>(
+      _windowsChannel,
+      'getLaunchAtStartup',
+      tag: 'platform.autostart',
+    );
   }
 
   static Future<bool> setWindowsLaunchAtStartup(bool enabled) async {
     if (!isWindows) return false;
-    try {
-      final ok = await _windowsChannel.invokeMethod<bool>(
-        'setLaunchAtStartup',
-        {'enabled': enabled},
-      );
-      return ok ?? false;
-    } catch (_) {
-      return false;
-    }
+    final ok = await _invokeOrNull<bool>(
+      _windowsChannel,
+      'setLaunchAtStartup',
+      arguments: {'enabled': enabled},
+      tag: 'platform.autostart',
+      platformErrorLevel: AppDiagnosticLevel.error,
+    );
+    return ok ?? false;
   }
 
   static Future<void> setWindowsTrayMenuLabels({
@@ -121,38 +196,50 @@ class PlatformBridge {
     required String exit,
   }) async {
     if (!isWindows) return;
-    try {
-      await _windowsChannel.invokeMethod('setTrayMenuLabels', {
+    await _invokeOrNull<void>(
+      _windowsChannel,
+      'setTrayMenuLabels',
+      arguments: {
         'showMain': showMain,
         'assistant': assistant,
         'lock': lock,
         'exit': exit,
-      });
-    } catch (_) {}
+      },
+      tag: 'platform.tray',
+    );
   }
 
+  // Fail-Closed (Security Whitelist): boot-id unavailability must return null
+  // so BootSessionService enforces Master Password unlock.
   static Future<String?> getSystemBootId() async {
     if (!isAndroid) return null;
-    try {
-      return await _channel.invokeMethod<String>('getSystemBootId');
-    } catch (_) {
-      return null;
-    }
+    return _invokeOrNull<String>(
+      _channel,
+      'getSystemBootId',
+      tag: 'platform.boot_id',
+      platformErrorLevel: AppDiagnosticLevel.error,
+    );
   }
 
   static Future<void> setFlagSecure(bool enabled) async {
     if (isAndroid) {
-      try {
-        await _channel.invokeMethod('setFlagSecure', {'enabled': enabled});
-      } catch (_) {}
+      await _invokeOrNull<void>(
+        _channel,
+        'setFlagSecure',
+        arguments: {'enabled': enabled},
+        tag: 'platform.flag_secure',
+        platformErrorLevel: AppDiagnosticLevel.error,
+      );
       return;
     }
     if (isWindows) {
-      try {
-        await _windowsChannel.invokeMethod('setScreenCaptureProtection', {
-          'enabled': enabled,
-        });
-      } catch (_) {}
+      await _invokeOrNull<void>(
+        _windowsChannel,
+        'setScreenCaptureProtection',
+        arguments: {'enabled': enabled},
+        tag: 'platform.flag_secure',
+        platformErrorLevel: AppDiagnosticLevel.error,
+      );
     }
   }
 
@@ -242,24 +329,23 @@ class PlatformBridge {
 
   static Future<void> setWindowsTrayBehavior(bool minimizeToTray) async {
     if (!isWindows) return;
-    try {
-      await _windowsChannel.invokeMethod('setTrayBehavior', {
-        'minimizeToTray': minimizeToTray,
-      });
-    } catch (_) {}
+    await _invokeOrNull<void>(
+      _windowsChannel,
+      'setTrayBehavior',
+      arguments: {'minimizeToTray': minimizeToTray},
+      tag: 'platform.tray',
+    );
   }
 
   static Future<bool> setWindowsAssistantHotkey(bool enabled) async {
     if (!isWindows) return false;
-    try {
-      final res = await _windowsChannel.invokeMethod<bool>(
-        'setAssistantHotkey',
-        {'enabled': enabled},
-      );
-      return res ?? false;
-    } catch (_) {
-      return false;
-    }
+    final res = await _invokeOrNull<bool>(
+      _windowsChannel,
+      'setAssistantHotkey',
+      arguments: {'enabled': enabled},
+      tag: 'platform.hotkey',
+    );
+    return res ?? false;
   }
 
   static Future<void> setWindowsAssistantMode(
@@ -267,26 +353,33 @@ class PlatformBridge {
     bool hideIfInactive = false,
   }) async {
     if (!isWindows) return;
-    try {
-      await _windowsChannel.invokeMethod('setAssistantMode', {
+    await _invokeOrNull<void>(
+      _windowsChannel,
+      'setAssistantMode',
+      arguments: {
         'active': active,
         'hideIfInactive': hideIfInactive,
-      });
-    } catch (_) {}
+      },
+      tag: 'platform.assistant',
+    );
   }
 
   static Future<void> showWindowsMainWindow() async {
     if (!isWindows) return;
-    try {
-      await _windowsChannel.invokeMethod('showMainWindow');
-    } catch (_) {}
+    await _invokeOrNull<void>(
+      _windowsChannel,
+      'showMainWindow',
+      tag: 'platform.window',
+    );
   }
 
   static Future<void> hideWindowsToTray() async {
     if (!isWindows) return;
-    try {
-      await _windowsChannel.invokeMethod('hideToTray');
-    } catch (_) {}
+    await _invokeOrNull<void>(
+      _windowsChannel,
+      'hideToTray',
+      tag: 'platform.window',
+    );
   }
 
   static final RegExp _controlOrSpacePattern = RegExp(r'[\x00-\x20\x7F]');
@@ -321,21 +414,24 @@ class PlatformBridge {
     if (uri == null) return false;
     final normalized = uri.toString();
     if (isWindows) {
-      try {
-        final ok = await _windowsChannel.invokeMethod<bool>(
-          'launchExternalUrl',
-          {'url': normalized},
-        );
-        return ok ?? false;
-      } catch (_) {
-        return false;
-      }
+      final ok = await _invokeOrNull<bool>(
+        _windowsChannel,
+        'launchExternalUrl',
+        arguments: {'url': normalized},
+        tag: 'platform.url',
+      );
+      return ok ?? false;
     }
     if (Platform.isMacOS) {
       try {
         await Process.start('open', [normalized], runInShell: false);
         return true;
-      } catch (_) {
+      } on ProcessException catch (e) {
+        AppDiagnostics.record(
+          'platform.url',
+          'Failed to launch external URL via open',
+          error: e,
+        );
         return false;
       }
     }
@@ -343,7 +439,12 @@ class PlatformBridge {
       try {
         await Process.start('xdg-open', [normalized], runInShell: false);
         return true;
-      } catch (_) {
+      } on ProcessException catch (e) {
+        AppDiagnostics.record(
+          'platform.url',
+          'Failed to launch external URL via xdg-open',
+          error: e,
+        );
         return false;
       }
     }
@@ -352,16 +453,20 @@ class PlatformBridge {
 
   static Future<void> pushWindowsEnglishIme() async {
     if (!isWindows) return;
-    try {
-      await _windowsChannel.invokeMethod('pushEnglishImeMode');
-    } catch (_) {}
+    await _invokeOrNull<void>(
+      _windowsChannel,
+      'pushEnglishImeMode',
+      tag: 'platform.ime',
+    );
   }
 
   static Future<void> popWindowsIme() async {
     if (!isWindows) return;
-    try {
-      await _windowsChannel.invokeMethod('popImeMode');
-    } catch (_) {}
+    await _invokeOrNull<void>(
+      _windowsChannel,
+      'popImeMode',
+      tag: 'platform.ime',
+    );
   }
 
   static Future<void> sendWindowsIpcMessage(
@@ -369,12 +474,16 @@ class PlatformBridge {
     String payload,
   ) async {
     if (!isWindows) return;
-    try {
-      await _windowsChannel.invokeMethod('sendIpcMessage', {
+    await _invokeOrNull<void>(
+      _windowsChannel,
+      'sendIpcMessage',
+      arguments: {
         'connectionId': connectionId,
         'payload': payload,
-      });
-    } catch (_) {}
+      },
+      tag: 'platform.ipc',
+      platformErrorLevel: AppDiagnosticLevel.error,
+    );
   }
 
   static Future<void> copySensitiveToClipboard(
@@ -399,12 +508,16 @@ class PlatformBridge {
 
   static Future<void> clearSensitiveClipboardIfMatches(String expected) async {
     if (isAndroid) {
-      try {
-        await _channel.invokeMethod('copySensitive', {
+      await _invokeOrNull<void>(
+        _channel,
+        'copySensitive',
+        arguments: {
           'text': '',
           'clearAfterSeconds': 0,
-        });
-      } catch (_) {}
+        },
+        tag: 'platform.clipboard',
+        platformErrorLevel: AppDiagnosticLevel.error,
+      );
       return;
     }
     if (isWindows) {
@@ -419,24 +532,55 @@ class PlatformBridge {
       if (data?.text == expected) {
         await Clipboard.setData(const ClipboardData(text: ''));
       }
-    } catch (_) {}
+    } on MissingPluginException catch (e) {
+      AppDiagnostics.record(
+        'platform.clipboard',
+        'Clipboard clear unavailable',
+        error: e,
+        level: AppDiagnosticLevel.info,
+      );
+    } on PlatformException catch (e) {
+      AppDiagnostics.record(
+        'platform.clipboard',
+        'Clipboard clear failed (${e.code})',
+        error: e,
+        level: AppDiagnosticLevel.error,
+      );
+    }
   }
 
   static Future<bool> isAutofillServiceEnabled() async {
     if (!isAndroid) return false;
-    try {
-      final result = await _channel.invokeMethod<bool>('isAutofillEnabled');
-      return result ?? false;
-    } catch (_) {
-      return false;
-    }
+    final result = await _invokeOrNull<bool>(
+      _channel,
+      'isAutofillEnabled',
+      tag: 'platform.autofill',
+    );
+    return result ?? false;
   }
 
-  static Future<void> requestEnableAutofillService() async {
-    if (!isAndroid) return;
+  static Future<bool> requestEnableAutofillService() async {
+    if (!isAndroid) return false;
     try {
-      await _channel.invokeMethod('requestAutofillSettings');
-    } catch (_) {}
+      await _channel.invokeMethod<bool>('requestAutofillSettings');
+      return true;
+    } on MissingPluginException catch (e) {
+      AppDiagnostics.record(
+        'platform.autofill',
+        'requestAutofillSettings unavailable',
+        error: e,
+        level: AppDiagnosticLevel.info,
+      );
+      return false;
+    } on PlatformException catch (e) {
+      AppDiagnostics.record(
+        'platform.autofill',
+        'requestAutofillSettings failed (${e.code})',
+        error: e,
+        level: AppDiagnosticLevel.error,
+      );
+      return false;
+    }
   }
 
   static Future<void> updateAutofillSessionCache(List<VaultItem> items) async {
@@ -456,16 +600,22 @@ class PlatformBridge {
       };
     }).toList();
 
-    try {
-      await _channel.invokeMethod('updateAutofillCache', {'entries': entries});
-    } catch (_) {}
+    await _invokeOrNull<void>(
+      _channel,
+      'updateAutofillCache',
+      arguments: {'entries': entries},
+      tag: 'platform.autofill',
+    );
   }
 
   static Future<void> clearAutofillSessionCache() async {
     if (!isAndroid) return;
-    try {
-      await _channel.invokeMethod('clearAutofillCache');
-    } catch (_) {}
+    await _invokeOrNull<void>(
+      _channel,
+      'clearAutofillCache',
+      tag: 'platform.autofill',
+      platformErrorLevel: AppDiagnosticLevel.error,
+    );
   }
 
   static void Function(PendingAutofillRequest? request)? _autofillRequestCb;
@@ -508,17 +658,16 @@ class PlatformBridge {
 
   static Future<PendingAutofillRequest?> getPendingAutofillRequest() async {
     if (!isAndroid) return null;
-    try {
-      final map = await _channel
-          .invokeMapMethod<String, dynamic>('getPendingAutofillRequest');
-      if (map == null || map['active'] != true) return null;
-      return PendingAutofillRequest(
-        webDomain: map['webDomain'] as String? ?? '',
-        packageName: map['packageName'] as String? ?? '',
-      );
-    } catch (_) {
-      return null;
-    }
+    final map = await _invokeMapOrNull(
+      _channel,
+      'getPendingAutofillRequest',
+      tag: 'platform.autofill',
+    );
+    if (map == null || map['active'] != true) return null;
+    return PendingAutofillRequest(
+      webDomain: map['webDomain'] as String? ?? '',
+      packageName: map['packageName'] as String? ?? '',
+    );
   }
 
   static void setPendingAutofillListener(
@@ -530,28 +679,29 @@ class PlatformBridge {
 
   static Future<PendingAutofillSave?> getPendingAutofillSave() async {
     if (!isAndroid) return null;
-    try {
-      final map = await _channel
-          .invokeMapMethod<String, dynamic>('getPendingAutofillSave');
-      if (map == null || map['active'] != true) return null;
-      final pwd = map['password'] as String? ?? '';
-      if (pwd.isEmpty) return null;
-      return PendingAutofillSave(
-        username: map['username'] as String? ?? '',
-        password: pwd,
-        webDomain: map['webDomain'] as String? ?? '',
-        packageName: map['packageName'] as String? ?? '',
-      );
-    } catch (_) {
-      return null;
-    }
+    final map = await _invokeMapOrNull(
+      _channel,
+      'getPendingAutofillSave',
+      tag: 'platform.autofill',
+    );
+    if (map == null || map['active'] != true) return null;
+    final pwd = map['password'] as String? ?? '';
+    if (pwd.isEmpty) return null;
+    return PendingAutofillSave(
+      username: map['username'] as String? ?? '',
+      password: pwd,
+      webDomain: map['webDomain'] as String? ?? '',
+      packageName: map['packageName'] as String? ?? '',
+    );
   }
 
   static Future<void> clearPendingAutofillSave() async {
     if (!isAndroid) return;
-    try {
-      await _channel.invokeMethod('clearPendingAutofillSave');
-    } catch (_) {}
+    await _invokeOrNull<void>(
+      _channel,
+      'clearPendingAutofillSave',
+      tag: 'platform.autofill',
+    );
   }
 
   static void setPendingAutofillSaveListener(
@@ -566,12 +716,15 @@ class PlatformBridge {
     required String password,
   }) async {
     if (!isAndroid) return;
-    try {
-      await _channel.invokeMethod('completeAutofillSelection', {
+    await _invokeOrNull<void>(
+      _channel,
+      'completeAutofillSelection',
+      arguments: {
         'username': username,
         'password': password,
-      });
-    } catch (_) {}
+      },
+      tag: 'platform.autofill',
+    );
   }
 
   static MethodChannel? get _activeHardwareChannel {
@@ -595,11 +748,30 @@ class PlatformBridge {
         supported: map['supported'] == true,
         backing: map['backing']?.toString() ?? 'none',
       );
-    } catch (_) {
+    } on MissingPluginException catch (e) {
+      AppDiagnostics.record(
+        'platform.hardware_key',
+        'hardwareKeyCapability unavailable',
+        error: e,
+        level: AppDiagnosticLevel.info,
+      );
       return const HardwareKeyCapability(supported: false, backing: 'none');
+    } on PlatformException catch (e) {
+      AppDiagnostics.record(
+        'platform.hardware_key',
+        'hardwareKeyCapability failed (${e.code})',
+        error: e,
+        level: AppDiagnosticLevel.error,
+      );
+      throw HardwareKeyException(
+        e.code,
+        e.message ?? '硬件密钥能力查询失败',
+      );
     }
   }
 
+  // Canonical D1-c platform bridge handling (DEF-045): MissingPluginException
+  // cleanly yields null in tests/unsupported hosts; PlatformException propagates.
   static Future<HardwareSealedDek?> sealDekHardware({
     required String vaultId,
     required Uint8List dek,
@@ -631,6 +803,7 @@ class PlatformBridge {
     }
   }
 
+  // Canonical D1-c platform bridge handling (DEF-045).
   static Future<Uint8List?> unsealDekHardware({
     required String vaultId,
     required String wrappedBase64,
@@ -665,8 +838,12 @@ class PlatformBridge {
   static Future<void> deleteHardwareKey(String vaultId) async {
     final ch = _activeHardwareChannel;
     if (ch == null) return;
-    try {
-      await ch.invokeMethod('deleteHardwareKey', {'vaultId': vaultId});
-    } catch (_) {}
+    await _invokeOrNull<void>(
+      ch,
+      'deleteHardwareKey',
+      arguments: {'vaultId': vaultId},
+      tag: 'platform.hardware_key',
+      platformErrorLevel: AppDiagnosticLevel.error,
+    );
   }
 }

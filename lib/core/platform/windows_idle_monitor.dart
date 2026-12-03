@@ -1,6 +1,8 @@
 import 'dart:ffi';
 import 'dart:io';
 
+import '../diagnostics/app_diagnostics.dart';
+
 typedef _GetLastInputInfoNative = Int32 Function(Pointer<Uint32> plii);
 typedef _GetLastInputInfoDart = int Function(Pointer<Uint32> plii);
 typedef _GetTickCountNative = Uint32 Function();
@@ -55,7 +57,12 @@ class WindowsIdleMonitor {
       // Unsigned 32-bit difference handles 49.7-day wraparound cleanly.
       final idleMs = (tickNow - lastTick) & 0xFFFFFFFF;
       return Duration(milliseconds: idleMs);
-    } catch (_) {
+    } catch (e) {
+      AppDiagnostics.record(
+        'platform.win32_idle',
+        'GetLastInputInfo FFI call failed',
+        error: e,
+      );
       return null;
     }
   }

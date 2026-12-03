@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../diagnostics/app_diagnostics.dart';
+
 class BrowserRegistrationResult {
   const BrowserRegistrationResult({
     required this.success,
@@ -67,7 +69,26 @@ class BrowserExtensionRegistrar {
         }
       }
       return ids;
-    } catch (_) {
+    } on FileSystemException catch (e) {
+      AppDiagnostics.record(
+        'ipc.registrar',
+        'Failed to read Chrome NMH manifest file',
+        error: e,
+      );
+      return const [];
+    } on FormatException catch (e) {
+      AppDiagnostics.record(
+        'ipc.registrar',
+        'Corrupted Chrome NMH manifest JSON',
+        error: e,
+      );
+      return const [];
+    } on TypeError catch (e) {
+      AppDiagnostics.record(
+        'ipc.registrar',
+        'Unexpected structure in Chrome NMH manifest',
+        error: e,
+      );
       return const [];
     }
   }
@@ -187,8 +208,30 @@ class BrowserExtensionRegistrar {
         'reg.exe',
         ['add', keyPath, '/ve', '/t', 'REG_SZ', '/d', value, '/f'],
       );
-      return res.exitCode == 0;
-    } catch (_) {
+      if (res.exitCode != 0) {
+        AppDiagnostics.record(
+          'ipc.registrar',
+          'reg.exe exited with code ${res.exitCode} for $keyPath',
+          level: AppDiagnosticLevel.error,
+        );
+        return false;
+      }
+      return true;
+    } on ProcessException catch (e) {
+      AppDiagnostics.record(
+        'ipc.registrar',
+        'Failed to execute reg.exe for HKCU registration',
+        error: e,
+        level: AppDiagnosticLevel.error,
+      );
+      return false;
+    } on IOException catch (e) {
+      AppDiagnostics.record(
+        'ipc.registrar',
+        'IO error executing reg.exe for HKCU registration',
+        error: e,
+        level: AppDiagnosticLevel.error,
+      );
       return false;
     }
   }

@@ -1,6 +1,8 @@
 import 'dart:ffi';
 import 'dart:io';
 
+import '../diagnostics/app_diagnostics.dart';
+
 typedef _OpenClipboardNative = Int32 Function(IntPtr hWndNewOwner);
 typedef _OpenClipboardDart = int Function(int hWndNewOwner);
 typedef _EmptyClipboardNative = Int32 Function();
@@ -182,7 +184,12 @@ class WindowsClipboard {
       _setDwordFormat(_registerFormatByName(fmtCanIncludeHistory), 0);
       _setDwordFormat(_registerFormatByName(fmtCanUploadCloud), 0);
       return true;
-    } catch (_) {
+    } catch (e) {
+      AppDiagnostics.record(
+        'platform.win32_clipboard',
+        'Win32 setSensitiveText FFI call failed',
+        error: e,
+      );
       return false;
     } finally {
       _closeClipboard();
@@ -217,7 +224,12 @@ class WindowsClipboard {
     if (!await _openClipboardWithRetry()) return null;
     try {
       return _readTextWhileOpen();
-    } catch (_) {
+    } catch (e) {
+      AppDiagnostics.record(
+        'platform.win32_clipboard',
+        'Win32 readText FFI call failed',
+        error: e,
+      );
       return null;
     } finally {
       _closeClipboard();
@@ -234,7 +246,12 @@ class WindowsClipboard {
         return _emptyClipboard() != 0;
       }
       return false;
-    } catch (_) {
+    } catch (e) {
+      AppDiagnostics.record(
+        'platform.win32_clipboard',
+        'Win32 clearIfMatches FFI call failed',
+        error: e,
+      );
       return false;
     } finally {
       _closeClipboard();

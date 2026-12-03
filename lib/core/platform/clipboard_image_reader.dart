@@ -2,6 +2,8 @@ import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../diagnostics/app_diagnostics.dart';
+
 typedef _OpenClipboardNative = Int32 Function(IntPtr hWndNewOwner);
 typedef _OpenClipboardDart = int Function(int hWndNewOwner);
 typedef _IsClipboardFormatAvailableNative = Int32 Function(Uint32 format);
@@ -79,7 +81,12 @@ class ClipboardImageReader {
       } finally {
         closeClipboard();
       }
-    } catch (_) {
+    } catch (e) {
+      AppDiagnostics.record(
+        'platform.win32_dib',
+        'Clipboard DIB read failed',
+        error: e,
+      );
       return null;
     }
   }
