@@ -1018,8 +1018,11 @@ class VaultRepository {
     return 'none';
   }
 
+  static bool isValidQuickPin(String pin) =>
+      pin.length >= 4 && pin.length <= 16 && pin.trim().isNotEmpty;
+
   Future<void> setQuickPin(UnlockedVault vault, String pin) async {
-    if (pin.length < 4 || pin.length > 16 || pin.trim().isEmpty) {
+    if (!isValidQuickPin(pin)) {
       throw VaultDecryptionException('PIN 码长度需为 4 至 16 位且不能全为空白');
     }
     final kdfParams = KdfParams(

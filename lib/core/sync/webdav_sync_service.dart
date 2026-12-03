@@ -822,23 +822,13 @@ class WebDavSyncService {
       masterPassword: masterPassword,
       useIsolate: useIsolate,
     );
-    var repairedVaultName = false;
-    try {
-      final rawHeader =
-          (jsonDecode(envelope) as Map<String, dynamic>)['header'];
-      if (rawHeader is Map<String, dynamic>) {
-        final rawVaultName = rawHeader['vaultName'] as String?;
-        repairedVaultName =
-            rawVaultName != null && rawVaultName != decrypted.header.vaultName;
-      }
-    } catch (_) {}
     return RestoredRemoteVault(
       header: decrypted.header,
       data: decrypted.data,
       dek: decrypted.dek,
       restoredAttachments: const {},
       fromV2Incremental: false,
-      repairedVaultName: repairedVaultName,
+      repairedVaultName: decrypted.repairedVaultName,
     );
   }
 

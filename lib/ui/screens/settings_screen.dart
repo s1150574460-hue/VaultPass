@@ -278,7 +278,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               if (saving) return;
               final pin = pinCtrl.text;
               final confirm = confirmCtrl.text;
-              if (pin.length < 4 || pin.length > 16 || pin.trim().isEmpty) {
+              if (!VaultRepository.isValidQuickPin(pin)) {
                 setDialogState(() => errMsg = l10n.settingsQuickPinLengthError);
                 return;
               }

@@ -249,11 +249,13 @@ class DecryptedVaultResult {
     required this.header,
     required this.data,
     required this.dek,
+    this.repairedVaultName = false,
   });
 
   final VaultHeader header;
   final VaultData data;
   final Uint8List dek;
+  final bool repairedVaultName;
 }
 
 /// Cryptographic primitives for `.vpx` vaults: Argon2id KDF + AES-256-GCM + KEK/DEK key wrapping.
@@ -708,10 +710,14 @@ class VaultCrypto {
     }
 
     final VaultHeader header;
+    final bool repairedVaultName;
     final EncryptedBlob payloadBlob;
     try {
-      header =
-          VaultHeader.fromJson(decoded['header'] as Map<String, dynamic>);
+      final rawHeaderMap = decoded['header'] as Map<String, dynamic>;
+      header = VaultHeader.fromJson(rawHeaderMap);
+      final rawVaultName = rawHeaderMap['vaultName'] as String?;
+      repairedVaultName =
+          rawVaultName != null && rawVaultName != header.vaultName;
       payloadBlob =
           EncryptedBlob.fromJson(decoded['payload'] as Map<String, dynamic>);
     } on VaultDecryptionException {
@@ -790,7 +796,12 @@ class VaultCrypto {
       if (data.vaultId != header.vaultId) {
         throw VaultDecryptionException('保险库标识不匹配');
       }
-      return DecryptedVaultResult(header: header, data: data, dek: resolvedDek);
+      return DecryptedVaultResult(
+        header: header,
+        data: data,
+        dek: resolvedDek,
+        repairedVaultName: repairedVaultName,
+      );
     } catch (_) {
       if (derivedDekLocally) {
         zeroize(resolvedDek);

@@ -344,13 +344,6 @@ class VaultImportExportService {
       return importFromCsv(normalized, vaultId: vaultId);
     }
     if (ext == 'txt') {
-      if (looksJson) {
-        try {
-          return importFromJson(normalized, vaultId: vaultId);
-        } on FormatException {
-          // Fall through to TXT parsing
-        }
-      }
       return importFromTxt(normalized, vaultId: vaultId);
     }
 
