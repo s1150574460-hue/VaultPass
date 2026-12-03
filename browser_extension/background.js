@@ -11,6 +11,7 @@
 
   const HOST_NAME = 'com.vaultpass.app';
   const STORAGE_KEY = 'vaultpass_ipc_client_v1';
+  const HANDSHAKE_TIMEOUT_MS = 15000;
 
   let clientConfig = null;
   let port = null;
@@ -24,6 +25,7 @@
   let txSeq = 0;
   let rxSeq = 0;
   let txQueue = Promise.resolve();
+  let rxQueue = Promise.resolve();
 
   let connectWaiters = [];
   let pairConfirmWaiters = [];
@@ -40,8 +42,14 @@
     if (isFirefox) {
       return api.storage.local.get(key).then((res) => res || {});
     }
-    return new Promise((resolve) => {
-      api.storage.local.get(key, (res) => resolve(res || {}));
+    return new Promise((resolve, reject) => {
+      api.storage.local.get(key, (res) => {
+        if (api.runtime.lastError) {
+          reject(new Error(api.runtime.lastError.message));
+        } else {
+          resolve(res || {});
+        }
+      });
     });
   }
 
@@ -64,8 +72,14 @@
     if (isFirefox) {
       return api.tabs.query(queryInfo);
     }
-    return new Promise((resolve) => {
-      api.tabs.query(queryInfo, (tabs) => resolve(tabs || []));
+    return new Promise((resolve, reject) => {
+      api.tabs.query(queryInfo, (tabs) => {
+        if (api.runtime.lastError) {
+          reject(new Error(api.runtime.lastError.message));
+        } else {
+          resolve(tabs || []);
+        }
+      });
     });
   }
 
@@ -130,22 +144,81 @@
 
   function resolveConnectWaiters(value) {
     const waiters = connectWaiters.splice(0);
-    for (const w of waiters) w.resolve(value);
+    for (const w of waiters) {
+      if (w.timer) clearTimeout(w.timer);
+      w.resolve(value);
+    }
   }
 
   function rejectConnectWaiters(err) {
     const waiters = connectWaiters.splice(0);
-    for (const w of waiters) w.reject(err);
+    for (const w of waiters) {
+      if (w.timer) clearTimeout(w.timer);
+      w.reject(err);
+    }
   }
 
   function resolvePairWaiters(value) {
     const waiters = pairConfirmWaiters.splice(0);
-    for (const w of waiters) w.resolve(value);
+    for (const w of waiters) {
+      if (w.timer) clearTimeout(w.timer);
+      w.resolve(value);
+    }
   }
 
   function rejectPairWaiters(err) {
     const waiters = pairConfirmWaiters.splice(0);
-    for (const w of waiters) w.reject(err);
+    for (const w of waiters) {
+      if (w.timer) clearTimeout(w.timer);
+      w.reject(err);
+    }
+  }
+
+  function addConnectWaiter() {
+    return new Promise((resolve, reject) => {
+      const waiter = {
+        resolve,
+        reject,
+        timer: null,
+      };
+      waiter.timer = setTimeout(() => {
+        const idx = connectWaiters.indexOf(waiter);
+        if (idx >= 0) {
+          connectWaiters.splice(idx, 1);
+        }
+        const msg = '连接 VaultPass 桌面端超时';
+        if (status === 'connecting') {
+          resetConnectionState('error', msg);
+          rejectConnectWaiters(new Error(msg));
+        }
+        reject(new Error(msg));
+      }, HANDSHAKE_TIMEOUT_MS);
+      connectWaiters.push(waiter);
+    });
+  }
+
+  function addPairWaiter() {
+    return new Promise((resolve, reject) => {
+      const waiter = {
+        resolve,
+        reject,
+        timer: null,
+      };
+      waiter.timer = setTimeout(() => {
+        const idx = pairConfirmWaiters.indexOf(waiter);
+        if (idx >= 0) {
+          pairConfirmWaiters.splice(idx, 1);
+        }
+        const msg = '配对确认超时';
+        if (status === 'verifying_pair') {
+          pendingSecrets = null;
+          status = pairingContext ? 'pairing_required' : 'error';
+          lastError = msg;
+        }
+        reject(new Error(msg));
+      }, HANDSHAKE_TIMEOUT_MS);
+      pairConfirmWaiters.push(waiter);
+    });
   }
 
   function rejectAllRpc(message) {
@@ -158,10 +231,11 @@
 
   function resetConnectionState(nextStatus = 'disconnected', errMsg = null) {
     if (port) {
-      try {
-        port.disconnect();
-      } catch (_) {}
+      const oldPort = port;
       port = null;
+      try {
+        oldPort.disconnect();
+      } catch (_) {}
     }
     status = nextStatus;
     lastError = errMsg;
@@ -172,6 +246,8 @@
     sessionKey = null;
     txSeq = 0;
     rxSeq = 0;
+    txQueue = Promise.resolve();
+    rxQueue = Promise.resolve();
     rejectAllRpc(errMsg || '与桌面端连接已断开');
   }
 
@@ -216,14 +292,14 @@
       return getPublicStatus();
     }
 
-    const connectPromise = new Promise((resolve, reject) => {
-      connectWaiters.push({ resolve, reject });
-    });
+    const connectPromise = addConnectWaiter();
 
     if (!port || status === 'disconnected' || status === 'error') {
       resetConnectionState('connecting', null);
+      let currentPort = null;
       try {
-        port = api.runtime.connectNative(HOST_NAME);
+        currentPort = api.runtime.connectNative(HOST_NAME);
+        port = currentPort;
       } catch (err) {
         const msg =
           (err && err.message) ||
@@ -233,13 +309,23 @@
         return connectPromise;
       }
 
-      port.onMessage.addListener((msg) => {
-        handleNativeMessage(msg).catch((err) => {
-          lastError = err.message || String(err);
-        });
+      currentPort.onMessage.addListener((msg) => {
+        rxQueue = rxQueue
+          .then(() => {
+            if (port !== currentPort) return;
+            return handleNativeMessage(msg);
+          })
+          .catch((err) => {
+            if (port !== currentPort) return;
+            const errMsg = (err && err.message) || String(err);
+            resetConnectionState('error', errMsg);
+            rejectConnectWaiters(new Error(errMsg));
+            rejectPairWaiters(new Error(errMsg));
+          });
       });
 
-      port.onDisconnect.addListener(() => {
+      currentPort.onDisconnect.addListener(() => {
+        if (port !== currentPort) return;
         const runtimeErr =
           api.runtime.lastError && api.runtime.lastError.message
             ? api.runtime.lastError.message
@@ -259,6 +345,7 @@
       });
 
       sendHello().catch((err) => {
+        if (port !== currentPort) return;
         const msg = err.message || String(err);
         resetConnectionState('error', msg);
         rejectConnectWaiters(new Error(msg));
@@ -449,9 +536,7 @@
     status = 'verifying_pair';
     lastError = null;
 
-    const waitPromise = new Promise((resolve, reject) => {
-      pairConfirmWaiters.push({ resolve, reject });
-    });
+    const waitPromise = addPairWaiter();
 
     port.postMessage({
       type: 'pair_confirm',

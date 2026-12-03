@@ -39,8 +39,14 @@
     if (isFirefox) {
       return api.tabs.query(queryInfo);
     }
-    return new Promise((resolve) => {
-      api.tabs.query(queryInfo, (tabs) => resolve(tabs || []));
+    return new Promise((resolve, reject) => {
+      api.tabs.query(queryInfo, (tabs) => {
+        if (api.runtime.lastError) {
+          reject(new Error(api.runtime.lastError.message));
+        } else {
+          resolve(tabs || []);
+        }
+      });
     });
   }
 
@@ -197,7 +203,13 @@
   }
 
   async function loadActiveSiteHost() {
-    const tabs = await tabsQuery({ active: true, currentWindow: true });
+    let tabs = [];
+    try {
+      tabs = await tabsQuery({ active: true, currentWindow: true });
+    } catch (_) {
+      siteHostEl.textContent = '无法获取当前页面';
+      return;
+    }
     const url = tabs[0] && tabs[0].url;
     try {
       siteHostEl.textContent = url ? new URL(url).host || url : '未知页面';
