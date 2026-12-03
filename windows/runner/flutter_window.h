@@ -70,6 +70,7 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       windows_channel_;
   bool wts_registered_ = false;
+  bool ipc_pipe_started_ = false;
   bool tray_added_ = false;
   UINT taskbar_created_msg_ = 0;
   NOTIFYICONDATAW tray_icon_{};

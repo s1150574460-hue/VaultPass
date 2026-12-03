@@ -655,8 +655,13 @@ bool FlutterWindow::OnCreate() {
             }
           }
           const std::string payload = ReadStringArg(args, "payload");
-          ipc_pipe_.SendMessageToClient(conn_id, payload);
-          result->Success();
+          const bool sent = ipc_pipe_.SendMessageToClient(conn_id, payload);
+          if (sent) {
+            result->Success();
+          } else {
+            result->Error("IPC_SEND_FAILED",
+                          "Failed to send message to browser IPC client");
+          }
         } else if (call.method_name() == "hardwareKeyCapability") {
           const auto cap = VaultPassTpmKeystore::GetHardwareCapability();
           flutter::EncodableMap reply;
@@ -670,6 +675,8 @@ bool FlutterWindow::OnCreate() {
           std::string dek_base64 = ReadStringArg(args, "dekBase64");
           const auto sealed =
               VaultPassTpmKeystore::SealDek(vault_id, dek_base64);
+          // Scrub local copy of Base64 DEK; Flutter's immutable EncodableValue
+          // buffer cannot be mutated in place and is freed when call returns.
           if (!dek_base64.empty()) {
             ::SecureZeroMemory(dek_base64.data(), dek_base64.size());
           }
@@ -704,8 +711,22 @@ bool FlutterWindow::OnCreate() {
             result->Error(unsealed.error_code, unsealed.error_message);
           }
         } else if (call.method_name() == "deleteHardwareKey") {
-          VaultPassTpmKeystore::DeleteKey(ReadStringArg(args, "vaultId"));
-          result->Success();
+          const auto del =
+              VaultPassTpmKeystore::DeleteKey(ReadStringArg(args, "vaultId"));
+          if (del.ok) {
+            result->Success();
+          } else {
+            result->Error(del.error_code, del.error_message);
+          }
+        } else if (call.method_name() == "getStartupDiagnostics") {
+          flutter::EncodableMap diag;
+          diag[flutter::EncodableValue("hotkeyRegistered")] =
+              flutter::EncodableValue(hotkey_registered_);
+          diag[flutter::EncodableValue("ipcPipeStarted")] =
+              flutter::EncodableValue(ipc_pipe_started_);
+          diag[flutter::EncodableValue("wtsRegistered")] =
+              flutter::EncodableValue(wts_registered_);
+          result->Success(flutter::EncodableValue(diag));
         } else if (call.method_name() == "getLaunchAtStartup") {
           result->Success(
               flutter::EncodableValue(GetLaunchAtStartupEnabled()));
@@ -770,11 +791,21 @@ bool FlutterWindow::OnCreate() {
   // remote/virtual display adapters are never blacked out unintentionally.
   taskbar_created_msg_ = ::RegisterWindowMessageW(L"TaskbarCreated");
   InitSystemTray();
-  SetAssistantHotkeyEnabled(true);
-  ipc_pipe_.Start(GetHandle(), kWmIpcQueue);
+  if (!SetAssistantHotkeyEnabled(true)) {
+    ::OutputDebugStringA(
+        "VaultPass: Failed to register global assistant hotkey.\n");
+  }
+  ipc_pipe_started_ = ipc_pipe_.Start(GetHandle(), kWmIpcQueue);
+  if (!ipc_pipe_started_) {
+    ::OutputDebugStringA("VaultPass: Failed to start browser IPC pipe.\n");
+  }
   wts_registered_ =
       ::WTSRegisterSessionNotification(GetHandle(), NOTIFY_FOR_THIS_SESSION) !=
       FALSE;
+  if (!wts_registered_) {
+    ::OutputDebugStringA(
+        "VaultPass: Failed to register WTS session lock notification.\n");
+  }
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     if (this->start_minimized_) {

@@ -25,12 +25,18 @@ struct UnsealResult {
   std::string error_message;
 };
 
+struct DeleteResult {
+  bool ok = false;
+  std::string error_code;
+  std::string error_message;
+};
+
 CapabilityResult GetHardwareCapability();
 SealResult SealDek(const std::string& vault_id, const std::string& dek_base64);
 UnsealResult UnsealDek(const std::string& vault_id,
                        const std::string& wrapped_base64,
                        const std::string& backing);
-void DeleteKey(const std::string& vault_id);
+DeleteResult DeleteKey(const std::string& vault_id);
 
 }  // namespace VaultPassTpmKeystore
 

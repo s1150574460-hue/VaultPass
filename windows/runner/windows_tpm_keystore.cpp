@@ -215,21 +215,37 @@ SECURITY_STATUS UnsealWithProvider(LPCWSTR provider_name,
   return ERROR_SUCCESS;
 }
 
-void DeleteFromProvider(LPCWSTR provider_name, const std::wstring& key_name) {
+SECURITY_STATUS DeleteFromProvider(LPCWSTR provider_name,
+                                   const std::wstring& key_name) {
   ScopedProv prov;
-  if (::NCryptOpenStorageProvider(&prov.handle, provider_name, 0) !=
-      ERROR_SUCCESS) {
-    return;
+  SECURITY_STATUS st =
+      ::NCryptOpenStorageProvider(&prov.handle, provider_name, 0);
+  if (st != ERROR_SUCCESS) {
+    if (st == NTE_NOT_FOUND || st == NTE_BAD_KEYSET ||
+        st == NTE_PROV_TYPE_NOT_DEF || st == NTE_KEYSET_NOT_DEF ||
+        st == NTE_BAD_PROVIDER) {
+      return ERROR_SUCCESS;
+    }
+    return st;
   }
   ScopedKey key;
-  if (::NCryptOpenKey(prov.handle, &key.handle, key_name.c_str(), 0, 0) !=
-      ERROR_SUCCESS) {
-    return;
+  st = ::NCryptOpenKey(prov.handle, &key.handle, key_name.c_str(), 0, 0);
+  if (st != ERROR_SUCCESS) {
+    if (st == NTE_NOT_FOUND || st == NTE_BAD_KEYSET) {
+      return ERROR_SUCCESS;
+    }
+    return st;
   }
-  if (::NCryptDeleteKey(key.handle, 0) == ERROR_SUCCESS) {
+  st = ::NCryptDeleteKey(key.handle, 0);
+  if (st == ERROR_SUCCESS) {
     // NCryptDeleteKey releases the key handle upon success.
     key.handle = 0;
+    return ERROR_SUCCESS;
   }
+  if (st == NTE_NOT_FOUND || st == NTE_BAD_KEYSET) {
+    return ERROR_SUCCESS;
+  }
+  return st;
 }
 
 }  // namespace
@@ -337,11 +353,30 @@ UnsealResult UnsealDek(const std::string& vault_id,
   return res;
 }
 
-void DeleteKey(const std::string& vault_id) {
-  if (!IsSafeVaultId(vault_id)) return;
+DeleteResult DeleteKey(const std::string& vault_id) {
+  DeleteResult res;
+  if (!IsSafeVaultId(vault_id)) {
+    res.error_code = "INVALID_ARG";
+    res.error_message = "Invalid vaultId";
+    return res;
+  }
   const std::wstring key_name = BuildKeyName(vault_id);
-  DeleteFromProvider(MS_PLATFORM_CRYPTO_PROVIDER, key_name);
-  DeleteFromProvider(MS_KEY_STORAGE_PROVIDER, key_name);
+  const SECURITY_STATUS tpm_st =
+      DeleteFromProvider(MS_PLATFORM_CRYPTO_PROVIDER, key_name);
+  const SECURITY_STATUS ksp_st =
+      DeleteFromProvider(MS_KEY_STORAGE_PROVIDER, key_name);
+  if (tpm_st != ERROR_SUCCESS) {
+    res.error_code = "DELETE_KEY_FAILED";
+    res.error_message = FormatNtStatus("Windows CNG key delete failed", tpm_st);
+    return res;
+  }
+  if (ksp_st != ERROR_SUCCESS) {
+    res.error_code = "DELETE_KEY_FAILED";
+    res.error_message = FormatNtStatus("Windows CNG key delete failed", ksp_st);
+    return res;
+  }
+  res.ok = true;
+  return res;
 }
 
 }  // namespace VaultPassTpmKeystore
