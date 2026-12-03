@@ -537,11 +537,21 @@
         await ensureClientConfig();
         try {
           await ensureConnected();
-          if (status === 'connected') {
+        } catch (_) {
+          // Offline / handshake errors are recorded in status & lastError.
+        }
+        if (status === 'connected') {
+          try {
             const rpcStatus = await sendRpc('status', {});
             return { ok: true, ...getPublicStatus(), vault: rpcStatus };
+          } catch (err) {
+            return {
+              ok: false,
+              error: (err && err.message) || '查询桌面端状态失败',
+              ...getPublicStatus(),
+            };
           }
-        } catch (_) {}
+        }
         return { ok: true, ...getPublicStatus() };
       }
 
@@ -612,6 +622,8 @@
           password: cred.password || '',
         };
 
+        let injectError = null;
+        let execError = null;
         if (api.scripting && typeof api.scripting.executeScript === 'function') {
           let allFrames = true;
           try {
@@ -626,7 +638,9 @@
                 target: { tabId: tab.id, allFrames: false },
                 files: ['content.js'],
               });
-            } catch (_) {}
+            } catch (topErr) {
+              injectError = (topErr && topErr.message) || String(topErr);
+            }
           }
 
           let results = [];
@@ -640,6 +654,7 @@
               args: [fillPayload],
             });
           } catch (err) {
+            execError = (err && err.message) || String(err);
             results = [];
           }
 
@@ -679,6 +694,11 @@
         } catch (err) {
           const rawMsg = (err && err.message) || '';
           if (rawMsg.includes('Receiving end does not exist')) {
+            if (execError || injectError) {
+              throw new Error(
+                `页面脚本注入或执行失败：${execError || injectError}`
+              );
+            }
             throw new Error(
               '页面脚本未就绪，请先刷新一次当前网页标签页后再点击填充'
             );

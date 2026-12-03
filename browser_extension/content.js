@@ -262,7 +262,11 @@
       if (isFirefox) {
         api.runtime.sendMessage(payload).catch(() => {});
       } else {
-        api.runtime.sendMessage(payload, () => {});
+        // Best-effort T3/T4 credential capture: read lastError to avoid Chrome
+        // "Unchecked runtime.lastError" noise without blocking page form submit.
+        api.runtime.sendMessage(payload, () => {
+          void api.runtime.lastError;
+        });
       }
     } catch (_) {}
   }

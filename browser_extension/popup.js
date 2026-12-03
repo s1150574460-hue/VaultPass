@@ -54,6 +54,15 @@
     bannerEl.textContent = text;
   }
 
+  async function tryWriteClipboard(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   function setBadge(kind, text) {
     statusBadgeEl.className = `badge badge-${kind}`;
     statusBadgeEl.textContent = text;
@@ -113,13 +122,20 @@
           return;
         }
         if (res.totp) {
-          await navigator.clipboard.writeText(res.totp).catch(() => {});
-          showBanner(
-            'ok',
-            res.hadPasswordField
-              ? '已填充凭据，并同步复制 2FA 验证码'
-              : '已填充账号/邮箱/手机号，并复制 2FA（下一步再点填充密码）'
-          );
+          const copied = await tryWriteClipboard(res.totp);
+          if (copied) {
+            showBanner(
+              'ok',
+              res.hadPasswordField
+                ? '已填充凭据，并同步复制 2FA 验证码'
+                : '已填充账号/邮箱/手机号，并复制 2FA（下一步再点填充密码）'
+            );
+          } else {
+            showBanner(
+              'err',
+              '已填充凭据，但 2FA 验证码复制到剪贴板失败（请检查剪贴板权限）'
+            );
+          }
         } else {
           showBanner(
             'ok',
@@ -143,7 +159,11 @@
           showBanner('err', res.error || '读取密码失败');
           return;
         }
-        await navigator.clipboard.writeText(res.data.password || '');
+        const copied = await tryWriteClipboard(res.data.password || '');
+        if (!copied) {
+          showBanner('err', '复制密码失败，请检查浏览器剪贴板权限');
+          return;
+        }
         showBanner('ok', '已复制密码到剪贴板');
       });
       actions.appendChild(copyPwdBtn);
@@ -161,7 +181,11 @@
             showBanner('err', res.error || '当前条目的 2FA 不可用');
             return;
           }
-          await navigator.clipboard.writeText(res.data.totp);
+          const copied = await tryWriteClipboard(res.data.totp);
+          if (!copied) {
+            showBanner('err', '复制 2FA 验证码失败，请检查浏览器剪贴板权限');
+            return;
+          }
           showBanner('ok', `已复制 2FA：${res.data.totp}`);
         });
         actions.appendChild(copyTotpBtn);
@@ -199,6 +223,11 @@
     }
 
     if (state.status === 'connected') {
+      if (state.ok === false) {
+        setBadge('err', '状态异常');
+        showBanner('err', state.error || '查询桌面端状态失败');
+        return;
+      }
       const unlocked = state.vault && state.vault.unlocked;
       setBadge(unlocked ? 'ok' : 'warn', unlocked ? '已连接' : '桌面端已锁定');
       credentialsSectionEl.classList.remove('hidden');
@@ -262,8 +291,12 @@
     const pwd = res.data.password;
     generatedPwdTextEl.textContent = pwd;
     generatedPwdBoxEl.classList.remove('hidden');
-    await navigator.clipboard.writeText(pwd).catch(() => {});
-    showBanner('ok', '已生成 20 位强密码并复制到剪贴板');
+    const copied = await tryWriteClipboard(pwd);
+    if (copied) {
+      showBanner('ok', '已生成 20 位强密码并复制到剪贴板');
+    } else {
+      showBanner('err', '已生成 20 位密码，但复制到剪贴板失败，请手动复制上方密码');
+    }
   });
 
   loadActiveSiteHost().then(refreshAll);
