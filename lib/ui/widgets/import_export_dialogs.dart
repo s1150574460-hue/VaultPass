@@ -550,11 +550,14 @@ Future<void> showImportPasswordFileFlow(
       );
       return;
     }
+    final baseMsg =
+        l10n.importSuccessToast(result.items.length, result.detectedFormat);
+    final skippedSuffix = result.skippedCount > 0
+        ? '（已跳过 ${result.skippedCount} 条无效或已删除记录）'
+        : '';
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(
-          l10n.importSuccessToast(result.items.length, result.detectedFormat),
-        ),
+        content: Text('$baseMsg$skippedSuffix'),
       ),
     );
   } on FormatException catch (e) {

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:csv/csv.dart';
 import 'package:uuid/uuid.dart';
 
+import '../diagnostics/app_diagnostics.dart';
 import '../models/login_templates.dart';
 import '../models/vault_models.dart';
 
@@ -123,8 +124,15 @@ class VaultImportExportService {
       final slice = bytes.sublist(3);
       try {
         return utf8.decode(slice);
-      } on FormatException {
-        return utf8.decode(slice, allowMalformed: true);
+      } on FormatException catch (e) {
+        AppDiagnostics.record(
+          'import.decode',
+          'Non-UTF-8 byte sequence rejected (UTF-8 BOM)',
+          error: e,
+        );
+        throw const FormatException(
+          '文件编码不是有效的 UTF-8（可能是 GBK/ANSI），请先将其转换为 UTF-8 后再导入',
+        );
       }
     }
     // UTF-16 LE BOM
@@ -145,8 +153,15 @@ class VaultImportExportService {
     }
     try {
       return utf8.decode(bytes);
-    } on FormatException {
-      return utf8.decode(bytes, allowMalformed: true);
+    } on FormatException catch (e) {
+      AppDiagnostics.record(
+        'import.decode',
+        'Non-UTF-8 byte sequence rejected',
+        error: e,
+      );
+      throw const FormatException(
+        '文件编码不是有效的 UTF-8（可能是 GBK/ANSI），请先将其转换为 UTF-8 后再导入',
+      );
     }
   }
 
@@ -1068,7 +1083,12 @@ class VaultImportExportService {
     final dynamic decoded;
     try {
       decoded = jsonDecode(normalized);
-    } catch (_) {
+    } on FormatException catch (e) {
+      AppDiagnostics.record(
+        'import.json',
+        'Invalid JSON syntax in import file',
+        error: e,
+      );
       throw const FormatException('JSON 格式无效，无法解析文件内容');
     }
 
@@ -1183,7 +1203,20 @@ class VaultImportExportService {
       final VaultItem parsed;
       try {
         parsed = VaultItem.fromJson(entry);
-      } catch (_) {
+      } on FormatException catch (e) {
+        AppDiagnostics.record(
+          'import.vaultpass_json',
+          'Skipped malformed VaultPass JSON item',
+          error: e,
+        );
+        skipped++;
+        continue;
+      } on TypeError catch (e) {
+        AppDiagnostics.record(
+          'import.vaultpass_json',
+          'Skipped VaultPass JSON item with invalid field types',
+          error: e,
+        );
         skipped++;
         continue;
       }

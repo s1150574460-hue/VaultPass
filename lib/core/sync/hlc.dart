@@ -2,6 +2,8 @@ import 'dart:math';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../diagnostics/app_diagnostics.dart';
+
 /// Hybrid Logical Clock (HLC) timestamp formatted canonically so string sort == causal order:
 /// `<16-digit ms>-<4-digit hex counter>-<nodeId>`.
 class HlcTimestamp implements Comparable<HlcTimestamp> {
@@ -127,8 +129,12 @@ class HlcClock {
       } else {
         await prefs.setString(_prefsKey, _nodeId);
       }
-    } catch (_) {
-      // Tests or headless environments may skip SharedPreferences initialization.
+    } on Exception catch (e) {
+      AppDiagnostics.record(
+        'sync.hlc',
+        'Failed to persist HLC node ID; using ephemeral node ID',
+        error: e,
+      );
     }
     _last = HlcTimestamp(
       physicalMs: _last.physicalMs,

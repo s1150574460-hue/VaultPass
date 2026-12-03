@@ -100,14 +100,22 @@ class ItemField {
         'isCustom': isCustom,
       };
 
-  factory ItemField.fromJson(Map<String, dynamic> json) => ItemField(
-        id: json['id'] as String? ?? '',
-        label: json['label'] as String? ?? '',
-        value: json['value'] as String? ?? '',
-        type: FieldType.fromId(json['type'] as String?),
-        isSensitive: json['isSensitive'] as bool? ?? false,
-        isCustom: json['isCustom'] as bool? ?? false,
-      );
+  factory ItemField.fromJson(Map<String, dynamic> json) {
+    final id = json['id'];
+    final label = json['label'];
+    final value = json['value'];
+    if (id is! String || id.isEmpty || label is! String || value is! String) {
+      throw const FormatException('ItemField 缺少必填字段或类型无效');
+    }
+    return ItemField(
+      id: id,
+      label: label,
+      value: value,
+      type: FieldType.fromId(json['type'] as String?),
+      isSensitive: json['isSensitive'] as bool? ?? false,
+      isCustom: json['isCustom'] as bool? ?? false,
+    );
+  }
 }
 
 /// Historical password entry recorded when a password field changes.
@@ -125,13 +133,19 @@ class PasswordHistoryEntry {
         'changedAt': changedAt.toUtc().toIso8601String(),
       };
 
-  factory PasswordHistoryEntry.fromJson(Map<String, dynamic> json) =>
-      PasswordHistoryEntry(
-        value: json['value'] as String? ?? '',
-        changedAt: DateTime.tryParse(json['changedAt'] as String? ?? '')
-                ?.toUtc() ??
-            DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
-      );
+  factory PasswordHistoryEntry.fromJson(Map<String, dynamic> json) {
+    final value = json['value'];
+    final changedAtRaw = json['changedAt'];
+    final changedAt =
+        changedAtRaw is String ? DateTime.tryParse(changedAtRaw)?.toUtc() : null;
+    if (value is! String || changedAt == null) {
+      throw const FormatException('PasswordHistoryEntry 缺少必填字段或时间戳无效');
+    }
+    return PasswordHistoryEntry(
+      value: value,
+      changedAt: changedAt,
+    );
+  }
 }
 
 /// Encrypted binary file attachment metadata stored inside an item.
@@ -167,19 +181,39 @@ class VaultAttachment {
         'createdAt': createdAt.toUtc().toIso8601String(),
       };
 
-  factory VaultAttachment.fromJson(Map<String, dynamic> json) =>
-      VaultAttachment(
-        id: json['id'] as String? ?? '',
-        fileName: json['fileName'] as String? ?? 'attachment.bin',
-        mimeType: json['mimeType'] as String? ?? 'application/octet-stream',
-        sizeBytes: json['sizeBytes'] as int? ?? 0,
-        sha256Hex: json['sha256Hex'] as String? ?? '',
-        chunkSize: json['chunkSize'] as int? ?? 65536,
-        chunkCount: json['chunkCount'] as int? ?? 1,
-        createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '')
-                ?.toUtc() ??
-            DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
-      );
+  factory VaultAttachment.fromJson(Map<String, dynamic> json) {
+    final id = json['id'];
+    final sha256Hex = json['sha256Hex'];
+    final sizeBytes = json['sizeBytes'];
+    final chunkSize = json['chunkSize'] ?? 65536;
+    final chunkCount = json['chunkCount'];
+    final createdAtRaw = json['createdAt'];
+    final createdAt =
+        createdAtRaw is String ? DateTime.tryParse(createdAtRaw)?.toUtc() : null;
+    if (id is! String ||
+        id.isEmpty ||
+        sha256Hex is! String ||
+        sha256Hex.isEmpty ||
+        sizeBytes is! int ||
+        sizeBytes < 0 ||
+        chunkSize is! int ||
+        chunkSize <= 0 ||
+        chunkCount is! int ||
+        chunkCount < 1 ||
+        createdAt == null) {
+      throw const FormatException('VaultAttachment 缺少必填字段、数值越界或时间戳无效');
+    }
+    return VaultAttachment(
+      id: id,
+      fileName: json['fileName'] as String? ?? 'attachment.bin',
+      mimeType: json['mimeType'] as String? ?? 'application/octet-stream',
+      sizeBytes: sizeBytes,
+      sha256Hex: sha256Hex,
+      chunkSize: chunkSize,
+      chunkCount: chunkCount,
+      createdAt: createdAt,
+    );
+  }
 }
 
 /// Core vault entry supporting templates, custom fields, tags, attachments, and tombstones.
@@ -358,42 +392,63 @@ class VaultItem {
         'iconName': iconName,
       };
 
-  factory VaultItem.fromJson(Map<String, dynamic> json) => VaultItem(
-        id: json['id'] as String? ?? '',
-        vaultId: json['vaultId'] as String? ?? '',
-        category: ItemCategory.fromId(json['category'] as String?),
-        title: json['title'] as String? ?? '',
-        subtitle: json['subtitle'] as String? ?? '',
-        fields: (json['fields'] as List<dynamic>? ?? const [])
-            .map((e) => ItemField.fromJson(e as Map<String, dynamic>))
-            .toList(),
-        tags: (json['tags'] as List<dynamic>? ?? const [])
-            .map((e) => e.toString())
-            .toList(),
-        isFavorite: json['isFavorite'] as bool? ?? false,
-        isArchived: json['isArchived'] as bool? ?? false,
-        deletedAt: json['deletedAt'] == null
-            ? null
-            : DateTime.tryParse(json['deletedAt'] as String)?.toUtc(),
-        createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '')
-                ?.toUtc() ??
-            DateTime.now().toUtc(),
-        updatedAt: DateTime.tryParse(json['updatedAt'] as String? ?? '')
-                ?.toUtc() ??
-            DateTime.now().toUtc(),
-        passwordHistory:
-            (json['passwordHistory'] as List<dynamic>? ?? const [])
-                .map((e) =>
-                    PasswordHistoryEntry.fromJson(e as Map<String, dynamic>))
-                .toList(),
-        attachments: (json['attachments'] as List<dynamic>? ?? const [])
-            .map((e) => VaultAttachment.fromJson(e as Map<String, dynamic>))
-            .toList(),
-        itemHlc: json['itemHlc'] as String? ?? '',
-        fieldHlcs: (json['fieldHlcs'] as Map<String, dynamic>? ?? const {})
-            .map((k, v) => MapEntry(k, v.toString())),
-        iconName: json['iconName'] as String?,
-      );
+  factory VaultItem.fromJson(Map<String, dynamic> json) {
+    final id = json['id'];
+    final vaultId = json['vaultId'];
+    final createdAtRaw = json['createdAt'];
+    final updatedAtRaw = json['updatedAt'];
+    final createdAt =
+        createdAtRaw is String ? DateTime.tryParse(createdAtRaw)?.toUtc() : null;
+    final updatedAt =
+        updatedAtRaw is String ? DateTime.tryParse(updatedAtRaw)?.toUtc() : null;
+    if (id is! String ||
+        id.isEmpty ||
+        vaultId is! String ||
+        vaultId.isEmpty ||
+        createdAt == null ||
+        updatedAt == null) {
+      throw const FormatException('VaultItem 缺少必填 ID 或时间戳无效');
+    }
+    final deletedRaw = json['deletedAt'];
+    DateTime? deletedAt;
+    if (deletedRaw != null) {
+      if (deletedRaw is! String) {
+        throw const FormatException('VaultItem.deletedAt 类型无效');
+      }
+      deletedAt = DateTime.tryParse(deletedRaw)?.toUtc();
+      if (deletedAt == null) {
+        throw const FormatException('VaultItem.deletedAt 时间戳无效');
+      }
+    }
+    return VaultItem(
+      id: id,
+      vaultId: vaultId,
+      category: ItemCategory.fromId(json['category'] as String?),
+      title: json['title'] as String? ?? '',
+      subtitle: json['subtitle'] as String? ?? '',
+      fields: (json['fields'] as List<dynamic>? ?? const [])
+          .map((e) => ItemField.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      tags: (json['tags'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      isFavorite: json['isFavorite'] as bool? ?? false,
+      isArchived: json['isArchived'] as bool? ?? false,
+      deletedAt: deletedAt,
+      createdAt: createdAt,
+      updatedAt: updatedAt,
+      passwordHistory: (json['passwordHistory'] as List<dynamic>? ?? const [])
+          .map((e) => PasswordHistoryEntry.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      attachments: (json['attachments'] as List<dynamic>? ?? const [])
+          .map((e) => VaultAttachment.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      itemHlc: json['itemHlc'] as String? ?? '',
+      fieldHlcs: (json['fieldHlcs'] as Map<String, dynamic>? ?? const {})
+          .map((k, v) => MapEntry(k, v.toString())),
+      iconName: json['iconName'] as String?,
+    );
+  }
 }
 
 /// Decrypted payload stored inside a `.vpx` vault container.
@@ -431,16 +486,30 @@ class VaultData {
         'updatedAt': updatedAt.toUtc().toIso8601String(),
       };
 
-  factory VaultData.fromJson(Map<String, dynamic> json) => VaultData(
-        vaultId: json['vaultId'] as String? ?? '',
-        schemaVersion: json['schemaVersion'] as int? ?? 1,
-        items: (json['items'] as List<dynamic>? ?? const [])
-            .map((e) => VaultItem.fromJson(e as Map<String, dynamic>))
-            .toList(),
-        updatedAt: DateTime.tryParse(json['updatedAt'] as String? ?? '')
-                ?.toUtc() ??
-            DateTime.now().toUtc(),
-      );
+  factory VaultData.fromJson(Map<String, dynamic> json) {
+    final vaultId = json['vaultId'];
+    final schemaVersion = json['schemaVersion'];
+    final itemsRaw = json['items'];
+    final updatedAtRaw = json['updatedAt'];
+    final updatedAt =
+        updatedAtRaw is String ? DateTime.tryParse(updatedAtRaw)?.toUtc() : null;
+    if (vaultId is! String ||
+        vaultId.isEmpty ||
+        schemaVersion is! int ||
+        schemaVersion < 1 ||
+        itemsRaw is! List<dynamic> ||
+        updatedAt == null) {
+      throw const FormatException('VaultData 缺少必填字段或版本号/时间戳无效');
+    }
+    return VaultData(
+      vaultId: vaultId,
+      schemaVersion: schemaVersion,
+      items: itemsRaw
+          .map((e) => VaultItem.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      updatedAt: updatedAt,
+    );
+  }
 
   String toJsonString() => jsonEncode(toJson());
 }
@@ -518,10 +587,32 @@ class VaultSummary {
       };
 
   factory VaultSummary.fromJson(Map<String, dynamic> json) {
-    final filePath = json['filePath'] as String? ?? '';
+    final id = json['id'];
+    final filePath = json['filePath'];
+    final createdAtRaw = json['createdAt'];
+    final createdAt =
+        createdAtRaw is String ? DateTime.tryParse(createdAtRaw)?.toUtc() : null;
+    if (id is! String ||
+        id.isEmpty ||
+        filePath is! String ||
+        filePath.isEmpty ||
+        createdAt == null) {
+      throw const FormatException('VaultSummary 缺少必填字段或创建时间无效');
+    }
+    final lastSyncedRaw = json['lastSyncedAt'];
+    DateTime? lastSyncedAt;
+    if (lastSyncedRaw != null) {
+      if (lastSyncedRaw is! String) {
+        throw const FormatException('VaultSummary.lastSyncedAt 类型无效');
+      }
+      lastSyncedAt = DateTime.tryParse(lastSyncedRaw)?.toUtc();
+      if (lastSyncedAt == null) {
+        throw const FormatException('VaultSummary.lastSyncedAt 时间戳无效');
+      }
+    }
     final explicitEngine = json['storageEngine'] as String?;
     return VaultSummary(
-      id: json['id'] as String? ?? '',
+      id: id,
       name: repairMojibakeText(json['name'] as String? ?? '主保险库'),
       iconName: json['iconName'] as String? ?? 'shield',
       colorValue: json['colorValue'] as int? ?? 0xFF2563EB,
@@ -531,12 +622,8 @@ class VaultSummary {
       biometricEnabled: json['biometricEnabled'] as bool? ?? false,
       pinEnabled: json['pinEnabled'] as bool? ?? false,
       webDavEnabled: json['webDavEnabled'] as bool? ?? false,
-      lastSyncedAt: json['lastSyncedAt'] == null
-          ? null
-          : DateTime.tryParse(json['lastSyncedAt'] as String)?.toUtc(),
-      createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '')
-              ?.toUtc() ??
-          DateTime.now().toUtc(),
+      lastSyncedAt: lastSyncedAt,
+      createdAt: createdAt,
     );
   }
 }

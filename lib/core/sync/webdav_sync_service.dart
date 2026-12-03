@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:xml/xml.dart';
 
 import '../crypto/vault_crypto.dart';
+import '../diagnostics/app_diagnostics.dart';
 import '../models/vault_models.dart';
 import '../storage/attachment_store.dart';
 import '../utils/text_encoding_repair.dart';
@@ -216,12 +217,23 @@ class RemoteManifestItemEntry {
         'deleted': deleted,
       };
 
-  factory RemoteManifestItemEntry.fromJson(Map<String, dynamic> json) =>
-      RemoteManifestItemEntry(
-        hlc: json['hlc'] as String? ?? '',
-        hash: json['hash'] as String? ?? '',
-        deleted: json['deleted'] as bool? ?? false,
-      );
+  factory RemoteManifestItemEntry.fromJson(Map<String, dynamic> json) {
+    final hlc = json['hlc'];
+    final hash = json['hash'];
+    final deleted = json['deleted'];
+    if (hlc is! String ||
+        hlc.isEmpty ||
+        hash is! String ||
+        hash.isEmpty ||
+        (deleted != null && deleted is! bool)) {
+      throw WebDavSyncException('远端 manifest 条目字段无效');
+    }
+    return RemoteManifestItemEntry(
+      hlc: hlc,
+      hash: hash,
+      deleted: deleted as bool? ?? false,
+    );
+  }
 }
 
 class RemoteManifestAttachmentEntry {
@@ -241,12 +253,24 @@ class RemoteManifestAttachmentEntry {
         'sha256': sha256,
       };
 
-  factory RemoteManifestAttachmentEntry.fromJson(Map<String, dynamic> json) =>
-      RemoteManifestAttachmentEntry(
-        itemId: json['itemId'] as String? ?? '',
-        sizeBytes: json['sizeBytes'] as int? ?? 0,
-        sha256: json['sha256'] as String? ?? '',
-      );
+  factory RemoteManifestAttachmentEntry.fromJson(Map<String, dynamic> json) {
+    final itemId = json['itemId'];
+    final sizeBytes = json['sizeBytes'];
+    final sha256 = json['sha256'];
+    if (itemId is! String ||
+        itemId.isEmpty ||
+        sizeBytes is! int ||
+        sizeBytes < 0 ||
+        sha256 is! String ||
+        sha256.isEmpty) {
+      throw WebDavSyncException('远端 manifest 附件字段无效');
+    }
+    return RemoteManifestAttachmentEntry(
+      itemId: itemId,
+      sizeBytes: sizeBytes,
+      sha256: sha256,
+    );
+  }
 }
 
 class RemoteSyncManifest {
@@ -277,31 +301,58 @@ class RemoteSyncManifest {
       };
 
   factory RemoteSyncManifest.fromJson(Map<String, dynamic> json) {
-    final itemsMap = <String, RemoteManifestItemEntry>{};
-    final rawItems = json['items'] as Map<String, dynamic>? ?? const {};
-    for (final entry in rawItems.entries) {
-      if (entry.value is Map<String, dynamic>) {
-        itemsMap[entry.key] = RemoteManifestItemEntry.fromJson(
-          entry.value as Map<String, dynamic>,
-        );
-      }
+    final protocolVersion = json['protocolVersion'];
+    if (protocolVersion is! int || protocolVersion != 2) {
+      throw WebDavSyncException('不支持的远端同步协议版本: $protocolVersion');
     }
+    final vaultId = json['vaultId'];
+    final headerRaw = json['header'];
+    final updatedAtRaw = json['updatedAt'];
+    final rawItems = json['items'];
+    if (vaultId is! String ||
+        vaultId.isEmpty ||
+        headerRaw is! Map<String, dynamic> ||
+        updatedAtRaw is! String ||
+        updatedAtRaw.isEmpty ||
+        rawItems is! Map<String, dynamic>) {
+      throw WebDavSyncException('远端同步清单 manifest.json 缺少必填字段或类型无效');
+    }
+    final parsedUpdatedAt = DateTime.tryParse(updatedAtRaw)?.toUtc();
+    if (parsedUpdatedAt == null) {
+      throw WebDavSyncException('远端同步清单更新时间格式无效');
+    }
+
+    final itemsMap = <String, RemoteManifestItemEntry>{};
+    for (final entry in rawItems.entries) {
+      if (entry.value is! Map<String, dynamic>) {
+        throw WebDavSyncException('远端 manifest 条目格式无效: ${entry.key}');
+      }
+      itemsMap[entry.key] = RemoteManifestItemEntry.fromJson(
+        entry.value as Map<String, dynamic>,
+      );
+    }
+
     final attMap = <String, RemoteManifestAttachmentEntry>{};
-    final rawAtt = json['attachments'] as Map<String, dynamic>? ?? const {};
-    for (final entry in rawAtt.entries) {
-      if (entry.value is Map<String, dynamic>) {
+    final rawAtt = json['attachments'];
+    if (rawAtt != null) {
+      if (rawAtt is! Map<String, dynamic>) {
+        throw WebDavSyncException('远端 manifest 附件索引格式无效');
+      }
+      for (final entry in rawAtt.entries) {
+        if (entry.value is! Map<String, dynamic>) {
+          throw WebDavSyncException('远端 manifest 附件条目格式无效: ${entry.key}');
+        }
         attMap[entry.key] = RemoteManifestAttachmentEntry.fromJson(
           entry.value as Map<String, dynamic>,
         );
       }
     }
+
     return RemoteSyncManifest(
-      protocolVersion: json['protocolVersion'] as int? ?? 2,
-      vaultId: json['vaultId'] as String? ?? '',
-      header: VaultHeader.fromJson(json['header'] as Map<String, dynamic>),
-      updatedAt:
-          DateTime.tryParse(json['updatedAt'] as String? ?? '')?.toUtc() ??
-              DateTime.now().toUtc(),
+      protocolVersion: protocolVersion,
+      vaultId: vaultId,
+      header: VaultHeader.fromJson(headerRaw),
+      updatedAt: parsedUpdatedAt,
       items: itemsMap,
       attachments: attMap,
     );
@@ -465,7 +516,12 @@ class WebDavSyncService {
     final XmlDocument doc;
     try {
       doc = XmlDocument.parse(body);
-    } catch (_) {
+    } on XmlException catch (e) {
+      AppDiagnostics.record(
+        'webdav.propfind',
+        'Malformed PROPFIND XML response',
+        error: e,
+      );
       throw WebDavSyncException('远程目录 XML 响应解析失败');
     }
 
@@ -515,7 +571,19 @@ class WebDavSyncService {
       String lastSeg;
       try {
         lastSeg = Uri.decodeComponent(segments.last);
-      } catch (_) {
+      } on FormatException catch (e) {
+        AppDiagnostics.record(
+          'webdav.propfind',
+          'Invalid UTF-8 percent-encoding in PROPFIND href',
+          error: e,
+        );
+        lastSeg = segments.last;
+      } on ArgumentError catch (e) {
+        AppDiagnostics.record(
+          'webdav.propfind',
+          'Invalid percent-encoding in PROPFIND href',
+          error: e,
+        );
         lastSeg = segments.last;
       }
 
@@ -562,7 +630,12 @@ class WebDavSyncService {
     if (iso != null) return iso.toUtc();
     try {
       return HttpDate.parse(raw).toUtc();
-    } catch (_) {
+    } on HttpException catch (e) {
+      AppDiagnostics.record(
+        'webdav.propfind',
+        'Unparseable WebDAV Last-Modified date',
+        error: e,
+      );
       return null;
     }
   }
@@ -620,7 +693,23 @@ class WebDavSyncService {
       try {
         manifestJson = jsonDecode(manifestBody) as Map<String, dynamic>;
         manifest = RemoteSyncManifest.fromJson(manifestJson);
-      } catch (_) {
+      } on WebDavSyncException {
+        rethrow;
+      } on VaultDecryptionException {
+        rethrow;
+      } on FormatException catch (e) {
+        AppDiagnostics.record(
+          'webdav.manifest',
+          'Invalid remote manifest.json format',
+          error: e,
+        );
+        throw WebDavSyncException('远程 manifest.json 解析失败');
+      } on TypeError catch (e) {
+        AppDiagnostics.record(
+          'webdav.manifest',
+          'Unexpected remote manifest.json structure',
+          error: e,
+        );
         throw WebDavSyncException('远程 manifest.json 解析失败');
       }
       final rawVaultName =
@@ -831,7 +920,19 @@ class WebDavSyncService {
     final Map<String, dynamic> decoded;
     try {
       decoded = jsonDecode(rawJson) as Map<String, dynamic>;
-    } catch (_) {
+    } on FormatException catch (e) {
+      AppDiagnostics.record(
+        'webdav.vpi',
+        'Invalid .vpi JSON format',
+        error: e,
+      );
+      throw WebDavSyncException('增量条目 $expectedItemId 格式损坏');
+    } on TypeError catch (e) {
+      AppDiagnostics.record(
+        'webdav.vpi',
+        'Unexpected .vpi JSON structure',
+        error: e,
+      );
       throw WebDavSyncException('增量条目 $expectedItemId 格式损坏');
     }
     if (decoded['magic'] != 'VAULTPASS_VPI' ||
@@ -840,8 +941,19 @@ class WebDavSyncService {
       throw WebDavSyncException('增量条目 $expectedItemId 元数据校验失败');
     }
     final itemHlc = decoded['itemHlc'] as String? ?? '';
-    final blob =
-        EncryptedBlob.fromJson(decoded['blob'] as Map<String, dynamic>);
+    final EncryptedBlob blob;
+    try {
+      blob = EncryptedBlob.fromJson(decoded['blob'] as Map<String, dynamic>);
+    } on VaultDecryptionException {
+      rethrow;
+    } on TypeError catch (e) {
+      AppDiagnostics.record(
+        'webdav.vpi',
+        'Invalid blob structure in .vpi envelope',
+        error: e,
+      );
+      throw WebDavSyncException('增量条目 $expectedItemId 密文头格式损坏');
+    }
     final plainBytes = await VaultCrypto.decryptAesGcm(
       blob,
       dek,
@@ -859,6 +971,20 @@ class WebDavSyncService {
         throw WebDavSyncException('增量条目 $expectedItemId 内部身份不匹配');
       }
       return item;
+    } on FormatException catch (e) {
+      AppDiagnostics.record(
+        'webdav.vpi',
+        'Corrupted decrypted .vpi item payload',
+        error: e,
+      );
+      throw WebDavSyncException('增量条目 $expectedItemId 内容解析失败');
+    } on TypeError catch (e) {
+      AppDiagnostics.record(
+        'webdav.vpi',
+        'Invalid decrypted .vpi item structure',
+        error: e,
+      );
+      throw WebDavSyncException('增量条目 $expectedItemId 内容解析失败');
     } finally {
       VaultCrypto.zeroize(plainBytes);
     }
@@ -940,7 +1066,23 @@ class WebDavSyncService {
           remoteManifest = RemoteSyncManifest.fromJson(
             jsonDecode(manifestBodyText) as Map<String, dynamic>,
           );
-        } catch (_) {
+        } on WebDavSyncException {
+          rethrow;
+        } on VaultDecryptionException {
+          rethrow;
+        } on FormatException catch (e) {
+          AppDiagnostics.record(
+            'webdav.manifest',
+            'Invalid remote sync manifest JSON',
+            error: e,
+          );
+          throw WebDavSyncException('远端同步清单 manifest.json 解析失败');
+        } on TypeError catch (e) {
+          AppDiagnostics.record(
+            'webdav.manifest',
+            'Unexpected remote sync manifest structure',
+            error: e,
+          );
           throw WebDavSyncException('远端同步清单 manifest.json 解析失败');
         }
         if (remoteManifest.vaultId != vaultId) {
@@ -1340,7 +1482,12 @@ class WebDavSyncService {
       } else if (getResp.statusCode == 404) {
         remoteMissing = true;
       } else if (getResp.statusCode == 200) {
-        etag = _extractEtag(getResp.headers);
+        AppDiagnostics.record(
+          'webdav.sync',
+          'Remote vault GET returned HTTP 200 with empty body; aborting overwrite',
+          level: AppDiagnosticLevel.error,
+        );
+        throw WebDavSyncException('远端保险库返回 HTTP 200 但响应体为空，已中止同步以防覆盖远端数据');
       } else {
         throw WebDavSyncException('拉取远程保险库失败: HTTP ${getResp.statusCode}');
       }
