@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../diagnostics/app_diagnostics.dart';
 import '../platform/platform_bridge.dart';
 
 typedef _GetTickCount64Native = Uint64 Function();
@@ -125,7 +126,14 @@ class BootSessionService {
           if (id.isNotEmpty) return 'linux:$id';
         }
       }
-    } catch (_) {
+      // Fail-Closed (Security Whitelist): any OS boot-id query failure must
+      // force Master Password unlock rather than allowing quick unlock.
+    } catch (e) {
+      AppDiagnostics.record(
+        'security.boot_session',
+        'Failed to resolve OS boot ID; enforcing Fail-Closed master unlock',
+        error: e,
+      );
       return null;
     }
     return null;

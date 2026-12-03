@@ -5,6 +5,7 @@ import 'package:cryptography/cryptography.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../crypto/vault_crypto.dart';
+import '../diagnostics/app_diagnostics.dart';
 import '../models/vault_models.dart';
 
 /// Encrypted local vault storage backed by SQLite3MultipleCiphers (SQLCipher mode)
@@ -139,7 +140,13 @@ class SqlcipherVaultStore {
     } catch (_) {
       try {
         _db.execute('ROLLBACK;');
-      } catch (_) {}
+      } on SqliteException catch (e) {
+        AppDiagnostics.record(
+          'storage.sqlcipher',
+          'Transaction rollback failed',
+          error: e,
+        );
+      }
       rethrow;
     }
   }
@@ -175,17 +182,51 @@ class SqlcipherVaultStore {
 
   VaultData loadVaultData({required String vaultId}) {
     _checkOpen();
-    final metaUpdatedAtRaw = getMeta('updated_at');
-    final schemaVersion =
-        int.tryParse(getMeta('schema_version') ?? '') ?? 1;
     final rows = _db.select(
       'SELECT * FROM items ORDER BY updated_at DESC;',
     );
+    final schemaRaw = getMeta('schema_version');
+    final int schemaVersion;
+    if (schemaRaw != null && schemaRaw.isNotEmpty) {
+      final parsedSchema = int.tryParse(schemaRaw);
+      if (parsedSchema == null || parsedSchema < 1) {
+        AppDiagnostics.record(
+          'storage.sqlcipher',
+          'Corrupted schema_version metadata',
+          level: DiagnosticLevel.error,
+        );
+        throw VaultDecryptionException('数据库 schema_version 元数据已损坏');
+      }
+      schemaVersion = parsedSchema;
+    } else if (rows.isNotEmpty) {
+      AppDiagnostics.record(
+        'storage.sqlcipher',
+        'Missing schema_version metadata in non-empty database',
+        level: DiagnosticLevel.error,
+      );
+      throw VaultDecryptionException('数据库缺少 schema_version 元数据');
+    } else {
+      schemaVersion = currentSchemaVersion;
+    }
+
+    final metaUpdatedAtRaw = getMeta('updated_at');
+    final DateTime? parsedMetaUpdatedAt;
+    if (metaUpdatedAtRaw != null && metaUpdatedAtRaw.isNotEmpty) {
+      parsedMetaUpdatedAt = DateTime.tryParse(metaUpdatedAtRaw)?.toUtc();
+      if (parsedMetaUpdatedAt == null) {
+        AppDiagnostics.record(
+          'storage.sqlcipher',
+          'Corrupted updated_at metadata',
+          level: DiagnosticLevel.error,
+        );
+        throw VaultDecryptionException('数据库 updated_at 元数据已损坏');
+      }
+    } else {
+      parsedMetaUpdatedAt = null;
+    }
 
     final items = rows.map(_rowToItem).toList();
-    final updatedAt = (metaUpdatedAtRaw != null
-            ? DateTime.tryParse(metaUpdatedAtRaw)?.toUtc()
-            : null) ??
+    final updatedAt = parsedMetaUpdatedAt ??
         (items.isNotEmpty
             ? items
                 .map((i) => i.updatedAt)
@@ -290,8 +331,12 @@ class SqlcipherVaultStore {
           final id = row['item_id'] as String?;
           if (id != null) resultIds.add(id);
         }
-      } catch (_) {
-        // Fallback to substring scan below if FTS syntax cannot parse token.
+      } on SqliteException catch (e) {
+        AppDiagnostics.record(
+          'storage.sqlcipher',
+          'FTS5 MATCH failed, falling back to substring scan',
+          error: e,
+        );
       }
     }
 
@@ -371,51 +416,106 @@ class SqlcipherVaultStore {
   }
 
   VaultItem _rowToItem(Row row) {
-    final fieldsRaw =
-        jsonDecode(row['fields_json'] as String? ?? '[]') as List<dynamic>;
-    final tagsRaw =
-        jsonDecode(row['tags_json'] as String? ?? '[]') as List<dynamic>;
-    final historyRaw =
-        jsonDecode(row['password_history_json'] as String? ?? '[]')
-            as List<dynamic>;
-    final attachmentsRaw =
-        jsonDecode(row['attachments_json'] as String? ?? '[]') as List<dynamic>;
-    final fieldHlcsRaw =
-        jsonDecode(row['field_hlcs_json'] as String? ?? '{}') as Map<String, dynamic>;
-    final itemHlc = row['item_hlc'] as String? ?? '';
-    final deletedRaw = row['deleted_at'] as String?;
+    final id = row['id'];
+    final vaultId = row['vault_id'];
+    if (id is! String || id.isEmpty || vaultId is! String || vaultId.isEmpty) {
+      AppDiagnostics.record(
+        'storage.sqlcipher',
+        'Database row missing valid id or vault_id',
+        level: DiagnosticLevel.error,
+      );
+      throw VaultDecryptionException('数据库条目缺少有效的 id 或 vault_id');
+    }
 
-    return VaultItem(
-      id: row['id'] as String? ?? '',
-      vaultId: row['vault_id'] as String? ?? '',
-      category: ItemCategory.fromId(row['category'] as String?),
-      title: row['title'] as String? ?? '',
-      subtitle: row['subtitle'] as String? ?? '',
-      fields: fieldsRaw
-          .map((e) => ItemField.fromJson(e as Map<String, dynamic>))
-          .toList(),
-      tags: tagsRaw.map((e) => e.toString()).toList(),
-      isFavorite: (row['is_favorite'] as int? ?? 0) == 1,
-      isArchived: (row['is_archived'] as int? ?? 0) == 1,
-      deletedAt: deletedRaw == null ? null : DateTime.tryParse(deletedRaw)?.toUtc(),
-      createdAt:
-          DateTime.tryParse(row['created_at'] as String? ?? '')?.toUtc() ??
-              DateTime.now().toUtc(),
-      updatedAt:
-          DateTime.tryParse(row['updated_at'] as String? ?? '')?.toUtc() ??
-              DateTime.now().toUtc(),
-      passwordHistory: historyRaw
-          .map(
-            (e) => PasswordHistoryEntry.fromJson(e as Map<String, dynamic>),
-          )
-          .toList(),
-      attachments: attachmentsRaw
-          .map((e) => VaultAttachment.fromJson(e as Map<String, dynamic>))
-          .toList(),
-      itemHlc: itemHlc,
-      fieldHlcs: fieldHlcsRaw.map((k, v) => MapEntry(k, v.toString())),
-      iconName: row['icon_name'] as String?,
-    );
+    final createdRaw = row['created_at'];
+    final updatedRaw = row['updated_at'];
+    final createdAt =
+        createdRaw is String ? DateTime.tryParse(createdRaw)?.toUtc() : null;
+    final updatedAt =
+        updatedRaw is String ? DateTime.tryParse(updatedRaw)?.toUtc() : null;
+    if (createdAt == null || updatedAt == null) {
+      AppDiagnostics.record(
+        'storage.sqlcipher',
+        'Database row has invalid created_at or updated_at timestamp',
+        level: DiagnosticLevel.error,
+      );
+      throw VaultDecryptionException('数据库条目时间戳已损坏');
+    }
+
+    final deletedRaw = row['deleted_at'];
+    DateTime? deletedAt;
+    if (deletedRaw != null) {
+      if (deletedRaw is! String) {
+        throw VaultDecryptionException('数据库条目删除时间格式无效');
+      }
+      if (deletedRaw.isNotEmpty) {
+        deletedAt = DateTime.tryParse(deletedRaw)?.toUtc();
+        if (deletedAt == null) {
+          throw VaultDecryptionException('数据库条目删除时间已损坏');
+        }
+      }
+    }
+
+    try {
+      final fieldsRaw =
+          jsonDecode(row['fields_json'] as String? ?? '[]') as List<dynamic>;
+      final tagsRaw =
+          jsonDecode(row['tags_json'] as String? ?? '[]') as List<dynamic>;
+      final historyRaw =
+          jsonDecode(row['password_history_json'] as String? ?? '[]')
+              as List<dynamic>;
+      final attachmentsRaw =
+          jsonDecode(row['attachments_json'] as String? ?? '[]')
+              as List<dynamic>;
+      final fieldHlcsRaw =
+          jsonDecode(row['field_hlcs_json'] as String? ?? '{}')
+              as Map<String, dynamic>;
+      final itemHlc = row['item_hlc'] as String? ?? '';
+
+      return VaultItem(
+        id: id,
+        vaultId: vaultId,
+        category: ItemCategory.fromId(row['category'] as String?),
+        title: row['title'] as String? ?? '',
+        subtitle: row['subtitle'] as String? ?? '',
+        fields: fieldsRaw
+            .map((e) => ItemField.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        tags: tagsRaw.map((e) => e.toString()).toList(),
+        isFavorite: (row['is_favorite'] as int? ?? 0) == 1,
+        isArchived: (row['is_archived'] as int? ?? 0) == 1,
+        deletedAt: deletedAt,
+        createdAt: createdAt,
+        updatedAt: updatedAt,
+        passwordHistory: historyRaw
+            .map(
+              (e) => PasswordHistoryEntry.fromJson(e as Map<String, dynamic>),
+            )
+            .toList(),
+        attachments: attachmentsRaw
+            .map((e) => VaultAttachment.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        itemHlc: itemHlc,
+        fieldHlcs: fieldHlcsRaw.map((k, v) => MapEntry(k, v.toString())),
+        iconName: row['icon_name'] as String?,
+      );
+    } on FormatException catch (e) {
+      AppDiagnostics.record(
+        'storage.sqlcipher',
+        'Corrupted JSON column in items table',
+        error: e,
+        level: DiagnosticLevel.error,
+      );
+      throw VaultDecryptionException('数据库条目内容损坏');
+    } on TypeError catch (e) {
+      AppDiagnostics.record(
+        'storage.sqlcipher',
+        'Invalid column/JSON structure in items table',
+        error: e,
+        level: DiagnosticLevel.error,
+      );
+      throw VaultDecryptionException('数据库条目内容损坏');
+    }
   }
 
   void close() {
@@ -423,7 +523,13 @@ class SqlcipherVaultStore {
     _closed = true;
     try {
       _db.execute('PRAGMA wal_checkpoint(TRUNCATE);');
-    } catch (_) {}
+    } on SqliteException catch (e) {
+      AppDiagnostics.record(
+        'storage.sqlcipher',
+        'WAL checkpoint on close failed',
+        error: e,
+      );
+    }
     _db.close();
   }
 }

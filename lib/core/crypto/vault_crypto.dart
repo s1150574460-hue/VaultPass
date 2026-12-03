@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 
+import '../diagnostics/app_diagnostics.dart';
 import '../models/vault_models.dart';
 import '../utils/text_encoding_repair.dart';
 import 'native_crypto.dart';
@@ -57,8 +58,12 @@ class KdfParams {
       if (saltBytes.length < 16) {
         throw VaultDecryptionException('KDF 盐值长度不足');
       }
-    } catch (e) {
-      if (e is VaultDecryptionException) rethrow;
+    } on FormatException catch (e) {
+      AppDiagnostics.record(
+        'crypto.kdf',
+        'Invalid Base64 salt in KdfParams',
+        error: e,
+      );
       throw VaultDecryptionException('KDF 盐值格式无效');
     }
   }
@@ -75,14 +80,32 @@ class KdfParams {
   String toCanonicalString() =>
       '$algorithm|$memoryKiB|$iterations|$parallelism|$hashLength|$saltBase64';
 
-  factory KdfParams.fromJson(Map<String, dynamic> json) => KdfParams(
-        algorithm: json['algorithm'] as String? ?? 'argon2id',
-        memoryKiB: json['memoryKiB'] as int? ?? 19456,
-        parallelism: json['parallelism'] as int? ?? 1,
-        iterations: json['iterations'] as int? ?? 2,
-        hashLength: json['hashLength'] as int? ?? 32,
-        saltBase64: json['saltBase64'] as String? ?? '',
-      );
+  factory KdfParams.fromJson(Map<String, dynamic> json) {
+    final algorithm = json['algorithm'];
+    final memoryKiB = json['memoryKiB'];
+    final parallelism = json['parallelism'];
+    final iterations = json['iterations'];
+    final hashLength = json['hashLength'];
+    final saltBase64 = json['saltBase64'];
+    if (algorithm is! String ||
+        algorithm.isEmpty ||
+        memoryKiB is! int ||
+        parallelism is! int ||
+        iterations is! int ||
+        hashLength is! int ||
+        saltBase64 is! String ||
+        saltBase64.isEmpty) {
+      throw VaultDecryptionException('KDF 参数字段缺失或类型无效');
+    }
+    return KdfParams(
+      algorithm: algorithm,
+      memoryKiB: memoryKiB,
+      parallelism: parallelism,
+      iterations: iterations,
+      hashLength: hashLength,
+      saltBase64: saltBase64,
+    );
+  }
 }
 
 /// Authenticated AES-256-GCM payload.
@@ -103,11 +126,23 @@ class EncryptedBlob {
         'mac': macBase64,
       };
 
-  factory EncryptedBlob.fromJson(Map<String, dynamic> json) => EncryptedBlob(
-        nonceBase64: json['nonce'] as String? ?? '',
-        ciphertextBase64: json['ciphertext'] as String? ?? '',
-        macBase64: json['mac'] as String? ?? '',
-      );
+  factory EncryptedBlob.fromJson(Map<String, dynamic> json) {
+    final nonce = json['nonce'];
+    final ciphertext = json['ciphertext'];
+    final mac = json['mac'];
+    if (nonce is! String ||
+        nonce.isEmpty ||
+        ciphertext is! String ||
+        mac is! String ||
+        mac.isEmpty) {
+      throw VaultDecryptionException('密文块字段缺失或类型无效');
+    }
+    return EncryptedBlob(
+      nonceBase64: nonce,
+      ciphertextBase64: ciphertext,
+      macBase64: mac,
+    );
+  }
 }
 
 /// Unencrypted `.vpx` container header authenticated via AEAD AAD.
@@ -175,18 +210,38 @@ class VaultHeader {
 
   static String repairMojibakeName(String raw) => repairMojibakeText(raw);
 
-  factory VaultHeader.fromJson(Map<String, dynamic> json) => VaultHeader(
-        formatVersion: json['formatVersion'] as int? ?? 1,
-        vaultId: json['vaultId'] as String? ?? '',
-        vaultName: repairMojibakeName(json['vaultName'] as String? ?? 'Vault'),
-        kdfParams:
-            KdfParams.fromJson(json['kdfParams'] as Map<String, dynamic>),
-        wrappedDek:
-            EncryptedBlob.fromJson(json['wrappedDek'] as Map<String, dynamic>),
-        updatedAt: DateTime.tryParse(json['updatedAt'] as String? ?? '')
-                ?.toUtc() ??
-            DateTime.now().toUtc(),
-      );
+  factory VaultHeader.fromJson(Map<String, dynamic> json) {
+    final formatVersion = json['formatVersion'];
+    final vaultId = json['vaultId'];
+    final vaultName = json['vaultName'];
+    final kdfRaw = json['kdfParams'];
+    final wrappedRaw = json['wrappedDek'];
+    final updatedAtRaw = json['updatedAt'];
+    if (formatVersion is! int ||
+        formatVersion < 1 ||
+        vaultId is! String ||
+        vaultId.isEmpty ||
+        vaultName is! String ||
+        vaultName.isEmpty ||
+        kdfRaw is! Map<String, dynamic> ||
+        wrappedRaw is! Map<String, dynamic> ||
+        updatedAtRaw is! String ||
+        updatedAtRaw.isEmpty) {
+      throw VaultDecryptionException('保险库头部字段缺失或类型无效');
+    }
+    final parsedUpdatedAt = DateTime.tryParse(updatedAtRaw)?.toUtc();
+    if (parsedUpdatedAt == null) {
+      throw VaultDecryptionException('保险库头部更新时间格式无效');
+    }
+    return VaultHeader(
+      formatVersion: formatVersion,
+      vaultId: vaultId,
+      vaultName: repairMojibakeName(vaultName),
+      kdfParams: KdfParams.fromJson(kdfRaw),
+      wrappedDek: EncryptedBlob.fromJson(wrappedRaw),
+      updatedAt: parsedUpdatedAt,
+    );
+  }
 }
 
 class DecryptedVaultResult {
@@ -410,7 +465,12 @@ class VaultCrypto {
       rethrow;
     } on SecretBoxAuthenticationError {
       throw VaultDecryptionException('主密码错误或数据完整性校验失败');
-    } catch (e) {
+    } on Exception catch (e) {
+      AppDiagnostics.record(
+        'crypto.aes_gcm',
+        'AES-GCM decrypt failed',
+        error: e,
+      );
       throw VaultDecryptionException('解密失败: $e');
     }
   }
@@ -446,8 +506,13 @@ class VaultCrypto {
       );
     } on VaultDecryptionException {
       rethrow;
-    } catch (e) {
-      throw VaultDecryptionException('解密失败: $e');
+    } on FormatException catch (e) {
+      AppDiagnostics.record(
+        'crypto.aes_gcm',
+        'Invalid base64 in EncryptedBlob',
+        error: e,
+      );
+      throw VaultDecryptionException('密文编码格式无效');
     }
   }
 
@@ -623,7 +688,19 @@ class VaultCrypto {
     final Map<String, dynamic> decoded;
     try {
       decoded = jsonDecode(jsonEnvelope) as Map<String, dynamic>;
-    } catch (_) {
+    } on FormatException catch (e) {
+      AppDiagnostics.record(
+        'crypto.container',
+        'Invalid vault container JSON',
+        error: e,
+      );
+      throw VaultDecryptionException('无效的保险库文件格式');
+    } on TypeError catch (e) {
+      AppDiagnostics.record(
+        'crypto.container',
+        'Unexpected vault container root type',
+        error: e,
+      );
       throw VaultDecryptionException('无效的保险库文件格式');
     }
     if (decoded['magic'] != 'VAULTPASS_VPX') {
@@ -637,7 +714,21 @@ class VaultCrypto {
           VaultHeader.fromJson(decoded['header'] as Map<String, dynamic>);
       payloadBlob =
           EncryptedBlob.fromJson(decoded['payload'] as Map<String, dynamic>);
-    } catch (_) {
+    } on VaultDecryptionException {
+      rethrow;
+    } on FormatException catch (e) {
+      AppDiagnostics.record(
+        'crypto.container',
+        'Invalid vault container header/payload format',
+        error: e,
+      );
+      throw VaultDecryptionException('保险库头部或数据格式损坏');
+    } on TypeError catch (e) {
+      AppDiagnostics.record(
+        'crypto.container',
+        'Invalid vault container header/payload structure',
+        error: e,
+      );
       throw VaultDecryptionException('保险库头部或数据格式损坏');
     }
 
@@ -677,7 +768,21 @@ class VaultCrypto {
         final vaultJson =
             jsonDecode(utf8.decode(plainBytes)) as Map<String, dynamic>;
         data = VaultData.fromJson(vaultJson);
-      } catch (_) {
+      } on VaultDecryptionException {
+        rethrow;
+      } on FormatException catch (e) {
+        AppDiagnostics.record(
+          'crypto.container',
+          'Corrupted decrypted vault JSON',
+          error: e,
+        );
+        throw VaultDecryptionException('保险库内容解析失败');
+      } on TypeError catch (e) {
+        AppDiagnostics.record(
+          'crypto.container',
+          'Unexpected decrypted vault JSON type',
+          error: e,
+        );
         throw VaultDecryptionException('保险库内容解析失败');
       } finally {
         zeroize(plainBytes);

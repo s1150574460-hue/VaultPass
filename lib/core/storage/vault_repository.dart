@@ -7,12 +7,17 @@ import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import '../crypto/vault_crypto.dart';
+import '../diagnostics/app_diagnostics.dart';
 import '../ipc/browser_ipc_protocol.dart';
 import '../models/vault_models.dart';
 import '../platform/platform_bridge.dart';
 import '../sync/webdav_sync_service.dart';
 import 'attachment_store.dart';
 import 'sqlcipher_vault_store.dart';
+
+class VaultIndexCorruptedException extends VaultDecryptionException {
+  VaultIndexCorruptedException(super.message);
+}
 
 /// Hardware-sealed DEK wrapper metadata stored in OS secure storage (`vault_dek_hw_$vaultId`).
 class HardwareKeyEnvelope {
@@ -41,16 +46,36 @@ class HardwareKeyEnvelope {
   static HardwareKeyEnvelope? fromJsonString(String raw) {
     try {
       final map = jsonDecode(raw) as Map<String, dynamic>;
+      final platform = map['platform'] as String? ?? '';
+      final backing = map['backing'] as String? ?? '';
       final wrapped = map['wrappedBase64'] as String? ?? '';
-      if (wrapped.isEmpty) return null;
+      if (platform.isEmpty || backing.isEmpty || wrapped.isEmpty) {
+        AppDiagnostics.record(
+          'keystore.hw_envelope',
+          'Missing required fields in HardwareKeyEnvelope',
+        );
+        return null;
+      }
       return HardwareKeyEnvelope(
         version: map['version'] as int? ?? 1,
-        platform: map['platform'] as String? ?? '',
-        backing: map['backing'] as String? ?? 'none',
+        platform: platform,
+        backing: backing,
         wrappedBase64: wrapped,
         ivBase64: map['ivBase64'] as String? ?? '',
       );
-    } catch (_) {
+    } on FormatException catch (e) {
+      AppDiagnostics.record(
+        'keystore.hw_envelope',
+        'Invalid JSON in HardwareKeyEnvelope',
+        error: e,
+      );
+      return null;
+    } on TypeError catch (e) {
+      AppDiagnostics.record(
+        'keystore.hw_envelope',
+        'Invalid field types in HardwareKeyEnvelope',
+        error: e,
+      );
       return null;
     }
   }
@@ -80,25 +105,59 @@ class PinKeyEnvelope {
         'failedAttempts': failedAttempts,
       };
 
-  factory PinKeyEnvelope.fromJson(Map<String, dynamic> json) => PinKeyEnvelope(
-        kdfParams:
-            KdfParams.fromJson(json['kdfParams'] as Map<String, dynamic>),
-        wrappedDek:
-            EncryptedBlob.fromJson(json['wrappedDek'] as Map<String, dynamic>),
-        failedAttempts: json['failedAttempts'] as int? ?? 0,
-      );
+  factory PinKeyEnvelope.fromJson(Map<String, dynamic> json) {
+    final failedAttempts = json['failedAttempts'];
+    if (failedAttempts is! int || failedAttempts < 0) {
+      throw const FormatException('Invalid failedAttempts in PinKeyEnvelope');
+    }
+    return PinKeyEnvelope(
+      kdfParams: KdfParams.fromJson(json['kdfParams'] as Map<String, dynamic>),
+      wrappedDek:
+          EncryptedBlob.fromJson(json['wrappedDek'] as Map<String, dynamic>),
+      failedAttempts: failedAttempts,
+    );
+  }
 
   static PinKeyEnvelope? fromJsonString(String raw) {
     try {
       final map = jsonDecode(raw) as Map<String, dynamic>;
       if (map['kdfParams'] is! Map<String, dynamic> ||
           map['wrappedDek'] is! Map<String, dynamic>) {
+        AppDiagnostics.record(
+          'keystore.pin_envelope',
+          'Missing kdfParams or wrappedDek in PinKeyEnvelope',
+        );
         return null;
       }
       final env = PinKeyEnvelope.fromJson(map);
-      if (env.wrappedDek.ciphertextBase64.isEmpty) return null;
+      if (env.wrappedDek.ciphertextBase64.isEmpty) {
+        AppDiagnostics.record(
+          'keystore.pin_envelope',
+          'Empty wrappedDek ciphertext in PinKeyEnvelope',
+        );
+        return null;
+      }
       return env;
-    } catch (_) {
+    } on FormatException catch (e) {
+      AppDiagnostics.record(
+        'keystore.pin_envelope',
+        'Invalid PinKeyEnvelope format',
+        error: e,
+      );
+      return null;
+    } on TypeError catch (e) {
+      AppDiagnostics.record(
+        'keystore.pin_envelope',
+        'Invalid field types in PinKeyEnvelope',
+        error: e,
+      );
+      return null;
+    } on VaultDecryptionException catch (e) {
+      AppDiagnostics.record(
+        'keystore.pin_envelope',
+        'Invalid cryptographic metadata in PinKeyEnvelope',
+        error: e,
+      );
       return null;
     }
   }
@@ -136,8 +195,22 @@ class BiometricKeyStore {
           .map((e) => PairedBrowserClient.fromJson(e as Map<String, dynamic>))
           .where((c) => c.clientId.isNotEmpty && c.pairingSecretBase64.isNotEmpty)
           .toList();
-    } catch (_) {
-      return const [];
+    } on FormatException catch (e) {
+      AppDiagnostics.record(
+        'keystore.paired_browsers',
+        'Corrupted paired browser list JSON',
+        error: e,
+        level: DiagnosticLevel.error,
+      );
+      throw const FormatException('已配对浏览器列表已损坏');
+    } on TypeError catch (e) {
+      AppDiagnostics.record(
+        'keystore.paired_browsers',
+        'Invalid structure in paired browser list',
+        error: e,
+        level: DiagnosticLevel.error,
+      );
+      throw const FormatException('已配对浏览器列表已损坏');
     }
   }
 
@@ -231,8 +304,22 @@ class BiometricKeyStore {
     if (raw == null || raw.isEmpty) return null;
     try {
       return WebDavConfig.fromJson(jsonDecode(raw) as Map<String, dynamic>);
-    } catch (_) {
-      return null;
+    } on FormatException catch (e) {
+      AppDiagnostics.record(
+        'keystore.webdav_config',
+        'Corrupted WebDAV config JSON',
+        error: e,
+        level: DiagnosticLevel.error,
+      );
+      throw const FormatException('WebDAV 配置已损坏');
+    } on TypeError catch (e) {
+      AppDiagnostics.record(
+        'keystore.webdav_config',
+        'Invalid structure in WebDAV config',
+        error: e,
+        level: DiagnosticLevel.error,
+      );
+      throw const FormatException('WebDAV 配置已损坏');
     }
   }
 
@@ -349,8 +436,19 @@ class VaultRepository {
     if (!await headerFile.exists()) {
       throw VaultDecryptionException('保险库密钥头信息 (.vph) 不存在');
     }
+    final String raw;
     try {
-      final raw = await headerFile.readAsString();
+      raw = await headerFile.readAsString();
+    } on FileSystemException catch (e) {
+      AppDiagnostics.record(
+        'storage.header',
+        'Failed to read header file',
+        error: e,
+        level: DiagnosticLevel.error,
+      );
+      throw VaultDecryptionException('读取保险库密钥头失败: ${e.message}');
+    }
+    try {
       final decoded = jsonDecode(raw) as Map<String, dynamic>;
       if (decoded['magic'] != 'VAULTPASS_VPH') {
         throw VaultDecryptionException('无效的保险库密钥头标识');
@@ -358,7 +456,21 @@ class VaultRepository {
       return VaultHeader.fromJson(decoded['header'] as Map<String, dynamic>);
     } on VaultDecryptionException {
       rethrow;
-    } catch (_) {
+    } on FormatException catch (e) {
+      AppDiagnostics.record(
+        'storage.header',
+        'Corrupted .vph header JSON',
+        error: e,
+        level: DiagnosticLevel.error,
+      );
+      throw VaultDecryptionException('保险库密钥头格式已损坏');
+    } on TypeError catch (e) {
+      AppDiagnostics.record(
+        'storage.header',
+        'Unexpected .vph header JSON structure',
+        error: e,
+        level: DiagnosticLevel.error,
+      );
       throw VaultDecryptionException('保险库密钥头格式已损坏');
     }
   }
@@ -371,15 +483,44 @@ class VaultRepository {
   Future<List<VaultSummary>> listVaults() async {
     final file = await _indexFile();
     if (!await file.exists()) return [];
+    final String raw;
     try {
-      final raw = await file.readAsString();
+      raw = await file.readAsString();
+    } on FileSystemException catch (e) {
+      AppDiagnostics.record(
+        'storage.index',
+        'Failed to read vaults_index.json',
+        error: e,
+        level: DiagnosticLevel.error,
+      );
+      throw VaultIndexCorruptedException('读取保险库索引失败: ${e.message}');
+    }
+    try {
       final list = jsonDecode(raw) as List<dynamic>;
       return list
           .map((e) => VaultSummary.fromJson(e as Map<String, dynamic>))
           .where((v) => File(v.filePath).existsSync())
           .toList();
-    } catch (_) {
-      return [];
+    } on FormatException catch (e) {
+      AppDiagnostics.record(
+        'storage.index',
+        'Corrupted vaults_index.json',
+        error: e,
+        level: DiagnosticLevel.error,
+      );
+      throw VaultIndexCorruptedException(
+        '保险库索引文件已损坏，已阻止覆盖以保护现有保险库',
+      );
+    } on TypeError catch (e) {
+      AppDiagnostics.record(
+        'storage.index',
+        'Invalid structure in vaults_index.json',
+        error: e,
+        level: DiagnosticLevel.error,
+      );
+      throw VaultIndexCorruptedException(
+        '保险库索引文件已损坏，已阻止覆盖以保护现有保险库',
+      );
     }
   }
 
@@ -413,7 +554,13 @@ class VaultRepository {
     if (await bak.exists()) {
       try {
         await bak.delete();
-      } catch (_) {}
+      } on FileSystemException catch (e) {
+        AppDiagnostics.record(
+          'storage.atomic_write',
+          'Failed to remove backup file after atomic write',
+          error: e,
+        );
+      }
     }
   }
 

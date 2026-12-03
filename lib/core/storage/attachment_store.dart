@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import '../crypto/vault_crypto.dart';
+import '../diagnostics/app_diagnostics.dart';
 import '../models/vault_models.dart';
 
 /// Streaming 64KB-chunked AES-256-GCM encrypted file attachment storage (`<id>.vpa`).
@@ -259,7 +260,13 @@ class AttachmentStore {
       if (await tmpFile.exists()) {
         try {
           await tmpFile.delete();
-        } catch (_) {}
+        } on FileSystemException catch (e) {
+          AppDiagnostics.record(
+            'storage.attachment',
+            'Failed to delete encrypted temp file',
+            error: e,
+          );
+        }
       }
       rethrow;
     }
@@ -369,7 +376,13 @@ class AttachmentStore {
       if (await tmpFile.exists()) {
         try {
           await tmpFile.delete();
-        } catch (_) {}
+        } on FileSystemException catch (e) {
+          AppDiagnostics.record(
+            'storage.attachment',
+            'Failed to delete encrypted temp file',
+            error: e,
+          );
+        }
       }
       rethrow;
     }
@@ -497,7 +510,13 @@ class AttachmentStore {
       if (await tmpFile.exists()) {
         try {
           await tmpFile.delete();
-        } catch (_) {}
+        } on FileSystemException catch (e) {
+          AppDiagnostics.record(
+            'storage.attachment',
+            'Failed to delete encrypted temp file',
+            error: e,
+          );
+        }
       }
       rethrow;
     }
@@ -531,7 +550,14 @@ class AttachmentStore {
       if (await tmpOut.exists()) {
         try {
           await tmpOut.delete();
-        } catch (_) {}
+        } on FileSystemException catch (e) {
+          AppDiagnostics.record(
+            'storage.attachment',
+            'Failed to delete plaintext temp file after decrypt error',
+            error: e,
+            level: DiagnosticLevel.error,
+          );
+        }
       }
       rethrow;
     }
