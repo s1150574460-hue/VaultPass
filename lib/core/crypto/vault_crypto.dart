@@ -251,12 +251,14 @@ class DecryptedVaultResult {
     required this.data,
     required this.dek,
     this.repairedVaultName = false,
+    this.attachments = const {},
   });
 
   final VaultHeader header;
   final VaultData data;
   final Uint8List dek;
   final bool repairedVaultName;
+  final Map<String, Uint8List> attachments;
 }
 
 /// Cryptographic primitives for `.vpx` vaults: Argon2id KDF + AES-256-GCM + KEK/DEK key wrapping.
@@ -656,11 +658,16 @@ class VaultCrypto {
     );
   }
 
+  static const int maxVpaAttachmentWireBytes = 51 * 1024 * 1024;
+  static final RegExp _safeAttachmentIdPattern = RegExp(r'^[a-zA-Z0-9_-]+$');
+
   /// Encrypts [VaultData] + [VaultHeader] into a `.vpx` JSON envelope.
+  /// Optionally bundles encrypted `.vpa` attachments keyed by attachment ID.
   static Future<String> encryptVaultContainer({
     required VaultData data,
     required VaultHeader header,
     required Uint8List dek,
+    Map<String, Uint8List> attachments = const {},
   }) async {
     final updatedHeader = header.copyWith(updatedAt: DateTime.now().toUtc());
     final payloadBytes = Uint8List.fromList(utf8.encode(data.toJsonString()));
@@ -670,10 +677,18 @@ class VaultCrypto {
         dek,
         aad: updatedHeader.toAadBytes(),
       );
-      final container = {
+      final encodedAttachments = <String, String>{};
+      for (final entry in attachments.entries) {
+        if (!_safeAttachmentIdPattern.hasMatch(entry.key)) {
+          throw ArgumentError('Invalid attachment ID: ${entry.key}');
+        }
+        encodedAttachments[entry.key] = base64Encode(entry.value);
+      }
+      final container = <String, dynamic>{
         'magic': 'VAULTPASS_VPX',
         'header': updatedHeader.toJson(),
         'payload': payloadBlob.toJson(),
+        if (encodedAttachments.isNotEmpty) 'attachments': encodedAttachments,
       };
       return const JsonEncoder.withIndent('  ').convert(container);
     } finally {
@@ -797,11 +812,41 @@ class VaultCrypto {
       if (data.vaultId != header.vaultId) {
         throw VaultDecryptionException('保险库标识不匹配');
       }
+
+      final attachments = <String, Uint8List>{};
+      final rawAttachments = decoded['attachments'];
+      if (rawAttachments != null) {
+        if (rawAttachments is! Map<String, dynamic>) {
+          throw VaultDecryptionException('备份附件索引格式损坏');
+        }
+        for (final entry in rawAttachments.entries) {
+          if (!_safeAttachmentIdPattern.hasMatch(entry.key) ||
+              entry.value is! String) {
+            throw VaultDecryptionException('备份附件条目格式无效: ${entry.key}');
+          }
+          try {
+            final bytes = Uint8List.fromList(base64Decode(entry.value as String));
+            if (bytes.length > maxVpaAttachmentWireBytes) {
+              throw VaultDecryptionException('备份附件大小超出安全上限: ${entry.key}');
+            }
+            attachments[entry.key] = bytes;
+          } on FormatException catch (e) {
+            AppDiagnostics.record(
+              'crypto.container',
+              'Invalid base64 in bundled .vpx attachment',
+              error: e,
+            );
+            throw VaultDecryptionException('备份附件编码损坏: ${entry.key}');
+          }
+        }
+      }
+
       return DecryptedVaultResult(
         header: header,
         data: data,
         dek: resolvedDek,
         repairedVaultName: repairedVaultName,
+        attachments: attachments,
       );
     } catch (_) {
       if (derivedDekLocally) {

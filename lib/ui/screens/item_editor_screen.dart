@@ -816,7 +816,9 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
                                       ),
                                     ),
                                   );
-                                  if (generated != null) {
+                                  if (!mounted) return;
+                                  if (generated != null &&
+                                      _fields.contains(field)) {
                                     field.controller.text = generated;
                                   }
                                 },

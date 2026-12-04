@@ -1288,12 +1288,15 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     _lastCopiedSensitiveValue = null;
 
     final toZeroize = state.unlockedVaults.values.toList();
+    final pendingPairingConnId = state.pendingBrowserPairing?.connectionId;
     if (state.vaults.isEmpty) {
       state = state.copyWith(
         phase: VaultScreenPhase.onboarding,
         unlockedVaults: const {},
         clearSelectedItemId: true,
         clearFtsMatchedItemIds: true,
+        clearPendingAutofillSave: true,
+        clearPendingBrowserPairing: true,
         clipboardCountdown: 0,
         breachCountsByItemId: const {},
         clearBreachCheckedAt: true,
@@ -1308,6 +1311,8 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
         unlockedVaults: const {},
         clearSelectedItemId: true,
         clearFtsMatchedItemIds: true,
+        clearPendingAutofillSave: true,
+        clearPendingBrowserPairing: true,
         clipboardCountdown: 0,
         breachCountsByItemId: const {},
         clearBreachCheckedAt: true,
@@ -1328,6 +1333,18 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       unawaited(PlatformBridge.clearSensitiveClipboardIfMatches(copiedVal));
     }
     await PlatformBridge.clearAutofillSessionCache();
+    await PlatformBridge.clearPendingAutofillSave();
+    if (pendingPairingConnId != null) {
+      try {
+        await _ipcServer?.rejectPendingPairing(pendingPairingConnId);
+      } on Exception catch (e) {
+        AppDiagnostics.record(
+          'ipc.lock',
+          'Failed to reject pending browser pairing during lockAll',
+          error: e,
+        );
+      }
+    }
   }
 
   Future<bool> isBiometricAvailable() async {
@@ -2724,15 +2741,50 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     for (final item in items) {
       final h = HlcTimestamp.tryParse(item.itemHlc);
       if (h != null) {
-        _hlcClock.receive(h);
+        try {
+          _hlcClock.receive(h);
+        } on HlcClockDriftException catch (e) {
+          AppDiagnostics.record(
+            'sync.hlc',
+            'Ignored drifted local itemHlc for item ${item.id}',
+            error: e,
+          );
+        }
       }
       for (final raw in item.fieldHlcs.values) {
         final fh = HlcTimestamp.tryParse(raw);
         if (fh != null) {
-          _hlcClock.receive(fh);
+          try {
+            _hlcClock.receive(fh);
+          } on HlcClockDriftException catch (e) {
+            AppDiagnostics.record(
+              'sync.hlc',
+              'Ignored drifted local fieldHlc for item ${item.id}',
+              error: e,
+            );
+          }
         }
       }
     }
+  }
+
+  Future<Map<String, Uint8List>> collectEncryptedAttachmentsForBackup(
+    UnlockedVault vault,
+  ) async {
+    final result = <String, Uint8List>{};
+    for (final item in vault.data.items) {
+      for (final att in item.attachments) {
+        if (result.containsKey(att.id)) continue;
+        final file = await _repo.attachmentStore.attachmentFile(
+          vault.summary.id,
+          att.id,
+        );
+        if (await file.exists()) {
+          result[att.id] = await file.readAsBytes();
+        }
+      }
+    }
+    return result;
   }
 
   Future<void> importEncryptedVaultFile(

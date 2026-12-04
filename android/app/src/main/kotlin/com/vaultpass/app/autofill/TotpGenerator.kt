@@ -126,7 +126,12 @@ object SensitiveClipboardHelper {
 
         if (clearAfterSeconds > 0 && text.isNotEmpty()) {
             val runnable = Runnable {
-                val current = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+                val primary = clipboard.primaryClip
+                val current = if (primary != null && primary.itemCount > 0) {
+                    primary.getItemAt(0)?.text?.toString()
+                } else {
+                    null
+                }
                 if (current == text) {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                         clipboard.clearPrimaryClip()

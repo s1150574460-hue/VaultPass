@@ -1,6 +1,7 @@
 package com.vaultpass.app.autofill
 
 import android.app.assist.AssistStructure
+import android.os.Build
 import android.text.InputType
 import android.view.View
 import android.view.autofill.AutofillId
@@ -21,6 +22,55 @@ data class ParsedStructure(
 }
 
 object AssistStructureParser {
+    private val trustedBrowserPackages = setOf(
+        "com.android.chrome",
+        "com.chrome.beta",
+        "com.chrome.dev",
+        "com.chrome.canary",
+        "com.microsoft.emmx",
+        "com.microsoft.emmx.beta",
+        "com.microsoft.emmx.dev",
+        "com.microsoft.emmx.canary",
+        "org.mozilla.firefox",
+        "org.mozilla.firefox_beta",
+        "org.mozilla.fenix",
+        "org.mozilla.focus",
+        "org.mozilla.klar",
+        "org.mozilla.fennec_fdroid",
+        "com.brave.browser",
+        "com.brave.browser_beta",
+        "com.brave.browser_nightly",
+        "com.opera.browser",
+        "com.opera.browser.beta",
+        "com.opera.mini.native",
+        "com.opera.gx",
+        "com.opera.touch",
+        "com.sec.android.app.sbrowser",
+        "com.sec.android.app.sbrowser.beta",
+        "com.vivaldi.browser",
+        "com.vivaldi.browser.snapshot",
+        "com.duckduckgo.mobile.android",
+        "com.kiwibrowser.browser",
+        "mark.via.gp",
+        "mark.via",
+        "com.quark.browser",
+        "com.ucmobile.intl",
+        "com.uc.browser.en",
+        "com.android.browser",
+        "com.mi.globalbrowser",
+        "com.huawei.browser",
+        "org.torproject.torbrowser",
+        "com.yandex.browser",
+        "org.bromite.bromite",
+        "org.cromite.cromite",
+        "org.ironfoxoss.ironfox",
+        "us.spotco.fennec_dos",
+    )
+
+    internal fun isTrustedBrowserPackage(pkg: String): Boolean {
+        return trustedBrowserPackages.contains(pkg.lowercase().trim())
+    }
+
     fun parse(structure: AssistStructure): ParsedStructure {
         var usernameId: AutofillId? = null
         var passwordId: AutofillId? = null
@@ -28,6 +78,7 @@ object AssistStructureParser {
         var passwordValue = ""
         var webDomain = ""
         val packageName = structure.activityComponent?.packageName ?: ""
+        val trustedBrowser = isTrustedBrowserPackage(packageName)
 
         fun extractNodeText(node: AssistStructure.ViewNode): String {
             val af = node.autofillValue
@@ -38,8 +89,16 @@ object AssistStructureParser {
         }
 
         fun walk(node: AssistStructure.ViewNode) {
-            if (webDomain.isEmpty() && !node.webDomain.isNullOrEmpty()) {
-                webDomain = node.webDomain ?: ""
+            if (trustedBrowser && webDomain.isEmpty() && !node.webDomain.isNullOrEmpty()) {
+                val schemeOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    val scheme = node.webScheme?.lowercase()?.trim() ?: ""
+                    scheme.isEmpty() || scheme == "http" || scheme == "https"
+                } else {
+                    true
+                }
+                if (schemeOk) {
+                    webDomain = node.webDomain ?: ""
+                }
             }
 
             val id = node.autofillId

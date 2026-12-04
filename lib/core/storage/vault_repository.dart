@@ -1058,6 +1058,7 @@ class VaultRepository {
       masterPassword: masterPassword,
       overrideName: overrideName,
       preserveVaultId: preserveVaultId,
+      restoredAttachments: result.attachments,
     );
   }
 
@@ -1107,11 +1108,33 @@ class VaultRepository {
     final VaultData targetData;
     final now = DateTime.now().toUtc();
 
+    final attMetaById = <String, ({String itemId, VaultAttachment meta})>{};
+    for (final item in origData.items) {
+      for (final att in item.attachments) {
+        attMetaById[att.id] = (itemId: item.id, meta: att);
+      }
+    }
+    for (final attId in restoredAttachments.keys) {
+      if (!attMetaById.containsKey(attId)) {
+        throw VaultDecryptionException('备份包含未被引用的附件数据: $attId');
+      }
+    }
+
     if (shouldPreserveId) {
       targetHeader = origHeader.copyWith(vaultName: name);
       targetData = origData.copyWith(
         schemaVersion: SqlcipherVaultStore.currentSchemaVersion,
       );
+      for (final entry in restoredAttachments.entries) {
+        final ref = attMetaById[entry.key]!;
+        await AttachmentStore.verifyEncryptedBytes(
+          vpaBytes: entry.value,
+          vaultId: targetVaultId,
+          itemId: ref.itemId,
+          attachment: ref.meta,
+          dek: dek,
+        );
+      }
       for (final entry in restoredAttachments.entries) {
         final f = await _attachmentStore.attachmentFile(targetVaultId, entry.key);
         final tmp = File('${f.path}.tmp');
@@ -1139,33 +1162,28 @@ class VaultRepository {
           for (final att in item.attachments) {
             final vpaBytes = restoredAttachments[att.id];
             if (vpaBytes != null) {
-              // Temporarily stage under safeOrigId to decrypt & re-bind AAD to targetVaultId.
-              final stagedFile =
-                  await _attachmentStore.attachmentFile(safeOrigId, att.id);
-              await stagedFile.writeAsBytes(vpaBytes, flush: true);
+              // Decrypt & re-bind AAD to targetVaultId purely in memory to avoid
+              // colliding with any existing local vault sharing safeOrigId.
+              final plain = await AttachmentStore.decryptFromVpaBytes(
+                vpaBytes: vpaBytes,
+                vaultId: safeOrigId,
+                itemId: item.id,
+                attachment: att,
+                dek: dek,
+              );
               try {
-                final plain = await _attachmentStore.decryptToBytes(
-                  vaultId: safeOrigId,
+                final reEncrypted = await _attachmentStore.encryptBytes(
+                  vaultId: targetVaultId,
                   itemId: item.id,
-                  attachment: att,
+                  bytes: plain,
+                  fileName: att.fileName,
+                  mimeType: att.mimeType,
+                  chunkSize: att.chunkSize,
                   dek: dek,
                 );
-                try {
-                  final reEncrypted = await _attachmentStore.encryptBytes(
-                    vaultId: targetVaultId,
-                    itemId: item.id,
-                    bytes: plain,
-                    fileName: att.fileName,
-                    mimeType: att.mimeType,
-                    chunkSize: att.chunkSize,
-                    dek: dek,
-                  );
-                  updatedAtts.add(reEncrypted);
-                } finally {
-                  VaultCrypto.zeroize(plain);
-                }
+                updatedAtts.add(reEncrypted);
               } finally {
-                if (await stagedFile.exists()) await stagedFile.delete();
+                VaultCrypto.zeroize(plain);
               }
             } else {
               updatedAtts.add(att);

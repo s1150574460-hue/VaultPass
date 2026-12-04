@@ -538,11 +538,19 @@
 
     const waitPromise = addPairWaiter();
 
-    port.postMessage({
-      type: 'pair_confirm',
-      clientId: cfg.clientId,
-      proof: Crypto.toBase64(proof),
-    });
+    try {
+      port.postMessage({
+        type: 'pair_confirm',
+        clientId: cfg.clientId,
+        proof: Crypto.toBase64(proof),
+      });
+    } catch (err) {
+      const errObj = err instanceof Error ? err : new Error(String(err));
+      pendingSecrets = null;
+      status = pairingContext ? 'pairing_required' : 'error';
+      lastError = errObj.message;
+      rejectPairWaiters(errObj);
+    }
 
     return waitPromise;
   }
@@ -678,9 +686,12 @@
           const tab = await getActiveTab();
           targetUrl = tab ? tab.url : '';
         }
+        if (!/^https?:\/\//i.test(targetUrl || '')) {
+          throw new Error('当前页面不支持读取凭据（仅支持 http/https 网页）');
+        }
         const data = await sendRpc('get_credential', {
           itemId: message.itemId,
-          url: targetUrl || '',
+          url: targetUrl,
         });
         return { ok: true, data };
       }
@@ -827,6 +838,17 @@
   }
 
   api.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (api.runtime.id && (!sender || sender.id !== api.runtime.id)) {
+      const rejected = Promise.resolve({
+        ok: false,
+        code: 'UNAUTHORIZED_SENDER',
+        error: '未授权的扩展调用来源',
+      });
+      if (isFirefox) return rejected;
+      rejected.then((res) => sendResponse(res));
+      return true;
+    }
+
     if (sender && sender.tab) {
       if (!message || message.type !== 'SAVE_CREDENTIAL') {
         const rejected = Promise.resolve({
@@ -838,9 +860,20 @@
         rejected.then((res) => sendResponse(res));
         return true;
       }
+      const frameUrl = sender.url || sender.tab.url || '';
+      if (!/^https?:\/\//i.test(frameUrl)) {
+        const rejected = Promise.resolve({
+          ok: false,
+          code: 'INVALID_URL',
+          error: '仅支持保存 http/https 网页凭据',
+        });
+        if (isFirefox) return rejected;
+        rejected.then((res) => sendResponse(res));
+        return true;
+      }
       message = {
         ...message,
-        url: sender.tab.url || message.url || '',
+        url: frameUrl,
       };
     }
 

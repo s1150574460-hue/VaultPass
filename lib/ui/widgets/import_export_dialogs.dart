@@ -16,8 +16,6 @@ import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
 import 'english_ime_guard.dart';
 
-const int _maxImportBytes = 50 * 1024 * 1024;
-
 const Set<String> _unsupportedBinaryExtensions = {
   'png',
   'jpg',
@@ -394,10 +392,14 @@ Future<void> showExportVaultFlow(
 
   switch (chosenFormat) {
     case VaultExportFormat.vpx:
+      final attachments = await ref
+          .read(vaultSessionProvider.notifier)
+          .collectEncryptedAttachmentsForBackup(currentVault);
       textPayload = await VaultCrypto.encryptVaultContainer(
         data: currentVault.data,
         header: currentVault.header,
         dek: currentVault.dek,
+        attachments: attachments,
       );
     case VaultExportFormat.json:
       textPayload = VaultImportExportService.exportToJson(
@@ -536,7 +538,7 @@ Future<void> showImportPasswordFileFlow(
   try {
     final file = File(filePath);
     final stat = await file.stat();
-    if (stat.size > _maxImportBytes) {
+    if (stat.size > VaultImportExportService.maxImportBytes) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(l10n.importTooLarge)),

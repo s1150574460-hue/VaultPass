@@ -31,7 +31,8 @@ class VaultPassApp extends ConsumerStatefulWidget {
 class _VaultPassAppState extends ConsumerState<VaultPassApp>
     with WidgetsBindingObserver {
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
-  DateTime? _pausedAt;
+  final Stopwatch _pausedStopwatch = Stopwatch();
+  DateTime? _pausedAtWall;
   DateTime _lastKeyboardPing = DateTime.fromMillisecondsSinceEpoch(0);
   bool _pairingDialogOpen = false;
   Locale? _lastSyncedTrayLocale;
@@ -76,11 +77,25 @@ class _VaultPassAppState extends ConsumerState<VaultPassApp>
     final autoLockMin = ref.read(settingsProvider).autoLockMinutes;
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
-      _pausedAt = DateTime.now();
+      if (!_pausedStopwatch.isRunning) {
+        _pausedStopwatch
+          ..reset()
+          ..start();
+        _pausedAtWall = DateTime.now();
+      }
     } else if (state == AppLifecycleState.resumed) {
-      if (_pausedAt != null && autoLockMin > 0) {
-        final diff = DateTime.now().difference(_pausedAt!);
-        if (diff >= Duration(minutes: autoLockMin)) {
+      if (_pausedStopwatch.isRunning) {
+        final monoElapsed = _pausedStopwatch.elapsed;
+        final wallElapsed = _pausedAtWall != null
+            ? DateTime.now().difference(_pausedAtWall!)
+            : Duration.zero;
+        _pausedStopwatch
+          ..stop()
+          ..reset();
+        _pausedAtWall = null;
+        final threshold = Duration(minutes: autoLockMin);
+        if (autoLockMin > 0 &&
+            (monoElapsed >= threshold || wallElapsed >= threshold)) {
           unawaited(
             ref.read(vaultSessionProvider.notifier).lockAll().catchError((Object e) {
               AppDiagnostics.record(
@@ -93,7 +108,6 @@ class _VaultPassAppState extends ConsumerState<VaultPassApp>
           );
         }
       }
-      _pausedAt = null;
     }
   }
 

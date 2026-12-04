@@ -180,9 +180,17 @@ class WindowsClipboard {
       }
 
       // Set all three Windows privacy exclusion flags to DWORD(0)
-      _setDwordFormat(_registerFormatByName(fmtExcludeMonitor), 0);
-      _setDwordFormat(_registerFormatByName(fmtCanIncludeHistory), 0);
-      _setDwordFormat(_registerFormatByName(fmtCanUploadCloud), 0);
+      final f1 = _setDwordFormat(_registerFormatByName(fmtExcludeMonitor), 0);
+      final f2 = _setDwordFormat(_registerFormatByName(fmtCanIncludeHistory), 0);
+      final f3 = _setDwordFormat(_registerFormatByName(fmtCanUploadCloud), 0);
+      if (!f1 || !f2 || !f3) {
+        AppDiagnostics.record(
+          'platform.win32_clipboard',
+          'One or more Windows clipboard privacy flags failed to register/set '
+              '(monitor=$f1, history=$f2, cloud=$f3)',
+          level: AppDiagnosticLevel.warning,
+        );
+      }
       return true;
     } catch (e) {
       AppDiagnostics.record(

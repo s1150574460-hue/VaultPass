@@ -204,6 +204,16 @@ class SqlcipherVaultStore {
         );
         throw VaultDecryptionException('数据库 schema_version 元数据已损坏');
       }
+      if (parsedSchema > currentSchemaVersion) {
+        AppDiagnostics.record(
+          'storage.sqlcipher',
+          'Unsupported newer database schema_version: $parsedSchema',
+          level: AppDiagnosticLevel.error,
+        );
+        throw VaultDecryptionException(
+          '该保险库由更新版本的 VaultPass 创建（数据库版本 v$parsedSchema），请升级应用后再打开',
+        );
+      }
       schemaVersion = parsedSchema;
     } else if (rows.isNotEmpty) {
       AppDiagnostics.record(

@@ -17,6 +17,7 @@ class AutofillAuthActivity : Activity() {
 
     private var usernameId: AutofillId? = null
     private var passwordId: AutofillId? = null
+    private var activePickToken: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -26,13 +27,22 @@ class AutofillAuthActivity : Activity() {
         passwordId = readParcelableCompat(EXTRA_PASSWORD_ID)
         val webDomain = intent.getStringExtra(EXTRA_WEB_DOMAIN) ?: ""
         val packageName = intent.getStringExtra(EXTRA_PACKAGE_NAME) ?: ""
+        val pickToken = AutofillSessionStore.issueAutofillPickToken(webDomain, packageName)
+        activePickToken = pickToken
 
         val pickerIntent = Intent(this, MainActivity::class.java).apply {
             putExtra(MainActivity.EXTRA_AUTOFILL_MODE, true)
+            putExtra(MainActivity.EXTRA_AUTOFILL_TOKEN, pickToken)
             putExtra(MainActivity.EXTRA_WEB_DOMAIN, webDomain)
             putExtra(MainActivity.EXTRA_PACKAGE_NAME, packageName)
         }
         startActivityForResult(pickerIntent, REQ_PICK_CREDENTIAL)
+    }
+
+    override fun onDestroy() {
+        AutofillSessionStore.clearAutofillPickTokenIfMatches(activePickToken)
+        activePickToken = null
+        super.onDestroy()
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

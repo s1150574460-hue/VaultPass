@@ -2,6 +2,8 @@ import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import '../diagnostics/app_diagnostics.dart';
 
 typedef _OpenClipboardNative = Int32 Function(IntPtr hWndNewOwner);
@@ -26,6 +28,8 @@ typedef _GlobalSizeDart = int Function(int hMem);
 class ClipboardImageReader {
   static const int _cfDib = 8;
   static const int _biBitfields = 3;
+  static const int maxDibBytes = 50 * 1024 * 1024;
+  static const int _maxColorTableEntries = 65536;
 
   static Future<Uint8List?> readImageBytes() async {
     if (!Platform.isWindows) return null;
@@ -67,14 +71,14 @@ class ClipboardImageReader {
         if (hMem == 0) return null;
 
         final size = globalSize(hMem);
-        if (size < 40) return null;
+        if (size < 40 || size > maxDibBytes) return null;
 
         final ptr = globalLock(hMem);
         if (ptr == nullptr) return null;
 
         try {
           final dibBytes = Uint8List.fromList(ptr.asTypedList(size));
-          return _wrapDibAsBmp(dibBytes);
+          return wrapDibAsBmp(dibBytes);
         } finally {
           globalUnlock(hMem);
         }
@@ -91,8 +95,9 @@ class ClipboardImageReader {
     }
   }
 
-  static Uint8List? _wrapDibAsBmp(Uint8List dib) {
-    if (dib.length < 40) return null;
+  @visibleForTesting
+  static Uint8List? wrapDibAsBmp(Uint8List dib) {
+    if (dib.length < 40 || dib.length > maxDibBytes) return null;
     final bd = ByteData.sublistView(dib);
     final biSize = bd.getUint32(0, Endian.little);
     if (biSize < 12 || biSize > dib.length) return null;
@@ -103,6 +108,15 @@ class ClipboardImageReader {
       final biCompression = bd.getUint32(16, Endian.little);
       final biClrUsed = bd.getUint32(32, Endian.little);
 
+      const allowedBpp = {0, 1, 4, 8, 16, 24, 32};
+      if (!allowedBpp.contains(biBitCount)) return null;
+      if (biClrUsed > _maxColorTableEntries) return null;
+      if (biBitCount > 0 &&
+          biBitCount <= 8 &&
+          biClrUsed > (1 << biBitCount)) {
+        return null;
+      }
+
       if (biSize == 40 && biCompression == _biBitfields) {
         colorTableBytes += 12;
       }
@@ -111,11 +125,19 @@ class ClipboardImageReader {
       } else if (biBitCount > 0 && biBitCount <= 8) {
         colorTableBytes += (1 << biBitCount) * 4;
       }
+      if (colorTableBytes < 0 || biSize + colorTableBytes > dib.length) {
+        return null;
+      }
     }
 
     const fileHeaderSize = 14;
     final bfOffBits = fileHeaderSize + biSize + colorTableBytes;
     final totalSize = fileHeaderSize + dib.length;
+    if (bfOffBits > totalSize ||
+        totalSize > 0xFFFFFFFF ||
+        bfOffBits > 0xFFFFFFFF) {
+      return null;
+    }
 
     final out = Uint8List(totalSize);
     final outBd = ByteData.sublistView(out);

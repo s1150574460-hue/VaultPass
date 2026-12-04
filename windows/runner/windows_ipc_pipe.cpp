@@ -51,18 +51,58 @@ bool VaultPassIpcPipeServer::Start(HWND target_hwnd, UINT notify_message) {
   notify_message_ = notify_message;
   pipe_name_ = L"\\\\.\\pipe\\VaultPass_Desktop_IPC_" + user_sid_ + L"_v1";
 
+  const std::wstring sddl = L"D:P(A;;GA;;;" + user_sid_ + L")";
+  PSECURITY_DESCRIPTOR sd = nullptr;
+  if (!::ConvertStringSecurityDescriptorToSecurityDescriptorW(
+          sddl.c_str(), SDDL_REVISION_1, &sd, nullptr)) {
+    ::OutputDebugStringA(
+        "VaultPass: Failed to create SDDL security descriptor for IPC pipe.\n");
+    return false;
+  }
+
+  SECURITY_ATTRIBUTES sa{};
+  sa.nLength = sizeof(SECURITY_ATTRIBUTES);
+  sa.lpSecurityDescriptor = sd;
+  sa.bInheritHandle = FALSE;
+
+  // Fail closed if another process already owns the pipe name.
+  HANDLE initial_pipe = ::CreateNamedPipeW(
+      pipe_name_.c_str(),
+      PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED |
+          FILE_FLAG_FIRST_PIPE_INSTANCE,
+      PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT |
+          PIPE_REJECT_REMOTE_CLIENTS,
+      PIPE_UNLIMITED_INSTANCES, kPipeBufferBytes, kPipeBufferBytes, 0, &sa);
+  const DWORD pipe_err = ::GetLastError();
+  ::LocalFree(sd);
+  if (initial_pipe == INVALID_HANDLE_VALUE) {
+    ::OutputDebugStringA(
+        pipe_err == ERROR_ACCESS_DENIED
+            ? "VaultPass: IPC pipe name already occupied; failing closed.\n"
+            : "VaultPass: Failed to create initial IPC pipe instance.\n");
+    return false;
+  }
+
   stop_event_ = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
   if (!stop_event_) {
+    ::CloseHandle(initial_pipe);
     return false;
   }
 
   running_.store(true);
-  accept_thread_ = std::thread(&VaultPassIpcPipeServer::AcceptLoop, this);
+  accept_thread_ =
+      std::thread(&VaultPassIpcPipeServer::AcceptLoop, this, initial_pipe);
   return true;
 }
 
 void VaultPassIpcPipeServer::Stop() {
   if (!running_.exchange(false)) {
+    if (stop_event_) {
+      ::SetEvent(stop_event_);
+    }
+    if (accept_thread_.joinable()) {
+      accept_thread_.join();
+    }
     if (stop_event_) {
       ::CloseHandle(stop_event_);
       stop_event_ = nullptr;
@@ -308,11 +348,14 @@ void VaultPassIpcPipeServer::ClientReaderLoop(
   }
 }
 
-void VaultPassIpcPipeServer::AcceptLoop() {
+void VaultPassIpcPipeServer::AcceptLoop(HANDLE initial_pipe) {
   const std::wstring sddl = L"D:P(A;;GA;;;" + user_sid_ + L")";
   PSECURITY_DESCRIPTOR sd = nullptr;
   if (!::ConvertStringSecurityDescriptorToSecurityDescriptorW(
           sddl.c_str(), SDDL_REVISION_1, &sd, nullptr)) {
+    if (initial_pipe != INVALID_HANDLE_VALUE) {
+      ::CloseHandle(initial_pipe);
+    }
     return;
   }
 
@@ -323,30 +366,30 @@ void VaultPassIpcPipeServer::AcceptLoop() {
 
   HANDLE connect_ev = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
   if (!connect_ev) {
+    if (initial_pipe != INVALID_HANDLE_VALUE) {
+      ::CloseHandle(initial_pipe);
+    }
     ::LocalFree(sd);
     return;
   }
 
-  bool first_instance = true;
+  HANDLE pending_initial = initial_pipe;
   while (running_.load()) {
-    DWORD open_mode = PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED;
-    if (first_instance) {
-      open_mode |= FILE_FLAG_FIRST_PIPE_INSTANCE;
-    }
-    HANDLE pipe = ::CreateNamedPipeW(
-        pipe_name_.c_str(), open_mode,
-        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT |
-            PIPE_REJECT_REMOTE_CLIENTS,
-        PIPE_UNLIMITED_INSTANCES, kPipeBufferBytes, kPipeBufferBytes, 0, &sa);
-    if (pipe == INVALID_HANDLE_VALUE) {
-      if (first_instance && ::GetLastError() == ERROR_ACCESS_DENIED) {
-        // Pipe name already exists (unexpected), fall back or bail safely.
-        first_instance = false;
+    HANDLE pipe = INVALID_HANDLE_VALUE;
+    if (pending_initial != INVALID_HANDLE_VALUE) {
+      pipe = pending_initial;
+      pending_initial = INVALID_HANDLE_VALUE;
+    } else {
+      pipe = ::CreateNamedPipeW(
+          pipe_name_.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+          PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT |
+              PIPE_REJECT_REMOTE_CLIENTS,
+          PIPE_UNLIMITED_INSTANCES, kPipeBufferBytes, kPipeBufferBytes, 0, &sa);
+      if (pipe == INVALID_HANDLE_VALUE) {
+        ::WaitForSingleObject(stop_event_, 250);
+        continue;
       }
-      ::WaitForSingleObject(stop_event_, 250);
-      continue;
     }
-    first_instance = false;
 
     ::ResetEvent(connect_ev);
     OVERLAPPED ov{};

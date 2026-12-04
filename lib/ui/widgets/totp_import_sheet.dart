@@ -2,8 +2,10 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/diagnostics/app_diagnostics.dart';
 import '../../core/models/login_templates.dart';
 import '../../core/models/vault_models.dart';
 import '../../core/platform/clipboard_image_reader.dart';
@@ -119,21 +121,47 @@ Future<String?> pickOrScanQrPayload(BuildContext context) async {
       return decoded.trim();
 
     case _QrInputMethod.imageFile:
-      final picked = await FilePicker.platform.pickFiles(
-        type: FileType.image,
-        dialogTitle: l10n.totpPickImageTitle,
-      );
-      if (picked == null || picked.files.single.path == null) return null;
-      final decoded =
-          await QrImageDecoder.decodeFromFile(picked.files.single.path!);
-      if (!context.mounted) return null;
-      if (decoded == null || decoded.trim().isEmpty) {
+      try {
+        final picked = await FilePicker.platform.pickFiles(
+          type: FileType.image,
+          dialogTitle: l10n.totpPickImageTitle,
+        );
+        if (picked == null || picked.files.single.path == null) return null;
+        final decoded =
+            await QrImageDecoder.decodeFromFile(picked.files.single.path!);
+        if (!context.mounted) return null;
+        if (decoded == null || decoded.trim().isEmpty) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.totpFileNoQr)),
+          );
+          return null;
+        }
+        return decoded.trim();
+      } on PlatformException catch (e) {
+        AppDiagnostics.record(
+          'ui.qr_scanner',
+          'TOTP image pick permission/platform error',
+          error: e,
+        );
+        if (!context.mounted) return null;
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.totpFileNoQr)),
+          SnackBar(
+            content: Text(l10n.importFailedToast(e.message ?? e.code)),
+          ),
+        );
+        return null;
+      } on FileSystemException catch (e) {
+        AppDiagnostics.record(
+          'ui.qr_scanner',
+          'TOTP image file read error',
+          error: e,
+        );
+        if (!context.mounted) return null;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.importFailedToast(e.message))),
         );
         return null;
       }
-      return decoded.trim();
 
     case _QrInputMethod.pasteText:
       return _showPastePayloadDialog(context);

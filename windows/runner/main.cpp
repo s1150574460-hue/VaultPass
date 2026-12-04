@@ -16,8 +16,22 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // Enforce single-instance mutex to prevent concurrent `.vpx` file conflicts.
   HANDLE single_instance_mutex = ::CreateMutexW(
       nullptr, TRUE, L"Local\\VaultPass_SingleInstance_Mutex_v1");
-  if (single_instance_mutex != nullptr &&
-      ::GetLastError() == ERROR_ALREADY_EXISTS) {
+  const DWORD mutex_err = ::GetLastError();
+  if (single_instance_mutex == nullptr) {
+    if (mutex_err == ERROR_ACCESS_DENIED) {
+      HWND existing =
+          ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"VaultPass");
+      if (existing != nullptr) {
+        ::PostMessageW(existing, WM_APP + 102, 0, 0);
+        ::ShowWindow(existing, ::IsIconic(existing) ? SW_RESTORE : SW_SHOW);
+        ::SetForegroundWindow(existing);
+      }
+    }
+    ::OutputDebugStringA(
+        "VaultPass: Failed to create single-instance mutex; aborting.\n");
+    return EXIT_FAILURE;
+  }
+  if (mutex_err == ERROR_ALREADY_EXISTS) {
     HWND existing =
         ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"VaultPass");
     if (existing != nullptr) {
@@ -31,7 +45,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   // Initialize COM, so that it is available for use in the library and/or
   // plugins.
-  ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  const bool com_initialized =
+      SUCCEEDED(::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
 
   flutter::DartProject project(L"data");
 
@@ -52,10 +67,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
   if (!window.Create(L"VaultPass", origin, size)) {
-    if (single_instance_mutex != nullptr) {
-      ::ReleaseMutex(single_instance_mutex);
-      ::CloseHandle(single_instance_mutex);
+    if (com_initialized) {
+      ::CoUninitialize();
     }
+    ::ReleaseMutex(single_instance_mutex);
+    ::CloseHandle(single_instance_mutex);
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);
@@ -66,10 +82,10 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     ::DispatchMessage(&msg);
   }
 
-  ::CoUninitialize();
-  if (single_instance_mutex != nullptr) {
-    ::ReleaseMutex(single_instance_mutex);
-    ::CloseHandle(single_instance_mutex);
+  if (com_initialized) {
+    ::CoUninitialize();
   }
+  ::ReleaseMutex(single_instance_mutex);
+  ::CloseHandle(single_instance_mutex);
   return EXIT_SUCCESS;
 }

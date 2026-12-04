@@ -18,6 +18,7 @@ class AttachmentStore {
 
   static const int defaultChunkSize = 65536;
   static const int maxAttachmentBytes = 50 * 1024 * 1024;
+  static const int maxVpaWireBytes = maxAttachmentBytes + 1024 * 1024;
   static const int _maxHeaderBytes = 65536;
   static const String _magic = 'VPATT001';
   static const _uuid = Uuid();
@@ -305,6 +306,9 @@ class AttachmentStore {
     }
     _validateSafeId(vaultId, 'vaultId');
     _validateSafeId(itemId, 'itemId');
+    if (chunkSize < 1024 || chunkSize > 1024 * 1024) {
+      throw ArgumentError('Unsupported chunkSize: $chunkSize');
+    }
     if (bytes.length > maxAttachmentBytes) {
       throw StateError('附件大小超过 50 MB 上限');
     }
@@ -590,7 +594,96 @@ class AttachmentStore {
     return builder.takeBytes();
   }
 
+  /// Verifies an in-memory `.vpa` byte buffer (header, per-chunk AES-256-GCM AAD,
+  /// trailing-byte absence, and full plaintext SHA-256) before persisting to disk.
+  static Future<void> verifyEncryptedBytes({
+    required Uint8List vpaBytes,
+    required String vaultId,
+    required String itemId,
+    required VaultAttachment attachment,
+    required Uint8List dek,
+  }) async {
+    _validateSafeId(vaultId, 'vaultId');
+    _validateSafeId(itemId, 'itemId');
+    _validateSafeId(attachment.id, 'attachmentId');
+    if (vpaBytes.length > maxVpaWireBytes) {
+      throw VaultDecryptionException('加密附件体积超出安全上限');
+    }
+    await _decryptVpaSource(
+      source: _MemoryVpaByteSource(vpaBytes),
+      vaultId: vaultId,
+      itemId: itemId,
+      attachment: attachment,
+      dek: dek,
+      onPlainChunk: (_) async {},
+    );
+  }
+
+  /// Decrypts and verifies an in-memory `.vpa` byte buffer without staging on disk.
+  static Future<Uint8List> decryptFromVpaBytes({
+    required Uint8List vpaBytes,
+    required String vaultId,
+    required String itemId,
+    required VaultAttachment attachment,
+    required Uint8List dek,
+  }) async {
+    _validateSafeId(vaultId, 'vaultId');
+    _validateSafeId(itemId, 'itemId');
+    _validateSafeId(attachment.id, 'attachmentId');
+    if (vpaBytes.length > maxVpaWireBytes) {
+      throw VaultDecryptionException('加密附件体积超出安全上限');
+    }
+    final builder = BytesBuilder(copy: false);
+    try {
+      await _decryptVpaSource(
+        source: _MemoryVpaByteSource(vpaBytes),
+        vaultId: vaultId,
+        itemId: itemId,
+        attachment: attachment,
+        dek: dek,
+        onPlainChunk: (chunk) async {
+          if (chunk.isNotEmpty) {
+            builder.add(Uint8List.fromList(chunk));
+          }
+        },
+      );
+      return builder.takeBytes();
+    } catch (_) {
+      final partial = builder.takeBytes();
+      VaultCrypto.zeroize(partial);
+      rethrow;
+    }
+  }
+
   Future<void> _decryptStreaming({
+    required String vaultId,
+    required String itemId,
+    required VaultAttachment attachment,
+    required Uint8List dek,
+    required Future<void> Function(Uint8List chunk) onPlainChunk,
+  }) async {
+    final vpaFile = await attachmentFile(vaultId, attachment.id);
+    if (!await vpaFile.exists()) {
+      throw VaultDecryptionException('本地未找到加密附件文件（请先同步或确认未丢失）');
+    }
+
+    final raf = await vpaFile.open(mode: FileMode.read);
+    try {
+      await _decryptVpaSource(
+        source: _RafVpaByteSource(raf),
+        vaultId: vaultId,
+        itemId: itemId,
+        attachment: attachment,
+        dek: dek,
+        onPlainChunk: onPlainChunk,
+      );
+    } finally {
+      await raf.close();
+    }
+  }
+
+  static Future<void> _decryptVpaSource({
+    required _VpaByteSource source,
     required String vaultId,
     required String itemId,
     required VaultAttachment attachment,
@@ -600,133 +693,172 @@ class AttachmentStore {
     if (dek.length != 32) {
       throw VaultDecryptionException('无效的数据加密密钥');
     }
-    final vpaFile = await attachmentFile(vaultId, attachment.id);
-    if (!await vpaFile.exists()) {
-      throw VaultDecryptionException('本地未找到加密附件文件（请先同步或确认未丢失）');
+
+    final totalFileLen = await source.length;
+    if (totalFileLen > maxVpaWireBytes) {
+      throw VaultDecryptionException('加密附件体积超出安全上限');
+    }
+    final magicBytes = await source.read(8);
+    if (magicBytes.length != 8 ||
+        utf8.decode(magicBytes, allowMalformed: true) != _magic) {
+      throw VaultDecryptionException('加密附件格式标识无效');
     }
 
-    final raf = await vpaFile.open(mode: FileMode.read);
+    final headerLenRaw = await source.read(4);
+    if (headerLenRaw.length != 4) {
+      throw VaultDecryptionException('加密附件头部已损坏');
+    }
+    final headerLen = _readUint32BE(headerLenRaw);
+    if (headerLen <= 0 || headerLen > _maxHeaderBytes) {
+      throw VaultDecryptionException('加密附件头部长度异常');
+    }
+
+    final headerBytes = await source.read(headerLen);
+    if (headerBytes.length != headerLen) {
+      throw VaultDecryptionException('加密附件头部读取不完整');
+    }
+    final Map<String, dynamic> header;
     try {
-      final totalFileLen = await raf.length();
-      final magicBytes = await raf.read(8);
-      if (magicBytes.length != 8 || utf8.decode(magicBytes, allowMalformed: true) != _magic) {
-        throw VaultDecryptionException('加密附件格式标识无效');
-      }
-
-      final headerLenRaw = await raf.read(4);
-      if (headerLenRaw.length != 4) {
-        throw VaultDecryptionException('加密附件头部已损坏');
-      }
-      final headerLen = _readUint32BE(headerLenRaw);
-      if (headerLen <= 0 || headerLen > _maxHeaderBytes) {
-        throw VaultDecryptionException('加密附件头部长度异常');
-      }
-
-      final headerBytes = await raf.read(headerLen);
-      if (headerBytes.length != headerLen) {
-        throw VaultDecryptionException('加密附件头部读取不完整');
-      }
-      final Map<String, dynamic> header;
-      try {
-        header = jsonDecode(utf8.decode(headerBytes)) as Map<String, dynamic>;
-      } catch (_) {
-        throw VaultDecryptionException('加密附件头部 JSON 解析失败');
-      }
-
-      if (header['v'] != 1 ||
-          header['vaultId'] != vaultId ||
-          header['itemId'] != itemId ||
-          header['attachmentId'] != attachment.id) {
-        throw VaultDecryptionException('附件归属元数据不匹配（可能被篡改或替换）');
-      }
-
-      final expectedSize = header['sizeBytes'] as int? ?? -1;
-      final chunkSize = header['chunkSize'] as int? ?? -1;
-      final chunkCount = header['chunkCount'] as int? ?? -1;
-      final headerSha = header['sha256'] as String? ?? '';
-
-      if (expectedSize != attachment.sizeBytes ||
-          expectedSize < 0 ||
-          expectedSize > maxAttachmentBytes ||
-          chunkSize <= 0 ||
-          chunkCount <= 0 ||
-          headerSha != attachment.sha256Hex) {
-        throw VaultDecryptionException('附件元信息与索引记录不一致');
-      }
-
-      final headerSha256Hex = _toHex((await Sha256().hash(headerBytes)).bytes);
-      final hashSink = Sha256().newHashSink();
-      var totalPlainBytes = 0;
-
-      for (var chunkIndex = 0; chunkIndex < chunkCount; chunkIndex++) {
-        final lenRaw = await raf.read(4);
-        if (lenRaw.length != 4) {
-          throw VaultDecryptionException('加密附件分块长度缺失（文件被截断）');
-        }
-        final plainLen = _readUint32BE(lenRaw);
-        if (plainLen < 0 || plainLen > chunkSize) {
-          throw VaultDecryptionException('加密附件分块尺寸非法');
-        }
-
-        final nonce = await raf.read(12);
-        final ciphertext =
-            plainLen == 0 ? Uint8List(0) : await raf.read(plainLen);
-        final tag = await raf.read(16);
-
-        if (nonce.length != 12 ||
-            ciphertext.length != plainLen ||
-            tag.length != 16) {
-          throw VaultDecryptionException('加密附件分块数据不完整（文件被截断）');
-        }
-
-        final aad = _chunkAad(
-          vaultId: vaultId,
-          itemId: itemId,
-          attachmentId: attachment.id,
-          chunkIndex: chunkIndex,
-          chunkCount: chunkCount,
-          headerSha256Hex: headerSha256Hex,
-        );
-
-        final plainChunk = await VaultCrypto.decryptRawAesGcm(
-          nonce: nonce,
-          ciphertext: ciphertext,
-          tag: tag,
-          key: dek,
-          aad: aad,
-        );
-        try {
-          if (plainChunk.length != plainLen) {
-            throw VaultDecryptionException('分块明文长度不匹配');
-          }
-          totalPlainBytes += plainChunk.length;
-          if (totalPlainBytes > expectedSize) {
-            throw VaultDecryptionException('解密总大小超出声明长度');
-          }
-          if (plainChunk.isNotEmpty) {
-            hashSink.add(plainChunk);
-          }
-          await onPlainChunk(plainChunk);
-        } finally {
-          VaultCrypto.zeroize(plainChunk);
-        }
-      }
-
-      final pos = await raf.position();
-      if (pos != totalFileLen) {
-        throw VaultDecryptionException('加密附件存在未认证的尾部多余字节');
-      }
-      if (totalPlainBytes != expectedSize) {
-        throw VaultDecryptionException('附件解密总字节数不匹配');
-      }
-
-      hashSink.close();
-      final actualShaHex = _toHex((await hashSink.hash()).bytes);
-      if (actualShaHex != attachment.sha256Hex) {
-        throw VaultDecryptionException('附件完整文件 SHA-256 校验失败');
-      }
-    } finally {
-      await raf.close();
+      header = jsonDecode(utf8.decode(headerBytes)) as Map<String, dynamic>;
+    } catch (_) {
+      throw VaultDecryptionException('加密附件头部 JSON 解析失败');
     }
+
+    if (header['v'] != 1 ||
+        header['vaultId'] != vaultId ||
+        header['itemId'] != itemId ||
+        header['attachmentId'] != attachment.id) {
+      throw VaultDecryptionException('附件归属元数据不匹配（可能被篡改或替换）');
+    }
+
+    final expectedSize = header['sizeBytes'] as int? ?? -1;
+    final chunkSize = header['chunkSize'] as int? ?? -1;
+    final chunkCount = header['chunkCount'] as int? ?? -1;
+    final headerSha = header['sha256'] as String? ?? '';
+
+    if (expectedSize != attachment.sizeBytes ||
+        expectedSize < 0 ||
+        expectedSize > maxAttachmentBytes ||
+        chunkSize < 1024 ||
+        chunkSize > 1024 * 1024 ||
+        chunkCount <= 0 ||
+        headerSha != attachment.sha256Hex) {
+      throw VaultDecryptionException('附件元信息与索引记录不一致');
+    }
+
+    final headerSha256Hex = _toHex((await Sha256().hash(headerBytes)).bytes);
+    final hashSink = Sha256().newHashSink();
+    var totalPlainBytes = 0;
+
+    for (var chunkIndex = 0; chunkIndex < chunkCount; chunkIndex++) {
+      final lenRaw = await source.read(4);
+      if (lenRaw.length != 4) {
+        throw VaultDecryptionException('加密附件分块长度缺失（文件被截断）');
+      }
+      final plainLen = _readUint32BE(lenRaw);
+      if (plainLen < 0 || plainLen > chunkSize) {
+        throw VaultDecryptionException('加密附件分块尺寸非法');
+      }
+
+      final nonce = await source.read(12);
+      final ciphertext =
+          plainLen == 0 ? Uint8List(0) : await source.read(plainLen);
+      final tag = await source.read(16);
+
+      if (nonce.length != 12 ||
+          ciphertext.length != plainLen ||
+          tag.length != 16) {
+        throw VaultDecryptionException('加密附件分块数据不完整（文件被截断）');
+      }
+
+      final aad = _chunkAad(
+        vaultId: vaultId,
+        itemId: itemId,
+        attachmentId: attachment.id,
+        chunkIndex: chunkIndex,
+        chunkCount: chunkCount,
+        headerSha256Hex: headerSha256Hex,
+      );
+
+      final plainChunk = await VaultCrypto.decryptRawAesGcm(
+        nonce: nonce,
+        ciphertext: ciphertext,
+        tag: tag,
+        key: dek,
+        aad: aad,
+      );
+      try {
+        if (plainChunk.length != plainLen) {
+          throw VaultDecryptionException('分块明文长度不匹配');
+        }
+        totalPlainBytes += plainChunk.length;
+        if (totalPlainBytes > expectedSize) {
+          throw VaultDecryptionException('解密总大小超出声明长度');
+        }
+        if (plainChunk.isNotEmpty) {
+          hashSink.add(plainChunk);
+        }
+        await onPlainChunk(plainChunk);
+      } finally {
+        VaultCrypto.zeroize(plainChunk);
+      }
+    }
+
+    final pos = await source.position;
+    if (pos != totalFileLen) {
+      throw VaultDecryptionException('加密附件存在未认证的尾部多余字节');
+    }
+    if (totalPlainBytes != expectedSize) {
+      throw VaultDecryptionException('附件解密总字节数不匹配');
+    }
+
+    hashSink.close();
+    final actualShaHex = _toHex((await hashSink.hash()).bytes);
+    if (actualShaHex != attachment.sha256Hex) {
+      throw VaultDecryptionException('附件完整文件 SHA-256 校验失败');
+    }
+  }
+}
+
+abstract class _VpaByteSource {
+  Future<int> get length;
+  Future<int> get position;
+  Future<Uint8List> read(int count);
+}
+
+class _RafVpaByteSource implements _VpaByteSource {
+  _RafVpaByteSource(this._raf);
+  final RandomAccessFile _raf;
+
+  @override
+  Future<int> get length => _raf.length();
+
+  @override
+  Future<int> get position => _raf.position();
+
+  @override
+  Future<Uint8List> read(int count) => _raf.read(count);
+}
+
+class _MemoryVpaByteSource implements _VpaByteSource {
+  _MemoryVpaByteSource(this._bytes);
+  final Uint8List _bytes;
+  int _offset = 0;
+
+  @override
+  Future<int> get length async => _bytes.length;
+
+  @override
+  Future<int> get position async => _offset;
+
+  @override
+  Future<Uint8List> read(int count) async {
+    if (count <= 0 || _offset >= _bytes.length) {
+      return Uint8List(0);
+    }
+    final end = (_offset + count > _bytes.length) ? _bytes.length : _offset + count;
+    final slice = Uint8List.sublistView(_bytes, _offset, end);
+    _offset = end;
+    return slice;
   }
 }

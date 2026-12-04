@@ -1,5 +1,10 @@
 package com.vaultpass.app.autofill
 
+import android.os.SystemClock
+import android.util.Base64
+import java.security.MessageDigest
+import java.security.SecureRandom
+
 /**
  * Volatile process-memory store for unlocked autofill entries.
  * Never persisted to disk; cleared immediately when the user locks the vault.
@@ -25,7 +30,17 @@ data class PendingSaveCredential(
     val packageName: String,
 )
 
+data class PendingAutofillPickToken(
+    val token: String,
+    val webDomain: String,
+    val packageName: String,
+    val createdAtElapsedMs: Long,
+)
+
 object AutofillSessionStore {
+    private const val PICK_TOKEN_TTL_MS = 300_000L
+    private val secureRandom = SecureRandom()
+
     @Volatile
     private var entries: List<AutofillEntry> = emptyList()
 
@@ -34,6 +49,52 @@ object AutofillSessionStore {
 
     @Volatile
     private var pendingSave: PendingSaveCredential? = null
+
+    @Volatile
+    private var pendingPickToken: PendingAutofillPickToken? = null
+
+    @Synchronized
+    fun issueAutofillPickToken(webDomain: String, packageName: String): String {
+        val bytes = ByteArray(32)
+        secureRandom.nextBytes(bytes)
+        val token = Base64.encodeToString(bytes, Base64.NO_WRAP or Base64.URL_SAFE)
+        pendingPickToken = PendingAutofillPickToken(
+            token = token,
+            webDomain = webDomain,
+            packageName = packageName,
+            createdAtElapsedMs = SystemClock.elapsedRealtime(),
+        )
+        return token
+    }
+
+    @Synchronized
+    fun consumeAutofillPickToken(token: String?): PendingAutofillPickToken? {
+        val current = pendingPickToken
+        if (token.isNullOrEmpty() || current == null) {
+            return null
+        }
+        val elapsed = SystemClock.elapsedRealtime() - current.createdAtElapsedMs
+        val isExpired = elapsed < 0L || elapsed > PICK_TOKEN_TTL_MS
+        val isMatch = MessageDigest.isEqual(
+            current.token.toByteArray(Charsets.UTF_8),
+            token.toByteArray(Charsets.UTF_8),
+        )
+        if (isMatch || isExpired) {
+            pendingPickToken = null
+        }
+        if (isExpired || !isMatch) {
+            return null
+        }
+        return current
+    }
+
+    @Synchronized
+    fun clearAutofillPickTokenIfMatches(token: String?) {
+        val current = pendingPickToken
+        if (token != null && current != null && current.token == token) {
+            pendingPickToken = null
+        }
+    }
 
     @Synchronized
     fun update(newEntries: List<AutofillEntry>) {

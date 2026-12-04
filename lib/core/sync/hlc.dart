@@ -4,6 +4,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../diagnostics/app_diagnostics.dart';
 
+class HlcClockDriftException extends FormatException {
+  HlcClockDriftException(super.message);
+}
+
 /// Hybrid Logical Clock (HLC) timestamp formatted canonically so string sort == causal order:
 /// `<16-digit ms>-<4-digit hex counter>-<nodeId>`.
 class HlcTimestamp implements Comparable<HlcTimestamp> {
@@ -103,6 +107,7 @@ class HlcClock {
   }
 
   static const _prefsKey = 'vaultpass_hlc_node_id';
+  static const Duration maxFutureDrift = Duration(minutes: 10);
   static final _random = Random.secure();
 
   String _nodeId;
@@ -159,8 +164,23 @@ class HlcClock {
   }
 
   /// Advances the local clock past [remote] and local wall time.
-  HlcTimestamp receive(HlcTimestamp remote, {DateTime? wallClock}) {
+  /// Rejects remote timestamps whose physical time exceeds [maxDrift] ahead of local wall time.
+  HlcTimestamp receive(
+    HlcTimestamp remote, {
+    DateTime? wallClock,
+    Duration maxDrift = maxFutureDrift,
+  }) {
     final pt = (wallClock ?? DateTime.now()).toUtc().millisecondsSinceEpoch;
+    if (remote.physicalMs - pt > maxDrift.inMilliseconds) {
+      AppDiagnostics.record(
+        'sync.hlc',
+        'Rejected remote HLC exceeding max future drift (${remote.physicalMs - pt} ms)',
+        level: AppDiagnosticLevel.warning,
+      );
+      throw HlcClockDriftException(
+        '远端 HLC 时钟超前本地时间过多（>${maxDrift.inMinutes} 分钟），已拒绝同步以免拉偏本地时钟',
+      );
+    }
     final lLast = _last.physicalMs;
     final lRem = remote.physicalMs;
     var lNew = lLast > lRem ? lLast : lRem;

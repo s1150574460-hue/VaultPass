@@ -716,7 +716,15 @@ class BrowserIpcServer {
             'error': '未找到指定条目',
           };
         }
-        if (url.trim().isNotEmpty && !itemMatchesUrl(item, url)) {
+        if (url.trim().isEmpty) {
+          return {
+            'id': reqId,
+            'ok': false,
+            'code': 'MISSING_URL',
+            'error': '缺少当前页面网址，拒绝返回凭据',
+          };
+        }
+        if (!itemMatchesUrl(item, url)) {
           return {
             'id': reqId,
             'ok': false,

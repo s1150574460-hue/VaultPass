@@ -162,7 +162,7 @@ void main() {
       });
       final badEnvelope = jsonEncode({
         'magic': 'VAULTPASS_VPI',
-        'version': 2,
+        'v': 2,
         'vaultId': 'v-1',
         'itemId': 'item-1',
         'itemHlc': 'malformed_hlc_token',

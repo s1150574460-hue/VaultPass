@@ -79,8 +79,16 @@ enum _FieldRole {
 /// Multi-format import & export service supporting CSV (Tabular & Enpass KV),
 /// JSON (VaultPass / Enpass / Bitwarden / Generic), and structured/delimited TXT.
 class VaultImportExportService {
+  static const int maxImportBytes = 50 * 1024 * 1024;
+  static const int maxImportCharacters = 50 * 1024 * 1024;
   static const _uuid = Uuid();
   static const _txtEntrySeparator = '========== [VaultPass Entry] ==========';
+
+  static void _enforceTextSizeLimit(String text) {
+    if (text.length > maxImportCharacters) {
+      throw const FormatException('导入文件超过 50 MB 大小上限');
+    }
+  }
 
   static const _csvHeaders = [
     'Title',
@@ -100,6 +108,9 @@ class VaultImportExportService {
 
   /// Decodes raw file bytes with BOM awareness (UTF-8 BOM, UTF-16 LE/BE BOM).
   static String decodeTextBytes(Uint8List bytes) {
+    if (bytes.length > maxImportBytes) {
+      throw const FormatException('导入文件超过 50 MB 大小上限');
+    }
     if (bytes.isEmpty) return '';
     // UTF-8 BOM
     if (bytes.length >= 3 &&
@@ -310,6 +321,7 @@ class VaultImportExportService {
     required String vaultId,
     String? fileExtension,
   }) {
+    _enforceTextSizeLimit(rawContent);
     final normalized = _normalizeText(rawContent);
     if (normalized.trim().isEmpty) {
       return const VaultImportResult(items: [], detectedFormat: '空文件');
@@ -349,6 +361,7 @@ class VaultImportExportService {
     String csvContent, {
     required String vaultId,
   }) {
+    _enforceTextSizeLimit(csvContent);
     final normalized = _normalizeText(csvContent);
     if (normalized.trim().isEmpty) {
       return const VaultImportResult(items: [], detectedFormat: '空 CSV');
@@ -1053,6 +1066,7 @@ class VaultImportExportService {
     String jsonContent, {
     required String vaultId,
   }) {
+    _enforceTextSizeLimit(jsonContent);
     final normalized = _normalizeText(jsonContent).trim();
     if (normalized.isEmpty) {
       return const VaultImportResult(items: [], detectedFormat: '空 JSON');
@@ -1773,6 +1787,7 @@ class VaultImportExportService {
     String txtContent, {
     required String vaultId,
   }) {
+    _enforceTextSizeLimit(txtContent);
     final normalized = _normalizeText(txtContent);
     if (normalized.trim().isEmpty) {
       return const VaultImportResult(items: [], detectedFormat: '空 TXT');

@@ -49,7 +49,7 @@ class VaultPassIpcPipeServer {
     std::mutex write_mutex;
   };
 
-  void AcceptLoop();
+  void AcceptLoop(HANDLE initial_pipe);
   void ClientReaderLoop(std::shared_ptr<ClientEntry> client);
   void PushEvent(IpcPipeEvent ev);
   static bool QueryCurrentUserSid(std::wstring& out_sid);

@@ -9,6 +9,7 @@ import android.provider.Settings
 import android.util.Base64
 import android.view.WindowManager
 import android.view.autofill.AutofillManager
+import com.vaultpass.app.autofill.AutofillAuthActivity
 import com.vaultpass.app.autofill.AutofillEntry
 import com.vaultpass.app.autofill.AutofillSessionStore
 import com.vaultpass.app.autofill.SensitiveClipboardHelper
@@ -23,6 +24,7 @@ class MainActivity : FlutterFragmentActivity() {
     private var nativeChannel: MethodChannel? = null
 
     private var pendingAutofillActive = false
+    private var pendingAutofillAuthorized = false
     private var pendingWebDomain = ""
     private var pendingPackageName = ""
     private var pendingAutofillSaveActive = false
@@ -67,13 +69,35 @@ class MainActivity : FlutterFragmentActivity() {
         super.onDestroy()
     }
 
+    private fun isTrustedAutofillCaller(): Boolean {
+        val caller = callingActivity ?: return false
+        return caller.packageName == packageName &&
+            caller.className == AutofillAuthActivity::class.java.name
+    }
+
     private fun readAutofillIntent(intent: Intent?) {
         if (intent?.getBooleanExtra(EXTRA_AUTOFILL_MODE, false) == true) {
-            pendingAutofillActive = true
-            pendingWebDomain = intent.getStringExtra(EXTRA_WEB_DOMAIN) ?: ""
-            pendingPackageName = intent.getStringExtra(EXTRA_PACKAGE_NAME) ?: ""
+            val verified = if (isTrustedAutofillCaller()) {
+                AutofillSessionStore.consumeAutofillPickToken(
+                    intent.getStringExtra(EXTRA_AUTOFILL_TOKEN),
+                )
+            } else {
+                null
+            }
+            if (verified != null) {
+                pendingAutofillActive = true
+                pendingAutofillAuthorized = true
+                pendingWebDomain = verified.webDomain
+                pendingPackageName = verified.packageName
+            } else {
+                pendingAutofillActive = false
+                pendingAutofillAuthorized = false
+                pendingWebDomain = ""
+                pendingPackageName = ""
+            }
         } else {
             pendingAutofillActive = false
+            pendingAutofillAuthorized = false
             pendingWebDomain = ""
             pendingPackageName = ""
         }
@@ -186,9 +210,25 @@ class MainActivity : FlutterFragmentActivity() {
                 }
 
                 "completeAutofillSelection" -> {
+                    if (!pendingAutofillAuthorized || !isTrustedAutofillCaller()) {
+                        pendingAutofillActive = false
+                        pendingAutofillAuthorized = false
+                        pendingWebDomain = ""
+                        pendingPackageName = ""
+                        setResult(Activity.RESULT_CANCELED)
+                        result.error(
+                            "UNAUTHORIZED_CALLER",
+                            "拒绝向未授权调用方返回自动填充凭据",
+                            null,
+                        )
+                        return@setMethodCallHandler
+                    }
                     val username = call.argument<String>("username") ?: ""
                     val password = call.argument<String>("password") ?: ""
                     pendingAutofillActive = false
+                    pendingAutofillAuthorized = false
+                    pendingWebDomain = ""
+                    pendingPackageName = ""
                     val reply = Intent().apply {
                         putExtra(EXTRA_SELECTED_USERNAME, username)
                         putExtra(EXTRA_SELECTED_PASSWORD, password)
@@ -333,6 +373,7 @@ class MainActivity : FlutterFragmentActivity() {
     companion object {
         private const val CHANNEL_NAME = "com.vaultpass.app/native"
         const val EXTRA_AUTOFILL_MODE = "vp_autofill_mode"
+        const val EXTRA_AUTOFILL_TOKEN = "vp_autofill_token"
         const val EXTRA_AUTOFILL_SAVE_MODE = "vp_autofill_save_mode"
         const val EXTRA_WEB_DOMAIN = "vp_web_domain"
         const val EXTRA_PACKAGE_NAME = "vp_package_name"
