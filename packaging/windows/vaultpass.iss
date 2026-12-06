@@ -1,6 +1,6 @@
 ﻿; VaultPass Windows x64 Installer Script (Inno Setup 6)
 #define MyAppName "VaultPass"
-#define MyAppVersion "2.3.1"
+#define MyAppVersion "2.3.3"
 #define MyAppPublisher "VaultPass"
 #define MyAppExeName "vaultpass.exe"
 
