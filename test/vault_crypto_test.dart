@@ -284,7 +284,8 @@ void main() {
       );
     });
 
-    test('rejects legacy formatVersion 1 headers/containers and preserves v2 password rotation',
+    test(
+        'reads legacy formatVersion 1 headers/containers, blocks v1 creation or downgrade tampering, and upgrades v1 to v2',
         () async {
       final kdfParams = VaultCrypto.createDefaultKdfParams(
         memoryKiB: 4096,
@@ -297,7 +298,7 @@ void main() {
       );
       final dek = VaultCrypto.generateRandomBytes(32);
 
-      // v1 key wrapping and AAD must be rejected under v2.0+ policy.
+      // Creating new v1 wrapped DEKs must still be rejected under v2.0+ policy.
       await expectLater(
         () => VaultCrypto.wrapDek(
           dek,
@@ -309,6 +310,60 @@ void main() {
         throwsA(isA<VaultDecryptionException>()),
       );
 
+      // Construct an authentic legacy v1 header and .vpx container.
+      final legacyWrappedDek = await VaultCrypto.encryptAesGcm(
+        dek,
+        kek,
+        aad: Uint8List.fromList(utf8.encode('dek:v-legacy-1')),
+      );
+      final v1Header = VaultHeader(
+        formatVersion: 1,
+        vaultId: 'v-legacy-1',
+        vaultName: 'Legacy Vault',
+        kdfParams: kdfParams,
+        wrappedDek: legacyWrappedDek,
+        updatedAt: DateTime.utc(2026, 1, 1),
+      );
+      final v1Data = VaultData(
+        vaultId: 'v-legacy-1',
+        items: const [],
+        updatedAt: DateTime.utc(2026, 1, 1),
+      );
+      final v1Envelope = await VaultCrypto.encryptVaultContainer(
+        data: v1Data,
+        header: v1Header,
+        dek: dek,
+      );
+
+      final decryptedV1ByPwd = await VaultCrypto.decryptVaultContainer(
+        v1Envelope,
+        masterPassword: 'LegacyPwd#1',
+        useIsolate: false,
+      );
+      expect(decryptedV1ByPwd.header.formatVersion, 1);
+      final decryptedV1ByDek = await VaultCrypto.decryptVaultContainer(
+        v1Envelope,
+        dek: dek,
+        useIsolate: false,
+      );
+      expect(decryptedV1ByDek.header.formatVersion, 1);
+
+      // Upgrade v1 header -> v2 using existing KEK (no Argon2id re-run)
+      final upgradedInPlace = await VaultCrypto.upgradeHeaderToV2(
+        legacyHeader: v1Header,
+        dek: dek,
+        kek: kek,
+      );
+      expect(upgradedInPlace.formatVersion, VaultHeader.currentFormatVersion);
+      final upgradedDek = await VaultCrypto.unwrapDek(
+        upgradedInPlace.wrappedDek,
+        kek,
+        vaultId: upgradedInPlace.vaultId,
+        formatVersion: upgradedInPlace.formatVersion,
+        kdfParams: upgradedInPlace.kdfParams,
+      );
+      expect(upgradedDek, dek);
+
       final v2Keys = await VaultCrypto.createNewVaultKeys(
         vaultId: 'v-modern-2',
         vaultName: 'Modern Vault',
@@ -318,35 +373,58 @@ void main() {
         iterations: 1,
       );
 
-      final forcedV1Header = v2Keys.header.copyWith(formatVersion: 1);
-      expect(
-        () => forcedV1Header.toAadBytes(),
+      // Out-of-range format versions (0 or future 3) must be rejected.
+      for (final badVersion in const [0, 3]) {
+        final badJson = v2Keys.header.toJson()..['formatVersion'] = badVersion;
+        expect(
+          () => VaultHeader.fromJson(badJson),
+          throwsA(isA<VaultDecryptionException>()),
+        );
+      }
+
+      // Downgrading a v2 container header to formatVersion 1 must still fail AAD/wrap checks.
+      final v2Data = VaultData(
+        vaultId: 'v-modern-2',
+        items: const [],
+        updatedAt: DateTime.utc(2026, 1, 1),
+      );
+      final v2RawEnvelope = await VaultCrypto.encryptVaultContainer(
+        data: v2Data,
+        header: v2Keys.header,
+        dek: v2Keys.dek,
+      );
+      final downgradedMap = jsonDecode(v2RawEnvelope) as Map<String, dynamic>;
+      (downgradedMap['header'] as Map<String, dynamic>)['formatVersion'] = 1;
+      await expectLater(
+        () => VaultCrypto.decryptVaultContainer(
+          jsonEncode(downgradedMap),
+          masterPassword: 'LegacyPwd#1',
+          useIsolate: false,
+        ),
         throwsA(isA<VaultDecryptionException>()),
       );
-      final forcedV1Json = v2Keys.header.toJson()..['formatVersion'] = 1;
-      expect(
-        () => VaultHeader.fromJson(forcedV1Json),
+      await expectLater(
+        () => VaultCrypto.decryptVaultContainer(
+          jsonEncode(downgradedMap),
+          dek: v2Keys.dek,
+          useIsolate: false,
+        ),
         throwsA(isA<VaultDecryptionException>()),
       );
 
       // Password rotation keeps formatVersion == 2 and decrypts cleanly.
       final rotatedHeader = await VaultCrypto.rewrapHeaderWithNewPassword(
-        currentHeader: v2Keys.header,
-        dek: v2Keys.dek,
+        currentHeader: v1Header,
+        dek: dek,
         newMasterPassword: 'NewPwd#2026',
         useIsolate: false,
       );
       expect(rotatedHeader.formatVersion, VaultHeader.currentFormatVersion);
 
-      final data = VaultData(
-        vaultId: 'v-modern-2',
-        items: const [],
-        updatedAt: DateTime.utc(2026, 1, 1),
-      );
       final v2Envelope = await VaultCrypto.encryptVaultContainer(
-        data: data,
+        data: v1Data,
         header: rotatedHeader,
-        dek: v2Keys.dek,
+        dek: dek,
       );
       final decryptedV2 = await VaultCrypto.decryptVaultContainer(
         v2Envelope,
@@ -357,6 +435,9 @@ void main() {
 
       VaultCrypto.zeroize(kek);
       VaultCrypto.zeroize(dek);
+      VaultCrypto.zeroize(upgradedDek);
+      VaultCrypto.zeroize(decryptedV1ByPwd.dek);
+      VaultCrypto.zeroize(decryptedV1ByDek.dek);
       VaultCrypto.zeroize(v2Keys.dek);
       VaultCrypto.zeroize(decryptedV2.dek);
     });

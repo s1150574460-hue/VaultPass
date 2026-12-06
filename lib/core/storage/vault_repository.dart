@@ -673,8 +673,8 @@ class VaultRepository {
     if (!await dbFile.exists()) {
       throw VaultDecryptionException('保险库数据库文件不存在');
     }
-    final header =
-        await _readHeaderFile(File(_headerFilePathFromDbPath(summary.filePath)));
+    final headerFile = File(_headerFilePathFromDbPath(summary.filePath));
+    final header = await _readHeaderFile(headerFile);
     header.kdfParams.validate();
 
     final kek = await VaultCrypto.deriveKek(
@@ -682,7 +682,7 @@ class VaultRepository {
       header.kdfParams,
       useIsolate: true,
     );
-    final Uint8List dek;
+    Uint8List? dek;
     try {
       dek = await VaultCrypto.unwrapDek(
         header.wrappedDek,
@@ -691,10 +691,62 @@ class VaultRepository {
         formatVersion: header.formatVersion,
         kdfParams: header.kdfParams,
       );
+      final unlocked = await _unlockSqlcipherWithDek(
+        summary,
+        dek,
+        preloadedHeader: header,
+      );
+      dek = null;
+
+      if (header.formatVersion < VaultHeader.currentFormatVersion) {
+        try {
+          final v1AadHash =
+              await SqlcipherVaultStore.computeHeaderAadSha256(header);
+          final upgradedHeader = await VaultCrypto.upgradeHeaderToV2(
+            legacyHeader: header,
+            dek: unlocked.dek,
+            kek: kek,
+          );
+          final v2AadHash =
+              await SqlcipherVaultStore.computeHeaderAadSha256(upgradedHeader);
+          final store = _openStores[summary.id]!;
+          store.storeHeaderAadHash(v2AadHash);
+          try {
+            await _writeHeaderFile(headerFile, upgradedHeader);
+          } catch (_) {
+            try {
+              store.storeHeaderAadHash(v1AadHash);
+            } catch (rollbackError) {
+              AppDiagnostics.record(
+                'storage.migration',
+                'Failed to roll back SQLCipher header_aad_sha256 after .vph write failure',
+                error: rollbackError,
+                level: AppDiagnosticLevel.error,
+              );
+            }
+            rethrow;
+          }
+          AppDiagnostics.record(
+            'storage.migration',
+            'Upgraded SQLCipher vault header from v${header.formatVersion} to v${VaultHeader.currentFormatVersion}',
+            level: AppDiagnosticLevel.info,
+          );
+          return unlocked.copyWith(header: upgradedHeader);
+        } catch (_) {
+          closeVaultStore(summary.id);
+          VaultCrypto.zeroize(unlocked.dek);
+          rethrow;
+        }
+      }
+      return unlocked;
+    } catch (_) {
+      if (dek != null) {
+        VaultCrypto.zeroize(dek);
+      }
+      rethrow;
     } finally {
       VaultCrypto.zeroize(kek);
     }
-    return _unlockSqlcipherWithDek(summary, dek, preloadedHeader: header);
   }
 
   Future<UnlockedVault> _unlockSqlcipherWithDek(
@@ -1121,7 +1173,15 @@ class VaultRepository {
     }
 
     if (shouldPreserveId) {
-      targetHeader = origHeader.copyWith(vaultName: name);
+      final renamedHeader = origHeader.copyWith(vaultName: name);
+      targetHeader = renamedHeader.formatVersion < VaultHeader.currentFormatVersion
+          ? await VaultCrypto.rewrapHeaderWithNewPassword(
+              currentHeader: renamedHeader,
+              dek: dek,
+              newMasterPassword: masterPassword,
+              useIsolate: true,
+            )
+          : renamedHeader;
       targetData = origData.copyWith(
         schemaVersion: SqlcipherVaultStore.currentSchemaVersion,
       );

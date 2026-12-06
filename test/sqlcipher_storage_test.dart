@@ -334,5 +334,244 @@ void main() {
         }
       }
     });
+
+    test(
+        'opens legacy formatVersion 1 SQLCipher .vph/.db vaults, auto-upgrades to v2 on password unlock, and blocks v2->v1 downgrade tampering',
+        () async {
+      final tmp = await Directory.systemTemp.createTemp('vp_v1_sqlcipher_');
+      final repo = VaultRepository(
+        keyStore: _MemKeyStore(),
+        rootDirProvider: () async => tmp,
+      );
+      try {
+        final vaultsDir =
+            Directory('${tmp.path}${Platform.pathSeparator}vaults');
+        await vaultsDir.create(recursive: true);
+
+        const vaultId = 'sqlcipher-v1-header';
+        final kdfParams = VaultCrypto.createDefaultKdfParams(
+          memoryKiB: 4096,
+          iterations: 1,
+        );
+        final kek = await VaultCrypto.deriveKek(
+          'LegacyPwd#2026',
+          kdfParams,
+          useIsolate: false,
+        );
+        final dek = VaultCrypto.generateRandomBytes(32);
+        final legacyWrappedDek = await VaultCrypto.encryptAesGcm(
+          dek,
+          kek,
+          aad: Uint8List.fromList(utf8.encode('dek:$vaultId')),
+        );
+        VaultCrypto.zeroize(kek);
+
+        final now = DateTime.utc(2026, 12, 1, 14, 9);
+        final v1Header = VaultHeader(
+          formatVersion: 1,
+          vaultId: vaultId,
+          vaultName: '个人保险库',
+          kdfParams: kdfParams,
+          wrappedDek: legacyWrappedDek,
+          updatedAt: now,
+        );
+        final v1AadHash =
+            await SqlcipherVaultStore.computeHeaderAadSha256(v1Header);
+
+        final dbPath = '${vaultsDir.path}${Platform.pathSeparator}$vaultId.db';
+        final vphPath =
+            '${vaultsDir.path}${Platform.pathSeparator}$vaultId.vph';
+        final store = SqlcipherVaultStore.open(dbPath: dbPath, dek: dek);
+        final item = VaultItem(
+          id: 'item-1',
+          vaultId: vaultId,
+          category: ItemCategory.login,
+          title: 'GitHub',
+          fields: const [
+            ItemField(
+              id: 'pwd',
+              label: '密码',
+              value: 'Secr3t!Pass',
+              type: FieldType.password,
+              isSensitive: true,
+            ),
+          ],
+          createdAt: now,
+          updatedAt: now,
+        );
+        store.replaceAllItems(
+          VaultData(vaultId: vaultId, items: [item], updatedAt: now),
+          headerAadSha256: v1AadHash,
+        );
+        store.close();
+
+        await File(vphPath).writeAsString(
+          const JsonEncoder.withIndent('  ').convert({
+            'magic': 'VAULTPASS_VPH',
+            'storageEngine': 'sqlcipher',
+            'header': v1Header.toJson(),
+          }),
+        );
+        final summary = VaultSummary(
+          id: vaultId,
+          name: '个人保险库',
+          filePath: dbPath,
+          storageEngine: 'sqlcipher',
+          createdAt: now,
+        );
+        await File(
+          '${vaultsDir.path}${Platform.pathSeparator}vaults_index.json',
+        ).writeAsString(jsonEncode([summary.toJson()]));
+
+        // 1. Unlocking via cached DEK (PIN/biometric path) succeeds and preserves v1 .vph.
+        final unlockedByDek = await repo.unlockWithResolvedDek(
+          summary,
+          Uint8List.fromList(dek),
+        );
+        expect(unlockedByDek.header.formatVersion, 1);
+        expect(unlockedByDek.data.items.single.primaryPassword, 'Secr3t!Pass');
+        VaultCrypto.zeroize(unlockedByDek.dek);
+        repo.closeVaultStore(vaultId);
+
+        // 2. Unlocking via master password succeeds and auto-upgrades .vph + DB AAD to v2.
+        final unlockedByPwd =
+            await repo.unlockWithPassword(summary, 'LegacyPwd#2026');
+        expect(unlockedByPwd.header.formatVersion, 2);
+        expect(unlockedByPwd.data.items.single.primaryPassword, 'Secr3t!Pass');
+        VaultCrypto.zeroize(unlockedByPwd.dek);
+        repo.closeVaultStore(vaultId);
+
+        final vphJson =
+            jsonDecode(await File(vphPath).readAsString()) as Map<String, dynamic>;
+        expect(
+          (vphJson['header'] as Map<String, dynamic>)['formatVersion'],
+          VaultHeader.currentFormatVersion,
+        );
+
+        // 3. Subsequent password & DEK unlocks both work cleanly on the upgraded v2 vault.
+        final reUnlockedPwd =
+            await repo.unlockWithPassword(summary, 'LegacyPwd#2026');
+        expect(reUnlockedPwd.header.formatVersion, 2);
+        VaultCrypto.zeroize(reUnlockedPwd.dek);
+        repo.closeVaultStore(vaultId);
+
+        final reUnlockedDek = await repo.unlockWithResolvedDek(
+          summary,
+          Uint8List.fromList(dek),
+        );
+        expect(reUnlockedDek.header.formatVersion, 2);
+        VaultCrypto.zeroize(reUnlockedDek.dek);
+        repo.closeVaultStore(vaultId);
+
+        // 4. Tampering the upgraded .vph back to formatVersion 1 must be rejected.
+        (vphJson['header'] as Map<String, dynamic>)['formatVersion'] = 1;
+        await File(vphPath).writeAsString(jsonEncode(vphJson));
+        await expectLater(
+          () => repo.unlockWithPassword(summary, 'LegacyPwd#2026'),
+          throwsA(isA<VaultDecryptionException>()),
+        );
+        await expectLater(
+          () => repo.unlockWithResolvedDek(summary, Uint8List.fromList(dek)),
+          throwsA(isA<VaultDecryptionException>()),
+        );
+
+        VaultCrypto.zeroize(dek);
+      } finally {
+        repo.closeAllStores();
+        if (await tmp.exists()) {
+          await tmp.delete(recursive: true);
+        }
+      }
+    });
+
+    test(
+        'upgrades legacy formatVersion 1 .vpx encrypted backup to v2 on importEncryptedBackup while preserving vaultId',
+        () async {
+      final tmp = await Directory.systemTemp.createTemp('vp_v1_import_');
+      final repo = VaultRepository(
+        keyStore: _MemKeyStore(),
+        rootDirProvider: () async => tmp,
+      );
+      try {
+        const vaultId = 'legacy-backup-v1';
+        final kdfParams = VaultCrypto.createDefaultKdfParams(
+          memoryKiB: 4096,
+          iterations: 1,
+        );
+        final kek = await VaultCrypto.deriveKek(
+          'BackupPwd#2026',
+          kdfParams,
+          useIsolate: false,
+        );
+        final dek = VaultCrypto.generateRandomBytes(32);
+        final legacyWrappedDek = await VaultCrypto.encryptAesGcm(
+          dek,
+          kek,
+          aad: Uint8List.fromList(utf8.encode('dek:$vaultId')),
+        );
+        VaultCrypto.zeroize(kek);
+
+        final now = DateTime.utc(2026, 11, 28, 10, 0);
+        final v1Header = VaultHeader(
+          formatVersion: 1,
+          vaultId: vaultId,
+          vaultName: 'V1 Backup',
+          kdfParams: kdfParams,
+          wrappedDek: legacyWrappedDek,
+          updatedAt: now,
+        );
+        final v1Data = VaultData(
+          vaultId: vaultId,
+          items: [
+            VaultItem(
+              id: 'b-1',
+              vaultId: vaultId,
+              category: ItemCategory.login,
+              title: 'Mail',
+              fields: const [
+                ItemField(
+                  id: 'p1',
+                  label: '密码',
+                  value: 'MailPass#99',
+                  type: FieldType.password,
+                  isSensitive: true,
+                ),
+              ],
+              createdAt: now,
+              updatedAt: now,
+            ),
+          ],
+          updatedAt: now,
+        );
+        final v1Envelope = await VaultCrypto.encryptVaultContainer(
+          data: v1Data,
+          header: v1Header,
+          dek: dek,
+        );
+        VaultCrypto.zeroize(dek);
+
+        final imported = await repo.importEncryptedBackup(
+          envelopeJson: v1Envelope,
+          masterPassword: 'BackupPwd#2026',
+          preserveVaultId: true,
+        );
+        expect(imported.summary.id, vaultId);
+        expect(imported.header.formatVersion, VaultHeader.currentFormatVersion);
+        expect(imported.data.items.single.primaryPassword, 'MailPass#99');
+        VaultCrypto.zeroize(imported.dek);
+        repo.closeVaultStore(vaultId);
+
+        final unlocked =
+            await repo.unlockWithPassword(imported.summary, 'BackupPwd#2026');
+        expect(unlocked.header.formatVersion, VaultHeader.currentFormatVersion);
+        expect(unlocked.data.items.single.primaryPassword, 'MailPass#99');
+        VaultCrypto.zeroize(unlocked.dek);
+      } finally {
+        repo.closeAllStores();
+        if (await tmp.exists()) {
+          await tmp.delete(recursive: true);
+        }
+      }
+    });
   });
 }

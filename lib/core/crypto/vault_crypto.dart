@@ -165,11 +165,15 @@ class VaultHeader {
   final EncryptedBlob wrappedDek;
   final DateTime updatedAt;
 
-  /// Canonical AAD bytes binding header metadata, KDF parameters, and wrappedDek
-  /// to encrypted payloads (v2.0+ only).
+  /// Canonical AAD bytes binding header metadata to encrypted payloads.
+  /// Version 1 preserves legacy `vpx:1:$vaultId` read compatibility;
+  /// Version 2 binds KDF parameters and wrappedDek to prevent header tampering.
   Uint8List toAadBytes() {
-    if (formatVersion < currentFormatVersion) {
-      throw VaultDecryptionException('不支持旧版 v1 保险库容器格式，请使用 v2.0+ 格式');
+    if (formatVersion < 1) {
+      throw VaultDecryptionException('无效的保险库容器格式版本: $formatVersion');
+    }
+    if (formatVersion == 1) {
+      return Uint8List.fromList(utf8.encode('vpx:1:$vaultId'));
     }
     return Uint8List.fromList(
       utf8.encode(
@@ -217,6 +221,7 @@ class VaultHeader {
     final wrappedRaw = json['wrappedDek'];
     final updatedAtRaw = json['updatedAt'];
     if (formatVersion is! int ||
+        formatVersion < 1 ||
         vaultId is! String ||
         vaultId.isEmpty ||
         vaultName is! String ||
@@ -227,8 +232,10 @@ class VaultHeader {
         updatedAtRaw.isEmpty) {
       throw VaultDecryptionException('保险库头部字段缺失或类型无效');
     }
-    if (formatVersion < currentFormatVersion) {
-      throw VaultDecryptionException('不支持旧版 v1 保险库容器格式，请使用 v2.0+ 格式');
+    if (formatVersion > currentFormatVersion) {
+      throw VaultDecryptionException(
+        '不支持更新版本的保险库容器格式 (v$formatVersion)，请升级应用后再打开',
+      );
     }
     final parsedUpdatedAt = DateTime.tryParse(updatedAtRaw)?.toUtc();
     if (parsedUpdatedAt == null) {
@@ -524,10 +531,17 @@ class VaultCrypto {
   static Uint8List _dekWrapAadBytes({
     required String vaultId,
     required int formatVersion,
+    required bool allowLegacyV1,
     KdfParams? kdfParams,
   }) {
-    if (formatVersion < VaultHeader.currentFormatVersion) {
-      throw VaultDecryptionException('不支持旧版 v1 密钥封装格式');
+    if (formatVersion < 1) {
+      throw VaultDecryptionException('无效的密钥封装格式版本: $formatVersion');
+    }
+    if (formatVersion == 1) {
+      if (!allowLegacyV1) {
+        throw VaultDecryptionException('不再允许创建旧版 v1 密钥封装，请使用 v2 格式');
+      }
+      return Uint8List.fromList(utf8.encode('dek:$vaultId'));
     }
     if (kdfParams == null) {
       throw VaultDecryptionException('缺少 KDF 参数，无法校验 v2 密钥封装');
@@ -552,6 +566,7 @@ class VaultCrypto {
       aad: _dekWrapAadBytes(
         vaultId: vaultId,
         formatVersion: formatVersion,
+        allowLegacyV1: false,
         kdfParams: kdfParams,
       ),
     );
@@ -570,6 +585,7 @@ class VaultCrypto {
       aad: _dekWrapAadBytes(
         vaultId: vaultId,
         formatVersion: formatVersion,
+        allowLegacyV1: true,
         kdfParams: kdfParams,
       ),
     );
@@ -653,6 +669,30 @@ class VaultCrypto {
     return currentHeader.copyWith(
       formatVersion: VaultHeader.currentFormatVersion,
       kdfParams: newKdf,
+      wrappedDek: newWrapped,
+      updatedAt: DateTime.now().toUtc(),
+    );
+  }
+
+  /// Upgrades a legacy v1 [VaultHeader] to v2 using an already-derived [kek] and [dek]
+  /// (re-wrapping the same DEK with a fresh AES-GCM nonce and v2 AAD without repeating Argon2id).
+  static Future<VaultHeader> upgradeHeaderToV2({
+    required VaultHeader legacyHeader,
+    required Uint8List dek,
+    required Uint8List kek,
+  }) async {
+    if (legacyHeader.formatVersion >= VaultHeader.currentFormatVersion) {
+      return legacyHeader;
+    }
+    final newWrapped = await wrapDek(
+      dek,
+      kek,
+      vaultId: legacyHeader.vaultId,
+      formatVersion: VaultHeader.currentFormatVersion,
+      kdfParams: legacyHeader.kdfParams,
+    );
+    return legacyHeader.copyWith(
+      formatVersion: VaultHeader.currentFormatVersion,
       wrappedDek: newWrapped,
       updatedAt: DateTime.now().toUtc(),
     );

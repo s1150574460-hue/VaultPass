@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -424,6 +426,58 @@ void main() {
       expect(seenIfNoneMatch, ['*', null]);
       expect(result.optimisticLockUsed, isFalse);
       VaultCrypto.zeroize(keys.dek);
+    });
+
+    test('RemoteSyncManifest.fromJson parses legacy formatVersion 1 header cleanly',
+        () async {
+      const vaultId = 'sync-v1-manifest';
+      final kdfParams = VaultCrypto.createDefaultKdfParams(
+        memoryKiB: 4096,
+        iterations: 1,
+      );
+      final kek = await VaultCrypto.deriveKek(
+        'SyncV1Pwd#2026',
+        kdfParams,
+        useIsolate: false,
+      );
+      final dek = VaultCrypto.generateRandomBytes(32);
+      final legacyWrappedDek = await VaultCrypto.encryptAesGcm(
+        dek,
+        kek,
+        aad: Uint8List.fromList(utf8.encode('dek:$vaultId')),
+      );
+      final now = DateTime.utc(2026, 12, 1, 12, 0);
+      final v1Header = VaultHeader(
+        formatVersion: 1,
+        vaultId: vaultId,
+        vaultName: 'Sync V1 Vault',
+        kdfParams: kdfParams,
+        wrappedDek: legacyWrappedDek,
+        updatedAt: now,
+      );
+      final manifest = RemoteSyncManifest(
+        vaultId: vaultId,
+        header: v1Header,
+        updatedAt: now,
+        items: const {},
+      );
+
+      final parsed = RemoteSyncManifest.fromJson(
+        jsonDecode(jsonEncode(manifest.toJson())) as Map<String, dynamic>,
+      );
+      expect(parsed.header.formatVersion, 1);
+      final unwrapped = await VaultCrypto.unwrapDek(
+        parsed.header.wrappedDek,
+        kek,
+        vaultId: parsed.header.vaultId,
+        formatVersion: parsed.header.formatVersion,
+        kdfParams: parsed.header.kdfParams,
+      );
+      expect(unwrapped, dek);
+
+      VaultCrypto.zeroize(kek);
+      VaultCrypto.zeroize(dek);
+      VaultCrypto.zeroize(unwrapped);
     });
   });
 }
