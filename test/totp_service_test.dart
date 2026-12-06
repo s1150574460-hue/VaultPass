@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vaultpass/core/crypto/vault_crypto.dart';
+import 'package:vaultpass/core/models/vault_models.dart';
 import 'package:vaultpass/core/totp/qr_image_decoder.dart';
 import 'package:vaultpass/core/totp/totp_service.dart';
 
@@ -195,6 +196,130 @@ void main() {
       } finally {
         VaultCrypto.preferNativeBackend = true;
       }
+    });
+
+    test('parses % in labels, round-trips special characters, and handles # before ?',
+        () {
+      final percentParsed = TotpConfig.parse(
+        'otpauth://totp/50%25Off:alice%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=50%25Off',
+      );
+      expect(percentParsed, isNotNull);
+      expect(percentParsed!.issuer, '50%Off');
+      expect(percentParsed.account, 'alice@example.com');
+
+      const specialCfg = TotpConfig(
+        secret: 'JBSWY3DPEHPK3PXP',
+        issuer: 'Corp 100% / Team',
+        account: '测试:用户/1',
+        digits: 6,
+        period: 30,
+        algorithm: TotpAlgorithm.sha256,
+      );
+      final roundTripped = TotpConfig.parse(specialCfg.toOtpAuthUri());
+      expect(roundTripped, isNotNull);
+      expect(roundTripped!.issuer, 'Corp 100% / Team');
+      expect(roundTripped.account, '测试:用户/1');
+      expect(roundTripped.algorithm, TotpAlgorithm.sha256);
+
+      final hashParsed = TotpConfig.parse(
+        'otpauth://totp/App#1:user@example.com?secret=JBSWY3DPEHPK3PXP&issuer=App%231',
+      );
+      expect(hashParsed, isNotNull);
+      expect(hashParsed!.secret, 'JBSWY3DPEHPK3PXP');
+      expect(hashParsed.account, 'user@example.com');
+    });
+
+    test('supports case-insensitive query keys and common algorithm aliases', () {
+      final upperParams = TotpConfig.parse(
+        'otpauth://totp/Service:alice?SECRET=JBSWY3DPEHPK3PXP&ISSUER=Service&ALGORITHM=SHA-256&DIGITS=8&PERIOD=60',
+      );
+      expect(upperParams, isNotNull);
+      expect(upperParams!.secret, 'JBSWY3DPEHPK3PXP');
+      expect(upperParams.issuer, 'Service');
+      expect(upperParams.algorithm, TotpAlgorithm.sha256);
+      expect(upperParams.digits, 8);
+      expect(upperParams.period, 60);
+
+      for (final alias in ['SHA-1', 'HMAC-SHA1', 'sha1']) {
+        final cfg = TotpConfig.parse(
+          'otpauth://totp/Test?secret=JBSWY3DPEHPK3PXP&algorithm=$alias',
+        );
+        expect(cfg?.algorithm, TotpAlgorithm.sha1, reason: alias);
+      }
+      for (final alias in ['SHA-256', 'HmacSHA256', 'HMAC_SHA256']) {
+        final cfg = TotpConfig.parse(
+          'otpauth://totp/Test?secret=JBSWY3DPEHPK3PXP&algorithm=$alias',
+        );
+        expect(cfg?.algorithm, TotpAlgorithm.sha256, reason: alias);
+      }
+      for (final alias in ['SHA-512', 'HmacSHA512', 'HMAC_SHA512']) {
+        final cfg = TotpConfig.parse(
+          'otpauth://totp/Test?secret=JBSWY3DPEHPK3PXP&algorithm=$alias',
+        );
+        expect(cfg?.algorithm, TotpAlgorithm.sha512, reason: alias);
+      }
+    });
+
+    test('rejects 1-char Base32 secrets and parses single-entry migration URI', () {
+      expect(TotpConfig.parse('A'), isNull);
+      expect(TotpConfig.parse(''), isNull);
+      expect(() => TotpService.decodeBase32('A'), throwsFormatException);
+
+      final secretBytes = TotpService.decodeBase32('JBSWY3DPEHPK3PXP');
+      final otpSingle = [
+        ..._pbBytes(1, secretBytes),
+        ..._pbBytes(2, utf8.encode('GitHub:alice@example.com')),
+        ..._pbBytes(3, utf8.encode('GitHub')),
+        ..._pbVarint(4, 1),
+        ..._pbVarint(5, 1),
+        ..._pbVarint(6, 2),
+      ];
+      final singleUri =
+          'otpauth-migration://offline?data=${Uri.encodeQueryComponent(base64Encode(_pbBytes(1, otpSingle)))}';
+      final parsedSingle = TotpConfig.parse(singleUri);
+      expect(parsedSingle, isNotNull);
+      expect(parsedSingle!.issuer, 'GitHub');
+      expect(parsedSingle.account, 'alice@example.com');
+      expect(parsedSingle.secret, 'JBSWY3DPEHPK3PXP');
+
+      final multiPayload = [
+        ..._pbBytes(1, otpSingle),
+        ..._pbBytes(1, otpSingle),
+      ];
+      final multiUri =
+          'otpauth-migration://offline?data=${Uri.encodeQueryComponent(base64Encode(multiPayload))}';
+      expect(TotpConfig.parse(multiUri), isNull);
+    });
+
+    test('VaultItem.primaryTotp falls back to otpauth://totp/ in non-totp fields', () {
+      final now = DateTime.utc(2026, 12, 6);
+      final item = VaultItem(
+        id: 'i1',
+        vaultId: 'v1',
+        category: ItemCategory.login,
+        title: 'Example',
+        fields: const [
+          ItemField(
+            id: 'totp',
+            label: '动态验证码 (TOTP)',
+            value: '',
+            type: FieldType.totp,
+            isSensitive: true,
+          ),
+          ItemField(
+            id: 'note',
+            label: '备注',
+            value: 'otpauth://totp/Example:alice?secret=JBSWY3DPEHPK3PXP',
+            type: FieldType.note,
+          ),
+        ],
+        createdAt: now,
+        updatedAt: now,
+      );
+      expect(
+        item.primaryTotp,
+        'otpauth://totp/Example:alice?secret=JBSWY3DPEHPK3PXP',
+      );
     });
   });
 }

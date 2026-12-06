@@ -2263,4 +2263,21 @@ class AppLocalizationsJa extends AppLocalizations {
   String importFailedToast(String error) {
     return 'インポート失敗：$error';
   }
+
+  @override
+  String get totpLiveCodeLabel => '現在のワンタイムコード';
+
+  @override
+  String get totpInvalidConfigHint =>
+      '有効な TOTP 設定として解析できません。シークレットを確認するか再度スキャンしてください';
+
+  @override
+  String get totpMultiMigrationHint =>
+      '複数アカウントの移行 QR コードを検出しました。右側のスキャンボタンから1件選択するか、ワンタイムコード画面で一括インポートしてください';
+
+  @override
+  String get detailTotpSecretLabel => 'TOTP シークレット設定';
+
+  @override
+  String get totpComputingPlaceholder => '計算中...';
 }

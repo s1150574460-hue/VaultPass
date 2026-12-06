@@ -328,7 +328,17 @@ class VaultItem {
 
   String? get primaryPassword => firstFieldOfType(FieldType.password)?.value;
   String? get primaryUrl => firstFieldOfType(FieldType.url)?.value;
-  String? get primaryTotp => firstFieldOfType(FieldType.totp)?.value;
+  String? get primaryTotp {
+    final explicit = firstFieldOfType(FieldType.totp)?.value;
+    if (explicit != null) return explicit;
+    for (final f in fields) {
+      final trimmed = f.value.trim();
+      if (trimmed.toLowerCase().startsWith('otpauth://totp/')) {
+        return trimmed;
+      }
+    }
+    return null;
+  }
 
   VaultItem copyWith({
     String? id,

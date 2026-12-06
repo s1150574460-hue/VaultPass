@@ -13,6 +13,7 @@ import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
 import '../theme/app_theme.dart';
 import '../widgets/category_icon.dart';
+import '../widgets/totp_code_preview.dart';
 import '../widgets/totp_import_sheet.dart';
 import 'login_template_picker_screen.dart';
 import 'password_generator_screen.dart';
@@ -885,6 +886,17 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
                                               password: val.text,
                                             ),
                                           ),
+                                  ),
+                                if (field.type == FieldType.totp)
+                                  ValueListenableBuilder<TextEditingValue>(
+                                    valueListenable: field.controller,
+                                    builder: (_, val, _) =>
+                                        val.text.trim().isEmpty
+                                            ? const SizedBox.shrink()
+                                            : TotpCodePreview(
+                                                rawValue: val.text,
+                                                compact: true,
+                                              ),
                                   ),
                               ],
                             ),

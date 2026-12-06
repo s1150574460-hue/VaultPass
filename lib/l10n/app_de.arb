@@ -703,5 +703,10 @@
   "importTooLarge": "Datei zu groß (über 50 MB)",
   "importNoRecords": "Keine importierbaren Passwortdaten gefunden",
   "importSuccessToast": "{count} Einträge importiert (Format: {format})",
-  "importFailedToast": "Import fehlgeschlagen: {error}"
+  "importFailedToast": "Import fehlgeschlagen: {error}",
+  "totpLiveCodeLabel": "Aktueller Einmalcode",
+  "totpInvalidConfigHint": "Ungültige TOTP-Konfiguration; Schlüssel prüfen oder QR-Code erneut scannen",
+  "totpMultiMigrationHint": "Mehrere Konten im Migrations-QR erkannt; Scan-Symbol rechts tippen zur Einzelauswahl oder über die TOTP-Ansicht gesammelt importieren",
+  "detailTotpSecretLabel": "TOTP-Schlüsselkonfiguration",
+  "totpComputingPlaceholder": "Wird berechnet..."
 }

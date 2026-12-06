@@ -1189,5 +1189,10 @@
     "placeholders": {
       "error": { "type": "String" }
     }
-  }
+  },
+  "totpLiveCodeLabel": "当前动态验证码",
+  "totpInvalidConfigHint": "无法解析为有效的 TOTP 配置，请检查密钥或重新扫码",
+  "totpMultiMigrationHint": "检测到多账号迁移二维码，请点击右侧扫码按钮选择单个账号或前往动态验证码页批量导入",
+  "detailTotpSecretLabel": "TOTP 密钥配置",
+  "totpComputingPlaceholder": "计算中..."
 }

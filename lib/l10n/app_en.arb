@@ -703,5 +703,10 @@
   "importTooLarge": "Import file too large (exceeds 50 MB)",
   "importNoRecords": "No importable password records found in file",
   "importSuccessToast": "Imported {count} item(s) (format: {format})",
-  "importFailedToast": "Import failed: {error}"
+  "importFailedToast": "Import failed: {error}",
+  "totpLiveCodeLabel": "Current One-Time Code",
+  "totpInvalidConfigHint": "Invalid TOTP configuration; check secret or rescan QR code",
+  "totpMultiMigrationHint": "Multiple accounts detected in migration QR; tap the scan icon to pick one or use the TOTP screen for batch import",
+  "detailTotpSecretLabel": "TOTP Secret Configuration",
+  "totpComputingPlaceholder": "Generating..."
 }

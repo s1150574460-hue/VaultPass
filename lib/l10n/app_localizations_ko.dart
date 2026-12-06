@@ -2272,4 +2272,21 @@ class AppLocalizationsKo extends AppLocalizations {
   String importFailedToast(String error) {
     return '가져오기 실패: $error';
   }
+
+  @override
+  String get totpLiveCodeLabel => '현재 동적 인증 코드';
+
+  @override
+  String get totpInvalidConfigHint =>
+      '유효한 TOTP 설정으로 해석할 수 없습니다. 키를 확인하거나 다시 스캔하세요';
+
+  @override
+  String get totpMultiMigrationHint =>
+      '다중 계정 마이그레이션 QR 코드가 감지되었습니다. 오른쪽 스캔 아이콘을 눌러 하나를 선택하거나 인증 코드 화면에서 일괄 가져오기를 진행하세요';
+
+  @override
+  String get detailTotpSecretLabel => 'TOTP 시크릿 설정';
+
+  @override
+  String get totpComputingPlaceholder => '생성 중...';
 }

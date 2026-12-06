@@ -2253,6 +2253,22 @@ class AppLocalizationsZh extends AppLocalizations {
   String importFailedToast(String error) {
     return '导入失败：$error';
   }
+
+  @override
+  String get totpLiveCodeLabel => '当前动态验证码';
+
+  @override
+  String get totpInvalidConfigHint => '无法解析为有效的 TOTP 配置，请检查密钥或重新扫码';
+
+  @override
+  String get totpMultiMigrationHint =>
+      '检测到多账号迁移二维码，请点击右侧扫码按钮选择单个账号或前往动态验证码页批量导入';
+
+  @override
+  String get detailTotpSecretLabel => 'TOTP 密钥配置';
+
+  @override
+  String get totpComputingPlaceholder => '计算中...';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -4507,4 +4523,20 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String importFailedToast(String error) {
     return '匯入失敗：$error';
   }
+
+  @override
+  String get totpLiveCodeLabel => '目前動態驗證碼';
+
+  @override
+  String get totpInvalidConfigHint => '無法解析為有效的 TOTP 設定，請檢查金鑰或重新掃碼';
+
+  @override
+  String get totpMultiMigrationHint =>
+      '偵測到多帳號遷移 QR Code，請點擊右側掃碼按鈕選擇單一帳號或前往動態驗證碼頁批次匯入';
+
+  @override
+  String get detailTotpSecretLabel => 'TOTP 金鑰設定';
+
+  @override
+  String get totpComputingPlaceholder => '計算中...';
 }

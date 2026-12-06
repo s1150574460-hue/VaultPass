@@ -703,5 +703,10 @@
   "importTooLarge": "El archivo supera los 50 MB",
   "importNoRecords": "No se encontraron registros importables en el archivo",
   "importSuccessToast": "Se importaron {count} elemento(s) (formato: {format})",
-  "importFailedToast": "Error al importar: {error}"
+  "importFailedToast": "Error al importar: {error}",
+  "totpLiveCodeLabel": "Código de un uso actual",
+  "totpInvalidConfigHint": "Configuración TOTP no válida; comprueba la clave o vuelve a escanear el QR",
+  "totpMultiMigrationHint": "Se detectaron varias cuentas en el QR de migración; pulsa el icono de escaneo a la derecha para elegir una o usa la pantalla TOTP para importar en lote",
+  "detailTotpSecretLabel": "Configuración secreta TOTP",
+  "totpComputingPlaceholder": "Generando..."
 }

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/diagnostics/app_diagnostics.dart';
 import '../../core/totp/totp_service.dart';
 import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
@@ -37,6 +38,7 @@ class _TotpScreenState extends ConsumerState<TotpScreen> {
   final Map<String, _TotpCacheEntry> _cache = {};
   Map<String, ({String code, int remaining, int period})> _codes = {};
   bool _recomputing = false;
+  bool _recomputePending = false;
 
   @override
   void initState() {
@@ -67,7 +69,10 @@ class _TotpScreenState extends ConsumerState<TotpScreen> {
   }
 
   Future<void> _recompute({bool force = false}) async {
-    if (_recomputing) return;
+    if (_recomputing) {
+      _recomputePending = true;
+      return;
+    }
     _recomputing = true;
     try {
       final nowUtc = DateTime.now().toUtc();
@@ -80,8 +85,9 @@ class _TotpScreenState extends ConsumerState<TotpScreen> {
         final raw = item.primaryTotp;
         if (raw == null || raw.trim().isEmpty) continue;
         final cached = _cache[item.id];
-        final TotpConfig? cfg =
-            (cached != null && cached.raw == raw) ? cached.config : TotpConfig.parse(raw);
+        final TotpConfig? cfg = (cached != null && cached.raw == raw)
+            ? cached.config
+            : TotpConfig.parse(raw);
         if (cfg == null) continue;
 
         activeIds.add(item.id);
@@ -94,7 +100,16 @@ class _TotpScreenState extends ConsumerState<TotpScreen> {
             cached.counter == counter) {
           code = cached.code;
         } else {
-          code = await TotpService.generateCode(cfg, now: nowUtc);
+          try {
+            code = await TotpService.generateCode(cfg, now: nowUtc);
+          } catch (e) {
+            AppDiagnostics.record(
+              'totp.screen',
+              'Failed to generate TOTP code for ${item.id}',
+              error: e,
+            );
+            continue;
+          }
           _cache[item.id] = _TotpCacheEntry(
             raw: raw,
             config: cfg,
@@ -111,6 +126,12 @@ class _TotpScreenState extends ConsumerState<TotpScreen> {
       }
     } finally {
       _recomputing = false;
+      if (_recomputePending && mounted) {
+        _recomputePending = false;
+        unawaited(_recompute(force: force));
+      } else {
+        _recomputePending = false;
+      }
     }
   }
 
@@ -123,11 +144,19 @@ class _TotpScreenState extends ConsumerState<TotpScreen> {
         _recompute();
       }
     });
-    final allTotpItems = ref.watch(
+    final totpItems = ref.watch(
       vaultSessionProvider.select((s) => s.totpItems),
     );
-    final totpItems =
-        allTotpItems.where((i) => _codes.containsKey(i.id)).toList();
+    final needsSync = _codes.length != totpItems.length ||
+        totpItems.any((item) {
+          final raw = item.primaryTotp;
+          return !_codes.containsKey(item.id) || _cache[item.id]?.raw != raw;
+        });
+    if (needsSync && ref.read(appWindowVisibleProvider)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _recompute();
+      });
+    }
 
     return Scaffold(
       appBar: AppBar(
@@ -189,56 +218,64 @@ class _TotpScreenState extends ConsumerState<TotpScreen> {
               itemCount: totpItems.length,
               itemBuilder: (context, index) {
                 final item = totpItems[index];
-                final entry = _codes[item.id]!;
+                final entry = _codes[item.id];
                 return Card(
                   margin: const EdgeInsets.only(bottom: 10),
                   child: ListTile(
                     leading: ItemAvatar(item: item),
                     title: Text(item.title),
                     subtitle: Text(item.localizedDerivedSubtitle(l10n)),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            Text(
-                              TotpService.formatCode(entry.code),
-                              style: const TextStyle(
-                                fontFamily: 'monospace',
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
+                    trailing: entry == null
+                        ? Text(
+                            l10n.totpComputingPlaceholder,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          )
+                        : Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  Text(
+                                    TotpService.formatCode(entry.code),
+                                    style: const TextStyle(
+                                      fontFamily: 'monospace',
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                  Text(
+                                    '${entry.remaining}s',
+                                    style:
+                                        Theme.of(context).textTheme.bodySmall,
+                                  ),
+                                ],
                               ),
-                            ),
-                            Text(
-                              '${entry.remaining}s',
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                          ],
-                        ),
-                        const SizedBox(width: 8),
-                        SizedBox(
-                          width: 24,
-                          height: 24,
-                          child: CircularProgressIndicator(
-                            value: entry.remaining / entry.period,
-                            strokeWidth: 3,
+                              const SizedBox(width: 8),
+                              SizedBox(
+                                width: 24,
+                                height: 24,
+                                child: CircularProgressIndicator(
+                                  value: entry.remaining / entry.period,
+                                  strokeWidth: 3,
+                                ),
+                              ),
+                            ],
                           ),
-                        ),
-                      ],
-                    ),
-                    onTap: () async {
-                      await ref
-                          .read(vaultSessionProvider.notifier)
-                          .copySensitive(entry.code);
-                      if (!context.mounted) return;
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(l10n.totpCopiedToast(item.title)),
-                        ),
-                      );
-                    },
+                    onTap: entry == null
+                        ? null
+                        : () async {
+                            await ref
+                                .read(vaultSessionProvider.notifier)
+                                .copySensitive(entry.code);
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(l10n.totpCopiedToast(item.title)),
+                              ),
+                            );
+                          },
                     onLongPress: () {
                       Navigator.push(
                         context,

@@ -703,5 +703,10 @@
   "importTooLarge": "ファイルサイズが大きすぎます（50 MB 超）",
   "importNoRecords": "インポート可能なパスワード記録が見つかりませんでした",
   "importSuccessToast": "{count} 件インポートしました（形式：{format}）",
-  "importFailedToast": "インポート失敗：{error}"
+  "importFailedToast": "インポート失敗：{error}",
+  "totpLiveCodeLabel": "現在のワンタイムコード",
+  "totpInvalidConfigHint": "有効な TOTP 設定として解析できません。シークレットを確認するか再度スキャンしてください",
+  "totpMultiMigrationHint": "複数アカウントの移行 QR コードを検出しました。右側のスキャンボタンから1件選択するか、ワンタイムコード画面で一括インポートしてください",
+  "detailTotpSecretLabel": "TOTP シークレット設定",
+  "totpComputingPlaceholder": "計算中..."
 }

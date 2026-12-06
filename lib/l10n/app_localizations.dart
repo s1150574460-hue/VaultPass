@@ -4155,6 +4155,36 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'导入失败：{error}'**
   String importFailedToast(String error);
+
+  /// No description provided for @totpLiveCodeLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前动态验证码'**
+  String get totpLiveCodeLabel;
+
+  /// No description provided for @totpInvalidConfigHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'无法解析为有效的 TOTP 配置，请检查密钥或重新扫码'**
+  String get totpInvalidConfigHint;
+
+  /// No description provided for @totpMultiMigrationHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'检测到多账号迁移二维码，请点击右侧扫码按钮选择单个账号或前往动态验证码页批量导入'**
+  String get totpMultiMigrationHint;
+
+  /// No description provided for @detailTotpSecretLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'TOTP 密钥配置'**
+  String get detailTotpSecretLabel;
+
+  /// No description provided for @totpComputingPlaceholder.
+  ///
+  /// In zh, this message translates to:
+  /// **'计算中...'**
+  String get totpComputingPlaceholder;
 }
 
 class _AppLocalizationsDelegate

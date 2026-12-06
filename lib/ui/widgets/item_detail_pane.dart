@@ -21,6 +21,7 @@ import '../../state/app_providers.dart';
 import '../screens/item_editor_screen.dart';
 import '../theme/app_theme.dart';
 import 'category_icon.dart';
+import 'totp_code_preview.dart';
 
 /// Shared item detail content supporting both standalone screen (Mobile) and embedded pane (Desktop).
 class ItemDetailPane extends ConsumerStatefulWidget {
@@ -54,7 +55,7 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
   int _cachedTotpCounter = -1;
   int _totpRemaining = 30;
   int _totpPeriod = 30;
-  bool _hasValidTotp = false;
+  String? _lastObservedPrimaryTotp;
 
   @override
   void initState() {
@@ -79,7 +80,7 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
       _cachedTotpRaw = null;
       _cachedTotpConfig = null;
       _cachedTotpCounter = -1;
-      _hasValidTotp = false;
+      _lastObservedPrimaryTotp = null;
       _syncTotpTimer(false);
       _refreshTotp();
     } else if (oldWidget.revealPasswords != widget.revealPasswords) {
@@ -137,13 +138,13 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
     final session = ref.read(vaultSessionProvider);
     final item = _findItem(session);
     final rawTotp = item?.primaryTotp;
+    _lastObservedPrimaryTotp = rawTotp;
     final TotpConfig? cfg = (rawTotp == null || rawTotp.trim().isEmpty)
         ? null
         : ((_cachedTotpRaw == rawTotp && _cachedTotpConfig != null)
             ? _cachedTotpConfig
             : TotpConfig.parse(rawTotp));
     if (cfg == null) {
-      _hasValidTotp = false;
       _cachedTotpRaw = null;
       _cachedTotpConfig = null;
       _cachedTotpCounter = -1;
@@ -154,7 +155,6 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
       return;
     }
 
-    _hasValidTotp = true;
     _syncTotpTimer(visible);
     if (!visible) return;
 
@@ -166,7 +166,19 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
         _cachedTotpCounter == counter) {
       code = _totpCode!;
     } else {
-      code = await TotpService.generateCode(cfg, now: nowUtc);
+      try {
+        code = await TotpService.generateCode(cfg, now: nowUtc);
+      } catch (e) {
+        AppDiagnostics.record(
+          'totp.detail',
+          'Failed to generate TOTP code for ${widget.itemId}',
+          error: e,
+        );
+        if (mounted && _totpCode != null) {
+          setState(() => _totpCode = null);
+        }
+        return;
+      }
       _cachedTotpRaw = rawTotp;
       _cachedTotpConfig = cfg;
       _cachedTotpCounter = counter;
@@ -645,12 +657,36 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
     final pendingAutofill = ref.watch(
       vaultSessionProvider.select((s) => s.pendingAutofill),
     );
-    if (!_hasValidTotp &&
-        item.primaryTotp != null &&
-        TotpConfig.parse(item.primaryTotp!) != null) {
+    final currentPrimaryTotp = item.primaryTotp;
+    if (currentPrimaryTotp != _lastObservedPrimaryTotp) {
+      _lastObservedPrimaryTotp = currentPrimaryTotp;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _refreshTotp();
       });
+    }
+    final primaryTotpField = item.firstFieldOfType(FieldType.totp) ??
+        item.fields.where((f) {
+          final t = f.value.trim();
+          return t.toLowerCase().startsWith('otpauth://totp/');
+        }).firstOrNull;
+    final secondaryValidTotpFields = <ItemField>[];
+    final invalidTotpFields = <ItemField>[];
+    final visibleStandardFields = <ItemField>[];
+    for (final f in item.fields) {
+      if (f.value.trim().isEmpty) continue;
+      final isTotpRole =
+          identical(f, primaryTotpField) || f.type == FieldType.totp;
+      if (isTotpRole) {
+        if (TotpConfig.parse(f.value) != null) {
+          if (!identical(f, primaryTotpField)) {
+            secondaryValidTotpFields.add(f);
+          }
+        } else {
+          invalidTotpFields.add(f);
+        }
+      } else {
+        visibleStandardFields.add(f);
+      }
     }
 
     final body = ListView(
@@ -807,84 +843,100 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
           ),
           const SizedBox(height: 12),
         ],
-        Card(
-          child: Column(
-            children: item.fields
-                .where((f) => f.value.trim().isNotEmpty)
-                .map((field) {
-              final fieldLabel = localizedFieldLabel(field, l10n);
-              final revealed = _revealedFields.contains(field.id);
-              final displayValue = (field.isSensitive && !revealed)
-                  ? '•' * field.value.length.clamp(6, 16)
-                  : field.value;
+        for (final secField in secondaryValidTotpFields) ...[
+          TotpCodePreview(
+            rawValue: secField.value,
+            titleOverride: localizedFieldLabel(secField, l10n),
+            compact: false,
+            onCopyCode: (code) =>
+                _copy(localizedFieldLabel(secField, l10n), code),
+          ),
+          const SizedBox(height: 12),
+        ],
+        for (final badField in invalidTotpFields) ...[
+          TotpCodePreview(
+            rawValue: badField.value,
+            compact: false,
+          ),
+          const SizedBox(height: 12),
+        ],
+        if (visibleStandardFields.isNotEmpty)
+          Card(
+            child: Column(
+              children: visibleStandardFields.map((field) {
+                final fieldLabel = localizedFieldLabel(field, l10n);
+                final revealed = _revealedFields.contains(field.id);
+                final displayValue = (field.isSensitive && !revealed)
+                    ? '•' * field.value.length.clamp(6, 16)
+                    : field.value;
 
-              return Column(
-                children: [
-                  ListTile(
-                    title: Text(
-                      fieldLabel,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                    subtitle: Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(
-                        displayValue,
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontFamily: (field.type == FieldType.password ||
-                                  field.type == FieldType.pin ||
-                                  field.type == FieldType.cardNumber ||
-                                  field.type == FieldType.passkey)
-                              ? 'monospace'
-                              : null,
+                return Column(
+                  children: [
+                    ListTile(
+                      title: Text(
+                        fieldLabel,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      subtitle: Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          displayValue,
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontFamily: (field.type == FieldType.password ||
+                                    field.type == FieldType.pin ||
+                                    field.type == FieldType.cardNumber ||
+                                    field.type == FieldType.passkey)
+                                ? 'monospace'
+                                : null,
+                          ),
                         ),
                       ),
-                    ),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (field.isSensitive)
-                          IconButton(
-                            icon: Icon(
-                              revealed
-                                  ? Icons.visibility_off_outlined
-                                  : Icons.visibility_outlined,
-                            ),
-                            onPressed: () {
-                              setState(() {
-                                if (revealed) {
-                                  _revealedFields.remove(field.id);
-                                } else {
-                                  _revealedFields.add(field.id);
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (field.isSensitive)
+                            IconButton(
+                              icon: Icon(
+                                revealed
+                                    ? Icons.visibility_off_outlined
+                                    : Icons.visibility_outlined,
+                              ),
+                              onPressed: () {
+                                setState(() {
+                                  if (revealed) {
+                                    _revealedFields.remove(field.id);
+                                  } else {
+                                    _revealedFields.add(field.id);
+                                  }
+                                });
+                                if (field.type == FieldType.password) {
+                                  final pwdIds =
+                                      _passwordFieldIds(item).toList();
+                                  final allRevealed = pwdIds.isNotEmpty &&
+                                      pwdIds.every(_revealedFields.contains);
+                                  widget.onRevealPasswordsChanged
+                                      ?.call(allRevealed);
                                 }
-                              });
-                              if (field.type == FieldType.password) {
-                                final pwdIds =
-                                    _passwordFieldIds(item).toList();
-                                final allRevealed = pwdIds.isNotEmpty &&
-                                    pwdIds.every(_revealedFields.contains);
-                                widget.onRevealPasswordsChanged
-                                    ?.call(allRevealed);
-                              }
-                            },
+                              },
+                            ),
+                          IconButton(
+                            icon: const Icon(Icons.copy_rounded),
+                            onPressed: () => _copy(fieldLabel, field.value),
                           ),
-                        IconButton(
-                          icon: const Icon(Icons.copy_rounded),
-                          onPressed: () => _copy(fieldLabel, field.value),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                  if (field.type == FieldType.password)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                      child: PasswordStrengthMeter(password: field.value),
-                    ),
-                ],
-              );
-            }).toList(),
+                    if (field.type == FieldType.password)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                        child: PasswordStrengthMeter(password: field.value),
+                      ),
+                  ],
+                );
+              }).toList(),
+            ),
           ),
-        ),
         if (item.attachments.isNotEmpty || !item.isDeleted) ...[
           const SizedBox(height: 12),
           Card(

@@ -33,22 +33,32 @@ object TotpGenerator {
             if (uri.host?.lowercase(Locale.ROOT) != "totp") {
                 return null
             }
-            val s = uri.getQueryParameter("secret") ?: return null
+            val queryParams = HashMap<String, String>()
+            for (name in uri.queryParameterNames) {
+                val value = uri.getQueryParameter(name) ?: continue
+                queryParams[name.lowercase(Locale.ROOT)] = value
+            }
+            val s = queryParams["secret"] ?: return null
             secret = s
-            algo = when ((uri.getQueryParameter("algorithm") ?: "SHA1").uppercase(Locale.ROOT)) {
+            val normalizedAlgo = (queryParams["algorithm"] ?: "SHA1")
+                .trim()
+                .uppercase(Locale.ROOT)
+                .replace(Regex("[\\s\\-_]"), "")
+                .removePrefix("HMAC")
+            algo = when (normalizedAlgo) {
                 "SHA1" -> "HmacSHA1"
                 "SHA256" -> "HmacSHA256"
                 "SHA512" -> "HmacSHA512"
                 else -> return null
             }
-            val rawDigits = uri.getQueryParameter("digits")
-            if (rawDigits != null) {
+            val rawDigits = queryParams["digits"]?.trim()
+            if (!rawDigits.isNullOrEmpty()) {
                 val parsedDigits = rawDigits.toIntOrNull() ?: return null
                 if (parsedDigits !in 6..8) return null
                 digits = parsedDigits
             }
-            val rawPeriod = uri.getQueryParameter("period")
-            if (rawPeriod != null) {
+            val rawPeriod = queryParams["period"]?.trim()
+            if (!rawPeriod.isNullOrEmpty()) {
                 val parsedPeriod = rawPeriod.toIntOrNull() ?: return null
                 if (parsedPeriod <= 0) return null
                 period = parsedPeriod

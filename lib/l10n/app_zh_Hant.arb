@@ -703,5 +703,10 @@
   "importTooLarge": "匯入檔案過大（超過 50 MB）",
   "importNoRecords": "未在檔案中識別到可匯入的密碼記錄，請檢查檔案內容",
   "importSuccessToast": "成功匯入 {count} 筆記錄（識別格式：{format}）",
-  "importFailedToast": "匯入失敗：{error}"
+  "importFailedToast": "匯入失敗：{error}",
+  "totpLiveCodeLabel": "目前動態驗證碼",
+  "totpInvalidConfigHint": "無法解析為有效的 TOTP 設定，請檢查金鑰或重新掃碼",
+  "totpMultiMigrationHint": "偵測到多帳號遷移 QR Code，請點擊右側掃碼按鈕選擇單一帳號或前往動態驗證碼頁批次匯入",
+  "detailTotpSecretLabel": "TOTP 金鑰設定",
+  "totpComputingPlaceholder": "計算中..."
 }

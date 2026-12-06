@@ -2331,4 +2331,21 @@ class AppLocalizationsFr extends AppLocalizations {
   String importFailedToast(String error) {
     return 'Échec d\'import : $error';
   }
+
+  @override
+  String get totpLiveCodeLabel => 'Code à usage unique actuel';
+
+  @override
+  String get totpInvalidConfigHint =>
+      'Configuration TOTP invalide ; vérifiez la clé ou scannez à nouveau le code QR';
+
+  @override
+  String get totpMultiMigrationHint =>
+      'Plusieurs comptes détectés dans le QR de migration ; appuyez sur l\'icône de scan à droite pour en choisir un ou importez-les en lot depuis l\'écran TOTP';
+
+  @override
+  String get detailTotpSecretLabel => 'Configuration secrète TOTP';
+
+  @override
+  String get totpComputingPlaceholder => 'Génération...';
 }

@@ -1300,10 +1300,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             },
             onOpenTotp: () {
               Navigator.pop(context);
-              notifier.setFilter(
-                const BrowseFilter(kind: BrowseFilterKind.totp),
-              );
-              setState(() => _mobileTabIndex = 1);
+              setState(() => _mobileTabIndex = 2);
             },
             onCreateVault: () {
               Navigator.pop(context);

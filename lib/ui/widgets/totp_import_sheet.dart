@@ -15,6 +15,7 @@ import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
 import '../screens/qr_scanner_screen.dart';
 import 'category_icon.dart';
+import 'totp_code_preview.dart';
 
 enum _QrInputMethod { camera, clipboardImage, imageFile, pasteText }
 
@@ -297,8 +298,6 @@ Future<void> importTotpPayloadFlow(
 
   if (!parsed.isMigrationBatch && parsed.configs.length == 1) {
     final cfg = parsed.configs.first;
-    final liveCode = await TotpService.generateCode(cfg);
-    if (!context.mounted) return;
     final tpl = matchLoginTemplateForIssuer(cfg.issuer);
 
     final action = await showDialog<_SingleTotpAction>(
@@ -307,61 +306,52 @@ Future<void> importTotpPayloadFlow(
         final dlgL10n = ctx.l10n;
         return AlertDialog(
           title: Text(dlgL10n.totpRecognizedTitle),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  if (tpl != null)
-                    LoginTemplateAvatar(template: tpl, size: 42)
-                  else
-                    const CategoryAvatar(category: ItemCategory.login, size: 42),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          cfg.issuer.isNotEmpty
-                              ? cfg.issuer
-                              : dlgL10n.totpUnspecifiedIssuer,
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 16,
-                          ),
-                        ),
-                        if (cfg.account.isNotEmpty)
+          content: SizedBox(
+            width: 380,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    if (tpl != null)
+                      LoginTemplateAvatar(template: tpl, size: 42)
+                    else
+                      const CategoryAvatar(
+                        category: ItemCategory.login,
+                        size: 42,
+                      ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
                           Text(
-                            cfg.account,
-                            style: Theme.of(ctx).textTheme.bodySmall,
+                            cfg.issuer.isNotEmpty
+                                ? cfg.issuer
+                                : dlgL10n.totpUnspecifiedIssuer,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 16,
+                            ),
                           ),
-                      ],
+                          if (cfg.account.isNotEmpty)
+                            Text(
+                              cfg.account,
+                              style: Theme.of(ctx).textTheme.bodySmall,
+                            ),
+                        ],
+                      ),
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              Container(
-                width: double.infinity,
-                padding:
-                    const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
-                decoration: BoxDecoration(
-                  color: Theme.of(ctx).colorScheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(10),
+                  ],
                 ),
-                child: Text(
-                  TotpService.formatCode(liveCode),
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontFamily: 'monospace',
-                    fontSize: 26,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: 3,
-                  ),
+                const SizedBox(height: 16),
+                TotpCodePreview(
+                  rawValue: cfg.toOtpAuthUri(),
+                  compact: false,
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
           actions: [
             TextButton(

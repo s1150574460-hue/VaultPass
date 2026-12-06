@@ -54,31 +54,58 @@ class TotpConfig {
     ).toString();
   }
 
-  /// Parses either a raw Base32 secret or an `otpauth://totp/...` URI.
+  /// Parses either a raw Base32 secret, an `otpauth://totp/...` URI,
+  /// or a single-entry Google Authenticator `otpauth-migration://` URI.
   static TotpConfig? parse(String rawInput) {
-    final trimmed = rawInput.trim();
+    final trimmed =
+        rawInput.replaceAll(RegExp(r'[\uFEFF\u200B-\u200D]'), '').trim();
     if (trimmed.isEmpty) return null;
 
+    if (trimmed.toLowerCase().startsWith('otpauth-migration://')) {
+      final result = TotpService.parseImportPayload(trimmed);
+      if (result != null && result.configs.length == 1) {
+        return result.configs.first;
+      }
+      return null;
+    }
+
     if (trimmed.toLowerCase().startsWith('otpauth://')) {
-      final uri = Uri.tryParse(trimmed);
+      final qIdx = trimmed.indexOf('?');
+      final sanitizedUri = (qIdx > 0 && trimmed.substring(0, qIdx).contains('#'))
+          ? '${trimmed.substring(0, qIdx).replaceAll('#', '%23')}${trimmed.substring(qIdx)}'
+          : trimmed;
+      final uri = Uri.tryParse(sanitizedUri);
       if (uri == null || uri.host.toLowerCase() != 'totp') return null;
 
-      final secret = uri.queryParameters['secret'] ?? '';
+      final String pathLabel;
+      final Map<String, String> queryParams;
+      try {
+        final afterScheme = sanitizedUri.substring('otpauth://'.length);
+        final pathEndInAfter =
+            afterScheme.contains('?') ? afterScheme.indexOf('?') : afterScheme.length;
+        final slashInAfter = afterScheme.indexOf('/');
+        final rawPath = (slashInAfter >= 0 && slashInAfter < pathEndInAfter)
+            ? afterScheme.substring(slashInAfter, pathEndInAfter)
+            : '';
+        pathLabel = rawPath
+            .split('/')
+            .where((s) => s.isNotEmpty)
+            .map(Uri.decodeComponent)
+            .join('/');
+        queryParams = <String, String>{};
+        for (final entry in uri.queryParameters.entries) {
+          queryParams[entry.key.toLowerCase()] = entry.value;
+        }
+      } on ArgumentError {
+        return null;
+      } on FormatException {
+        return null;
+      }
+
+      final secret = queryParams['secret'] ?? '';
       if (secret.trim().isEmpty) return null;
 
-      final String pathLabel;
-      if (uri.pathSegments.isNotEmpty) {
-        try {
-          pathLabel = Uri.decodeComponent(uri.pathSegments.first);
-        } on ArgumentError {
-          return null;
-        } on FormatException {
-          return null;
-        }
-      } else {
-        pathLabel = '';
-      }
-      var issuer = uri.queryParameters['issuer'] ?? '';
+      var issuer = queryParams['issuer'] ?? '';
       var account = pathLabel;
       if (pathLabel.contains(':')) {
         final idx = pathLabel.indexOf(':');
@@ -86,7 +113,7 @@ class TotpConfig {
         account = pathLabel.substring(idx + 1).trim();
       }
 
-      final digitsParam = uri.queryParameters['digits']?.trim();
+      final digitsParam = queryParams['digits']?.trim();
       final int digits;
       if (digitsParam == null || digitsParam.isEmpty) {
         digits = 6;
@@ -98,7 +125,7 @@ class TotpConfig {
         digits = parsedDigits;
       }
 
-      final periodParam = uri.queryParameters['period']?.trim();
+      final periodParam = queryParams['period']?.trim();
       final int period;
       if (periodParam == null || periodParam.isEmpty) {
         period = 30;
@@ -110,12 +137,16 @@ class TotpConfig {
         period = parsedPeriod;
       }
 
-      final algoParam = uri.queryParameters['algorithm']?.trim();
+      final algoParam = queryParams['algorithm']?.trim();
       final TotpAlgorithm algorithm;
       if (algoParam == null || algoParam.isEmpty) {
         algorithm = TotpAlgorithm.sha1;
       } else {
-        switch (algoParam.toUpperCase()) {
+        final normalizedAlgo = algoParam
+            .toUpperCase()
+            .replaceAll(RegExp(r'[\s\-_]'), '')
+            .replaceFirst(RegExp(r'^HMAC'), '');
+        switch (normalizedAlgo) {
           case 'SHA1':
             algorithm = TotpAlgorithm.sha1;
           case 'SHA256':
@@ -153,7 +184,7 @@ class TotpConfig {
   }
 
   static bool _isValidBase32(String normalized) {
-    if (normalized.isEmpty) return false;
+    if (normalized.length < 2) return false;
     return _base32ValidRegex.hasMatch(normalized);
   }
 }
@@ -214,6 +245,9 @@ class TotpService {
         out.add((buffer >> (bitsLeft - 8)) & 0xFF);
         bitsLeft -= 8;
       }
+    }
+    if (out.isEmpty) {
+      throw const FormatException('Empty Base32 decoded key');
     }
     return Uint8List.fromList(out);
   }
