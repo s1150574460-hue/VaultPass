@@ -5,6 +5,23 @@
 #include "flutter_window.h"
 #include "utils.h"
 
+namespace {
+
+// Hands foreground rights to the running instance and lets it show itself via
+// its own ShowMainWindow path (placement restore + Flutter view refresh).
+// Showing the HWND directly from this process bypasses that logic and can
+// leave a blank white window while the first instance is still starting.
+void WakeExistingInstance(HWND existing) {
+  DWORD pid = 0;
+  ::GetWindowThreadProcessId(existing, &pid);
+  if (pid != 0) {
+    ::AllowSetForegroundWindow(pid);
+  }
+  ::PostMessageW(existing, WM_APP + 102, 0, 0);
+}
+
+}  // namespace
+
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
   // Attach to console when present (e.g., 'flutter run') or create a
@@ -22,9 +39,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
       HWND existing =
           ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"VaultPass");
       if (existing != nullptr) {
-        ::PostMessageW(existing, WM_APP + 102, 0, 0);
-        ::ShowWindow(existing, ::IsIconic(existing) ? SW_RESTORE : SW_SHOW);
-        ::SetForegroundWindow(existing);
+        WakeExistingInstance(existing);
       }
     }
     ::OutputDebugStringA(
@@ -35,9 +50,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     HWND existing =
         ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"VaultPass");
     if (existing != nullptr) {
-      ::PostMessageW(existing, WM_APP + 102, 0, 0);
-      ::ShowWindow(existing, ::IsIconic(existing) ? SW_RESTORE : SW_SHOW);
-      ::SetForegroundWindow(existing);
+      WakeExistingInstance(existing);
     }
     ::CloseHandle(single_instance_mutex);
     return EXIT_SUCCESS;

@@ -1,5 +1,6 @@
 #include "flutter_window.h"
 
+#include <dwmapi.h>
 #include <flutter_windows.h>
 #include <wtsapi32.h>
 
@@ -20,6 +21,10 @@
 #define MOD_NOREPEAT 0x4000
 #endif
 
+#ifndef DWMWA_CLOAK
+#define DWMWA_CLOAK 13
+#endif
+
 namespace {
 
 constexpr UINT kWmTrayCallback = WM_APP + 101;
@@ -31,6 +36,9 @@ constexpr UINT_PTR kTrayCmdShowMain = 1001;
 constexpr UINT_PTR kTrayCmdAssistant = 1002;
 constexpr UINT_PTR kTrayCmdLock = 1003;
 constexpr UINT_PTR kTrayCmdExit = 1004;
+constexpr UINT_PTR kTrayRetryTimerId = 2001;
+constexpr UINT_PTR kPendingShowFallbackTimerId = 2002;
+constexpr int kMaxTrayRetryCount = 20;
 
 bool ReadBoolArg(const flutter::EncodableMap* args, const char* key,
                  bool fallback) {
@@ -61,19 +69,107 @@ FlutterWindow::FlutterWindow(const flutter::DartProject& project,
                              bool start_minimized)
     : project_(project),
       window_visible_(!start_minimized),
-      start_minimized_(start_minimized) {}
+      start_minimized_(start_minimized),
+      allow_window_show_(false) {}
 
 FlutterWindow::~FlutterWindow() {}
 
 void FlutterWindow::ApplyScreenCaptureProtection(bool enabled) {
+  desired_capture_protection_ = enabled;
+  SyncScreenCaptureProtection();
+}
+
+void FlutterWindow::SyncScreenCaptureProtection() {
   HWND hwnd = GetHandle();
-  if (!hwnd) return;
-  if (enabled) {
+  if (!hwnd || !::IsWindowVisible(hwnd)) return;
+  if (desired_capture_protection_ == applied_capture_protection_) return;
+  if (desired_capture_protection_) {
     if (!::SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)) {
       ::SetWindowDisplayAffinity(hwnd, WDA_MONITOR);
     }
   } else {
     ::SetWindowDisplayAffinity(hwnd, WDA_NONE);
+  }
+  applied_capture_protection_ = desired_capture_protection_;
+}
+
+void FlutterWindow::SetWindowCloaked(bool cloaked) {
+  HWND hwnd = GetHandle();
+  if (!hwnd || window_cloaked_ == cloaked) return;
+  BOOL value = cloaked ? TRUE : FALSE;
+  ::DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, &value, sizeof(value));
+  window_cloaked_ = cloaked;
+}
+
+void FlutterWindow::RefreshFlutterViewAfterShow() {
+  HWND hwnd = GetHandle();
+  if (!hwnd) return;
+  if (flutter_controller_ && flutter_controller_->view()) {
+    HWND child = flutter_controller_->view()->GetNativeWindow();
+    if (child) {
+      RECT frame = GetClientArea();
+      const int w =
+          static_cast<int>(std::max<LONG>(0, frame.right - frame.left));
+      const int h =
+          static_cast<int>(std::max<LONG>(0, frame.bottom - frame.top));
+      ::MoveWindow(child, frame.left, frame.top, w, h, TRUE);
+      if (!::IsWindowVisible(child)) {
+        ::ShowWindow(child, SW_SHOWNA);
+      }
+    }
+  }
+  if (flutter_controller_) {
+    flutter_controller_->ForceRedraw();
+  }
+  ::RedrawWindow(hwnd, nullptr, nullptr,
+                 RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+}
+
+void FlutterWindow::CompleteFirstFrameOrPendingShow() {
+  if (first_frame_rendered_) return;
+  first_frame_rendered_ = true;
+  HWND hwnd = GetHandle();
+  if (hwnd) {
+    ::KillTimer(hwnd, kPendingShowFallbackTimerId);
+  }
+
+  if (pending_show_assistant_) {
+    pending_show_assistant_ = false;
+    pending_show_main_ = false;
+    SetAssistantMode(true, false);
+    return;
+  }
+  if (pending_show_main_) {
+    pending_show_main_ = false;
+    ShowMainWindow();
+    return;
+  }
+
+  if (start_minimized_) {
+    SaveNormalPlacement();
+    allow_window_show_ = false;
+    SetWindowCloaked(true);
+    if (hwnd && ::IsWindowVisible(hwnd)) {
+      ::ShowWindow(hwnd, SW_HIDE);
+    }
+    window_visible_ = false;
+    if (windows_channel_) {
+      windows_channel_->InvokeMethod(
+          "onWindowVisibilityChanged",
+          std::make_unique<flutter::EncodableValue>(false));
+    }
+    TrimWorkingSet();
+  } else {
+    allow_window_show_ = true;
+    this->Show();
+    if (hwnd && (::IsIconic(hwnd) || !::IsWindowVisible(hwnd))) {
+      ::ShowWindow(hwnd, SW_SHOWNORMAL);
+    }
+    has_ever_shown_ = true;
+    SyncScreenCaptureProtection();
+    SetWindowCloaked(false);
+    RefreshFlutterViewAfterShow();
+    NotifyWindowVisibility(true);
   }
 }
 
@@ -452,9 +548,24 @@ void FlutterWindow::SetAssistantMode(bool active, bool hide_if_inactive) {
   if (!hwnd) return;
 
   if (active) {
+    start_minimized_ = false;
+    if (!first_frame_rendered_) {
+      pending_show_assistant_ = true;
+      pending_show_main_ = false;
+      ::SetTimer(hwnd, kPendingShowFallbackTimerId, 400, nullptr);
+      if (flutter_controller_) {
+        flutter_controller_->ForceRedraw();
+      }
+      return;
+    }
+    pending_show_assistant_ = false;
+    pending_show_main_ = false;
+    ::KillTimer(hwnd, kPendingShowFallbackTimerId);
+
     if (!window_in_assistant_bounds_) {
       SaveNormalPlacement();
     }
+    allow_window_show_ = true;
     if (::IsZoomed(hwnd) || ::IsIconic(hwnd)) {
       ::ShowWindow(hwnd, SW_RESTORE);
     }
@@ -531,7 +642,14 @@ void FlutterWindow::SetAssistantMode(bool active, bool hide_if_inactive) {
 
     ::SetWindowPos(hwnd, HWND_TOPMOST, x, y, width, height, SWP_SHOWWINDOW);
     ::ShowWindow(hwnd, SW_SHOW);
+    if (!has_ever_shown_ && (::IsIconic(hwnd) || !::IsWindowVisible(hwnd))) {
+      ::ShowWindow(hwnd, SW_SHOW);
+    }
+    has_ever_shown_ = true;
+    SyncScreenCaptureProtection();
+    SetWindowCloaked(false);
     ::SetForegroundWindow(hwnd);
+    RefreshFlutterViewAfterShow();
     in_assistant_mode_ = true;
     window_in_assistant_bounds_ = true;
     NotifyWindowVisibility(true);
@@ -557,13 +675,22 @@ void FlutterWindow::SetAssistantMode(bool active, bool hide_if_inactive) {
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 
   if (hide_if_inactive) {
-    ::ShowWindow(hwnd, SW_HIDE);
+    allow_window_show_ = false;
+    SetWindowCloaked(true);
+    if (::IsWindowVisible(hwnd)) {
+      ::ShowWindow(hwnd, SW_HIDE);
+    }
     NotifyWindowVisibility(false);
     TrimWorkingSet();
   } else {
+    allow_window_show_ = true;
     RestoreNormalPlacement();
     ::ShowWindow(hwnd, SW_SHOW);
+    has_ever_shown_ = true;
+    SyncScreenCaptureProtection();
+    SetWindowCloaked(false);
     ::SetForegroundWindow(hwnd);
+    RefreshFlutterViewAfterShow();
     NotifyWindowVisibility(true);
   }
 
@@ -587,30 +714,73 @@ void FlutterWindow::ToggleAssistantMode() {
 void FlutterWindow::ShowMainWindow() {
   HWND hwnd = GetHandle();
   if (!hwnd) return;
+  start_minimized_ = false;
+  if (!first_frame_rendered_) {
+    pending_show_main_ = true;
+    pending_show_assistant_ = false;
+    ::SetTimer(hwnd, kPendingShowFallbackTimerId, 400, nullptr);
+    if (flutter_controller_) {
+      flutter_controller_->ForceRedraw();
+    }
+    return;
+  }
+  pending_show_main_ = false;
+  pending_show_assistant_ = false;
+  ::KillTimer(hwnd, kPendingShowFallbackTimerId);
+
   if (in_assistant_mode_) {
     SetAssistantMode(false, false);
     return;
   }
+  allow_window_show_ = true;
   if (window_in_assistant_bounds_) {
     RestoreNormalPlacement();
   }
+  const bool was_visible = ::IsWindowVisible(hwnd) != FALSE;
   if (::IsIconic(hwnd)) {
     ::ShowWindow(hwnd, SW_RESTORE);
+  } else if (!has_ever_shown_) {
+    ::ShowWindow(hwnd, SW_SHOWNORMAL);
   } else {
     ::ShowWindow(hwnd, SW_SHOW);
   }
+  if (!has_ever_shown_ && (::IsIconic(hwnd) || !::IsWindowVisible(hwnd))) {
+    ::ShowWindow(hwnd, SW_SHOWNORMAL);
+  }
+  has_ever_shown_ = true;
+  SyncScreenCaptureProtection();
+  SetWindowCloaked(false);
   ::SetForegroundWindow(hwnd);
+  if (flutter_controller_ && flutter_controller_->view() &&
+      ::GetForegroundWindow() == hwnd) {
+    HWND child = flutter_controller_->view()->GetNativeWindow();
+    if (child) {
+      ::SetFocus(child);
+    }
+  }
+  if (!was_visible) {
+    RefreshFlutterViewAfterShow();
+  } else if (flutter_controller_) {
+    flutter_controller_->ForceRedraw();
+  }
   NotifyWindowVisibility(true);
 }
 
 void FlutterWindow::HideToTray() {
   HWND hwnd = GetHandle();
   if (!hwnd) return;
+  pending_show_main_ = false;
+  pending_show_assistant_ = false;
+  ::KillTimer(hwnd, kPendingShowFallbackTimerId);
   if (in_assistant_mode_) {
     SetAssistantMode(false, true);
   } else {
     SaveNormalPlacement();
-    ::ShowWindow(hwnd, SW_HIDE);
+    allow_window_show_ = false;
+    SetWindowCloaked(true);
+    if (::IsWindowVisible(hwnd)) {
+      ::ShowWindow(hwnd, SW_HIDE);
+    }
     NotifyWindowVisibility(false);
     TrimWorkingSet();
   }
@@ -619,6 +789,9 @@ void FlutterWindow::HideToTray() {
 bool FlutterWindow::OnCreate() {
   if (!Win32Window::OnCreate()) {
     return false;
+  }
+  if (start_minimized_) {
+    SetWindowCloaked(true);
   }
 
   RECT frame = GetClientArea();
@@ -818,6 +991,10 @@ bool FlutterWindow::OnCreate() {
   // remote/virtual display adapters are never blacked out unintentionally.
   taskbar_created_msg_ = ::RegisterWindowMessageW(L"TaskbarCreated");
   InitSystemTray();
+  if (!tray_added_ && GetHandle()) {
+    tray_retry_count_ = 0;
+    ::SetTimer(GetHandle(), kTrayRetryTimerId, 1500, nullptr);
+  }
   if (!SetAssistantHotkeyEnabled(true)) {
     ::OutputDebugStringA(
         "VaultPass: Failed to register global assistant hotkey.\n");
@@ -834,30 +1011,26 @@ bool FlutterWindow::OnCreate() {
         "VaultPass: Failed to register WTS session lock notification.\n");
   }
 
-  flutter_controller_->engine()->SetNextFrameCallback([&]() {
-    if (this->start_minimized_) {
-      this->SaveNormalPlacement();
-      this->window_visible_ = false;
-      if (this->windows_channel_) {
-        this->windows_channel_->InvokeMethod(
-            "onWindowVisibilityChanged",
-            std::make_unique<flutter::EncodableValue>(false));
-      }
-      this->TrimWorkingSet();
-    } else {
-      this->Show();
-    }
-  });
+  flutter_controller_->engine()->SetNextFrameCallback(
+      [this]() { this->CompleteFirstFrameOrPendingShow(); });
 
   // Flutter can complete the first frame before the "show window" callback is
   // registered. The following call ensures a frame is pending to ensure the
   // window is shown. It is a no-op if the first frame hasn't completed yet.
   flutter_controller_->ForceRedraw();
+  if (!start_minimized_ && GetHandle()) {
+    ::SetTimer(GetHandle(), kPendingShowFallbackTimerId, 1500, nullptr);
+  }
 
   return true;
 }
 
 void FlutterWindow::OnDestroy() {
+  HWND hwnd_for_timers = GetHandle();
+  if (hwnd_for_timers) {
+    ::KillTimer(hwnd_for_timers, kTrayRetryTimerId);
+    ::KillTimer(hwnd_for_timers, kPendingShowFallbackTimerId);
+  }
   ime_stack_.clear();
   ipc_pipe_.Stop();
   SetAssistantHotkeyEnabled(false);
@@ -894,10 +1067,43 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   if (taskbar_created_msg_ != 0 && message == taskbar_created_msg_) {
     tray_added_ = false;
     InitSystemTray();
+    if (!tray_added_) {
+      tray_retry_count_ = 0;
+      ::SetTimer(hwnd, kTrayRetryTimerId, 1500, nullptr);
+    } else {
+      ::KillTimer(hwnd, kTrayRetryTimerId);
+    }
     return 0;
   }
 
   switch (message) {
+    case WM_WINDOWPOSCHANGING:
+      if (!allow_window_show_) {
+        auto* pos = reinterpret_cast<WINDOWPOS*>(lparam);
+        if (pos != nullptr) {
+          pos->flags &= ~static_cast<UINT>(SWP_SHOWWINDOW);
+        }
+      }
+      break;
+    case WM_TIMER:
+      if (wparam == kTrayRetryTimerId) {
+        if (tray_added_ || tray_retry_count_ >= kMaxTrayRetryCount) {
+          ::KillTimer(hwnd, kTrayRetryTimerId);
+        } else {
+          ++tray_retry_count_;
+          InitSystemTray();
+          if (tray_added_) {
+            ::KillTimer(hwnd, kTrayRetryTimerId);
+          }
+        }
+        return 0;
+      }
+      if (wparam == kPendingShowFallbackTimerId) {
+        ::KillTimer(hwnd, kPendingShowFallbackTimerId);
+        CompleteFirstFrameOrPendingShow();
+        return 0;
+      }
+      break;
     case WM_CLOSE:
       if (minimize_to_tray_on_close_ && !allow_real_close_) {
         HideToTray();
@@ -906,10 +1112,17 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       break;
     case WM_SIZE:
       if (wparam == SIZE_MINIMIZED) {
+        was_minimized_ = true;
         NotifyWindowVisibility(false);
         TrimWorkingSet();
       } else if ((wparam == SIZE_RESTORED || wparam == SIZE_MAXIMIZED) &&
-                 ::IsWindowVisible(hwnd)) {
+                 ::IsWindowVisible(hwnd) && !window_cloaked_) {
+        if (was_minimized_) {
+          was_minimized_ = false;
+          if (flutter_controller_) {
+            flutter_controller_->ForceRedraw();
+          }
+        }
         NotifyWindowVisibility(true);
       }
       break;

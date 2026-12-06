@@ -32,6 +32,10 @@ class FlutterWindow : public Win32Window {
 
  private:
   void ApplyScreenCaptureProtection(bool enabled);
+  void SyncScreenCaptureProtection();
+  void SetWindowCloaked(bool cloaked);
+  void RefreshFlutterViewAfterShow();
+  void CompleteFirstFrameOrPendingShow();
   void InitSystemTray();
   void RemoveSystemTray();
   void ShowTrayMenu();
@@ -81,6 +85,16 @@ class FlutterWindow : public Win32Window {
   bool window_in_assistant_bounds_ = false;
   bool window_visible_ = true;
   bool start_minimized_ = false;
+  bool first_frame_rendered_ = false;
+  bool allow_window_show_ = true;
+  bool pending_show_main_ = false;
+  bool pending_show_assistant_ = false;
+  bool window_cloaked_ = false;
+  bool has_ever_shown_ = false;
+  bool desired_capture_protection_ = false;
+  bool applied_capture_protection_ = false;
+  bool was_minimized_ = false;
+  int tray_retry_count_ = 0;
   bool has_saved_placement_ = false;
   WINDOWPLACEMENT normal_placement_{};
   bool has_assistant_rect_ = false;
