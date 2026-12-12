@@ -950,6 +950,33 @@ class AppLocalizationsEn extends AppLocalizations {
   String get menuViewSortCreated => 'Sort by Created Time';
 
   @override
+  String get menuViewShowItemCount => 'Show Item Count';
+
+  @override
+  String get menuViewHideSensitive => 'Hide Sensitive';
+
+  @override
+  String get menuViewCategories => 'Categories';
+
+  @override
+  String get menuViewTags => 'Tags';
+
+  @override
+  String get menuViewAuditInSidebar => 'Audit in Sidebar';
+
+  @override
+  String get menuViewShowOldPasswords => 'Show Old Passwords';
+
+  @override
+  String get menuViewOthers => 'Others';
+
+  @override
+  String get menuViewPrevGroup => 'Previous Group';
+
+  @override
+  String get menuViewNextGroup => 'Next Group';
+
+  @override
   String get menuItem => 'Item';
 
   @override
@@ -2334,4 +2361,162 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get totpComputingPlaceholder => 'Generating...';
+
+  @override
+  String get settingsGroupDiagnostics => 'Diagnostics & Feedback';
+
+  @override
+  String get settingsDiagnosticLoggingTitle =>
+      'Enable local diagnostic logging';
+
+  @override
+  String get settingsDiagnosticLoggingSubtitle =>
+      'Record runtime errors and diagnostic events to redacted log files (never stores passwords, keys, or URLs)';
+
+  @override
+  String get settingsViewDiagnosticsTitle => 'View & export diagnostic logs';
+
+  @override
+  String get settingsViewDiagnosticsSubtitle =>
+      'Inspect redacted runtime logs, export log files, or clear history';
+
+  @override
+  String get settingsGithubFeedbackTitle => 'Submit feedback on GitHub';
+
+  @override
+  String get settingsGithubFeedbackSubtitle =>
+      'Auto-attach redacted logs and environment info to a new GitHub Issue';
+
+  @override
+  String get menuHelpDiagnostics => 'View Diagnostic Logs';
+
+  @override
+  String get menuHelpFeedback => 'Submit GitHub Feedback...';
+
+  @override
+  String get diagLogViewerTitle => 'Diagnostic Logs';
+
+  @override
+  String get diagLogStatusEnabled => 'Logging Enabled';
+
+  @override
+  String get diagLogStatusDisabled => 'Logging Disabled (memory only)';
+
+  @override
+  String diagLogStatsSummary(int count, String size) {
+    return '$count entries · $size';
+  }
+
+  @override
+  String get diagLogEmptyHint =>
+      'No diagnostic logs yet. Enable local diagnostic logging and reproduce the issue if troubleshooting.';
+
+  @override
+  String get diagCopyLogs => 'Copy Logs';
+
+  @override
+  String get diagLogsCopiedToast =>
+      'Redacted diagnostic logs copied to clipboard';
+
+  @override
+  String get diagExportLogs => 'Export Logs';
+
+  @override
+  String get diagExportLogsDialogTitle => 'Export Diagnostic Logs';
+
+  @override
+  String diagExportSuccessToast(String path) {
+    return 'Diagnostic logs exported to $path';
+  }
+
+  @override
+  String diagExportFailedToast(String error) {
+    return 'Failed to export diagnostic logs: $error';
+  }
+
+  @override
+  String get diagClearLogs => 'Clear Logs';
+
+  @override
+  String get diagLogsClearedToast => 'Diagnostic logs cleared';
+
+  @override
+  String get diagSubmitToGithub => 'Submit to GitHub';
+
+  @override
+  String get feedbackGithubTitle => 'Submit GitHub Feedback';
+
+  @override
+  String get feedbackTypeBug => 'Bug Report';
+
+  @override
+  String get feedbackTypeFeature => 'Feature Request';
+
+  @override
+  String get feedbackTitleLabel => 'Title (optional)';
+
+  @override
+  String get feedbackTitleHint => 'Brief summary of the issue or suggestion';
+
+  @override
+  String get feedbackDescLabel => 'Description / Steps to reproduce';
+
+  @override
+  String get feedbackDescHint =>
+      'Describe what happened, steps to reproduce, or your suggestion...';
+
+  @override
+  String get feedbackIncludeLogsTitle =>
+      'Auto-import diagnostic logs (redacted)';
+
+  @override
+  String get feedbackIncludeLogsSubtitle =>
+      'Automatically redacts passwords, keys, TOTP, emails, URLs, and user paths before attaching';
+
+  @override
+  String get feedbackImportLogFile => 'Import External Log File...';
+
+  @override
+  String get feedbackImportLogFileDialogTitle => 'Select a log file to import';
+
+  @override
+  String feedbackImportedFileChip(String name, int lines) {
+    return 'Imported $name ($lines lines)';
+  }
+
+  @override
+  String feedbackImportFailedToast(String error) {
+    return 'Failed to read log file: $error';
+  }
+
+  @override
+  String get feedbackLoggingOffBanner =>
+      'Local diagnostic logging is off and no logs are buffered. Enable logging before reproducing issues.';
+
+  @override
+  String get feedbackEnableLoggingNow => 'Enable Now';
+
+  @override
+  String feedbackLogsLineCount(int lines) {
+    return '$lines redacted log lines will be attached';
+  }
+
+  @override
+  String get feedbackNoLogsWillAttach =>
+      'No logs available; only environment info will be attached';
+
+  @override
+  String get feedbackOpenGithubBtn => 'Import Logs & Open GitHub';
+
+  @override
+  String get feedbackOpenedToast =>
+      'Opened GitHub feedback page and copied the full report to clipboard';
+
+  @override
+  String get feedbackOpenedTruncatedToast =>
+      'Opened GitHub feedback page (logs truncated in URL; full report copied to clipboard for easy paste)';
+
+  @override
+  String get feedbackLaunchFailedToast =>
+      'Could not open browser. Full feedback report copied to clipboard — paste it on GitHub Issues';
 }

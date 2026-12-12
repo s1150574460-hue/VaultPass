@@ -23,6 +23,9 @@ void main() {
 
   group('R2 Batch D, F & G explicit error handling', () {
     test('DEF-041/043/044: PlatformBridge logs PlatformException and preserves fallbacks',
+        skip: !Platform.isWindows
+            ? 'Windows-only PlatformBridge channel test'
+            : null,
         () async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(windowsChannel, (call) async {
@@ -42,6 +45,9 @@ void main() {
     });
 
     test('DEF-042: getHardwareKeyCapability distinguishes MissingPlugin vs PlatformException',
+        skip: !Platform.isWindows
+            ? 'Windows-only PlatformBridge channel test'
+            : null,
         () async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(windowsChannel, null);

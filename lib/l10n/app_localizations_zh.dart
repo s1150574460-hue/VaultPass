@@ -913,6 +913,33 @@ class AppLocalizationsZh extends AppLocalizations {
   String get menuViewSortCreated => '按创建时间排序';
 
   @override
+  String get menuViewShowItemCount => '显示项目计数';
+
+  @override
+  String get menuViewHideSensitive => '隐藏敏感';
+
+  @override
+  String get menuViewCategories => '类别';
+
+  @override
+  String get menuViewTags => '标签';
+
+  @override
+  String get menuViewAuditInSidebar => '在侧栏审计';
+
+  @override
+  String get menuViewShowOldPasswords => '显示旧密码';
+
+  @override
+  String get menuViewOthers => '其他';
+
+  @override
+  String get menuViewPrevGroup => '上一组';
+
+  @override
+  String get menuViewNextGroup => '下一组';
+
+  @override
   String get menuItem => '项目';
 
   @override
@@ -2269,6 +2296,154 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get totpComputingPlaceholder => '计算中...';
+
+  @override
+  String get settingsGroupDiagnostics => '诊断与反馈';
+
+  @override
+  String get settingsDiagnosticLoggingTitle => '启用本地诊断日志';
+
+  @override
+  String get settingsDiagnosticLoggingSubtitle =>
+      '记录运行错误与诊断事件到脱敏日志文件（不包含密码、密钥或网址）';
+
+  @override
+  String get settingsViewDiagnosticsTitle => '查看与导出诊断日志';
+
+  @override
+  String get settingsViewDiagnosticsSubtitle => '检查已脱敏的运行日志、导出日志文件或清空记录';
+
+  @override
+  String get settingsGithubFeedbackTitle => '一键提交 GitHub 问题反馈';
+
+  @override
+  String get settingsGithubFeedbackSubtitle =>
+      '自动导入脱敏日志与环境信息，直达 GitHub Issue 页面';
+
+  @override
+  String get menuHelpDiagnostics => '查看诊断日志';
+
+  @override
+  String get menuHelpFeedback => '提交 GitHub 反馈...';
+
+  @override
+  String get diagLogViewerTitle => '诊断日志';
+
+  @override
+  String get diagLogStatusEnabled => '日志记录已开启';
+
+  @override
+  String get diagLogStatusDisabled => '日志记录已关闭（仅内存缓存）';
+
+  @override
+  String diagLogStatsSummary(int count, String size) {
+    return '$count 条记录 · $size';
+  }
+
+  @override
+  String get diagLogEmptyHint => '暂无诊断日志。若要排查问题，请先开启本地诊断日志后复现问题。';
+
+  @override
+  String get diagCopyLogs => '复制日志';
+
+  @override
+  String get diagLogsCopiedToast => '脱敏诊断日志已复制到剪贴板';
+
+  @override
+  String get diagExportLogs => '导出日志';
+
+  @override
+  String get diagExportLogsDialogTitle => '导出诊断日志';
+
+  @override
+  String diagExportSuccessToast(String path) {
+    return '诊断日志已导出至 $path';
+  }
+
+  @override
+  String diagExportFailedToast(String error) {
+    return '导出诊断日志失败：$error';
+  }
+
+  @override
+  String get diagClearLogs => '清空日志';
+
+  @override
+  String get diagLogsClearedToast => '已清空诊断日志';
+
+  @override
+  String get diagSubmitToGithub => '提交到 GitHub 反馈';
+
+  @override
+  String get feedbackGithubTitle => '提交 GitHub 问题反馈';
+
+  @override
+  String get feedbackTypeBug => 'Bug 反馈';
+
+  @override
+  String get feedbackTypeFeature => '功能建议';
+
+  @override
+  String get feedbackTitleLabel => '反馈标题（可选）';
+
+  @override
+  String get feedbackTitleHint => '简要描述遇到的问题或建议';
+
+  @override
+  String get feedbackDescLabel => '问题描述 / 复现步骤';
+
+  @override
+  String get feedbackDescHint => '请描述问题现象、复现步骤或改进建议...';
+
+  @override
+  String get feedbackIncludeLogsTitle => '自动导入诊断日志（已脱敏）';
+
+  @override
+  String get feedbackIncludeLogsSubtitle => '自动脱敏密码、密钥、TOTP、邮箱、网址与用户目录后附带到反馈内容';
+
+  @override
+  String get feedbackImportLogFile => '导入外部日志文件...';
+
+  @override
+  String get feedbackImportLogFileDialogTitle => '选择要导入的日志文件';
+
+  @override
+  String feedbackImportedFileChip(String name, int lines) {
+    return '已导入 $name（$lines 行）';
+  }
+
+  @override
+  String feedbackImportFailedToast(String error) {
+    return '读取日志文件失败：$error';
+  }
+
+  @override
+  String get feedbackLoggingOffBanner => '当前未开启本地诊断日志且暂无缓存记录，建议先开启后再复现问题。';
+
+  @override
+  String get feedbackEnableLoggingNow => '立即开启';
+
+  @override
+  String feedbackLogsLineCount(int lines) {
+    return '当前将附带 $lines 行脱敏日志';
+  }
+
+  @override
+  String get feedbackNoLogsWillAttach => '当前无可用日志，将仅附带环境信息';
+
+  @override
+  String get feedbackOpenGithubBtn => '一键导入并打开 GitHub';
+
+  @override
+  String get feedbackOpenedToast => '已打开 GitHub 反馈页面，完整内容也已复制到剪贴板';
+
+  @override
+  String get feedbackOpenedTruncatedToast =>
+      '已打开 GitHub 反馈页面（日志较长已在 URL 中截断，完整内容已复制到剪贴板可直接 Ctrl+V 粘贴）';
+
+  @override
+  String get feedbackLaunchFailedToast =>
+      '无法打开浏览器，完整反馈内容已复制到剪贴板，请手动访问 GitHub Issues 粘贴提交';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -3178,6 +3353,33 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get menuViewSortCreated => '依建立時間排序';
+
+  @override
+  String get menuViewShowItemCount => '顯示項目計數';
+
+  @override
+  String get menuViewHideSensitive => '隱藏敏感';
+
+  @override
+  String get menuViewCategories => '類別';
+
+  @override
+  String get menuViewTags => '標籤';
+
+  @override
+  String get menuViewAuditInSidebar => '在側欄稽核';
+
+  @override
+  String get menuViewShowOldPasswords => '顯示舊密碼';
+
+  @override
+  String get menuViewOthers => '其他';
+
+  @override
+  String get menuViewPrevGroup => '上一組';
+
+  @override
+  String get menuViewNextGroup => '下一組';
 
   @override
   String get menuItem => '項目';
@@ -4539,4 +4741,153 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get totpComputingPlaceholder => '計算中...';
+
+  @override
+  String get settingsGroupDiagnostics => '診斷與意見回饋';
+
+  @override
+  String get settingsDiagnosticLoggingTitle => '啟用本機診斷記錄';
+
+  @override
+  String get settingsDiagnosticLoggingSubtitle =>
+      '將執行錯誤與診斷事件寫入去識別化記錄檔（不含密碼、金鑰或網址）';
+
+  @override
+  String get settingsViewDiagnosticsTitle => '檢視與匯出診斷記錄';
+
+  @override
+  String get settingsViewDiagnosticsSubtitle => '檢查已去識別化的執行記錄、匯出記錄檔或清除記錄';
+
+  @override
+  String get settingsGithubFeedbackTitle => '一鍵提交 GitHub 問題回饋';
+
+  @override
+  String get settingsGithubFeedbackSubtitle =>
+      '自動匯入去識別化記錄與環境資訊，直達 GitHub Issue 頁面';
+
+  @override
+  String get menuHelpDiagnostics => '檢視診斷記錄';
+
+  @override
+  String get menuHelpFeedback => '提交 GitHub 回饋...';
+
+  @override
+  String get diagLogViewerTitle => '診斷記錄';
+
+  @override
+  String get diagLogStatusEnabled => '記錄功能已開啟';
+
+  @override
+  String get diagLogStatusDisabled => '記錄功能已關閉（僅記憶體快取）';
+
+  @override
+  String diagLogStatsSummary(int count, String size) {
+    return '$count 筆記錄 · $size';
+  }
+
+  @override
+  String get diagLogEmptyHint => '尚無診斷記錄。若要排查問題，請先開啟本機診斷記錄並重現問題。';
+
+  @override
+  String get diagCopyLogs => '複製記錄';
+
+  @override
+  String get diagLogsCopiedToast => '去識別化診斷記錄已複製到剪貼簿';
+
+  @override
+  String get diagExportLogs => '匯出記錄';
+
+  @override
+  String get diagExportLogsDialogTitle => '匯出診斷記錄';
+
+  @override
+  String diagExportSuccessToast(String path) {
+    return '診斷記錄已匯出至 $path';
+  }
+
+  @override
+  String diagExportFailedToast(String error) {
+    return '匯出診斷記錄失敗：$error';
+  }
+
+  @override
+  String get diagClearLogs => '清除記錄';
+
+  @override
+  String get diagLogsClearedToast => '已清除診斷記錄';
+
+  @override
+  String get diagSubmitToGithub => '提交到 GitHub 回饋';
+
+  @override
+  String get feedbackGithubTitle => '提交 GitHub 問題回饋';
+
+  @override
+  String get feedbackTypeBug => 'Bug 回報';
+
+  @override
+  String get feedbackTypeFeature => '功能建議';
+
+  @override
+  String get feedbackTitleLabel => '回饋標題（選填）';
+
+  @override
+  String get feedbackTitleHint => '簡要說明遇到的問題或建議';
+
+  @override
+  String get feedbackDescLabel => '問題說明 / 重現步驟';
+
+  @override
+  String get feedbackDescHint => '請描述問題現象、重現步驟或改進建議...';
+
+  @override
+  String get feedbackIncludeLogsTitle => '自動匯入診斷記錄（已去識別化）';
+
+  @override
+  String get feedbackIncludeLogsSubtitle =>
+      '自動移除密碼、金鑰、TOTP、電子郵件、網址與使用者目錄後附帶於回饋內容';
+
+  @override
+  String get feedbackImportLogFile => '匯入外部記錄檔...';
+
+  @override
+  String get feedbackImportLogFileDialogTitle => '選擇要匯入的記錄檔';
+
+  @override
+  String feedbackImportedFileChip(String name, int lines) {
+    return '已匯入 $name（$lines 行）';
+  }
+
+  @override
+  String feedbackImportFailedToast(String error) {
+    return '讀取記錄檔失敗：$error';
+  }
+
+  @override
+  String get feedbackLoggingOffBanner => '目前未開啟本機診斷記錄且無快取記錄，建議先開啟後再重現問題。';
+
+  @override
+  String get feedbackEnableLoggingNow => '立即開啟';
+
+  @override
+  String feedbackLogsLineCount(int lines) {
+    return '目前將附帶 $lines 行去識別化記錄';
+  }
+
+  @override
+  String get feedbackNoLogsWillAttach => '目前無可用記錄，將僅附帶環境資訊';
+
+  @override
+  String get feedbackOpenGithubBtn => '一鍵匯入並開啟 GitHub';
+
+  @override
+  String get feedbackOpenedToast => '已開啟 GitHub 回饋頁面，完整內容亦已複製到剪貼簿';
+
+  @override
+  String get feedbackOpenedTruncatedToast =>
+      '已開啟 GitHub 回饋頁面（記錄較長已於 URL 中截斷，完整內容已複製到剪貼簿可直接貼上）';
+
+  @override
+  String get feedbackLaunchFailedToast =>
+      '無法開啟瀏覽器，完整回饋內容已複製到剪貼簿，請手動前往 GitHub Issues 貼上提交';
 }

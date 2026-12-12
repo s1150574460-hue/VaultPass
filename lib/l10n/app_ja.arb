@@ -17,19 +17,16 @@
   "actionAll": "すべて",
   "actionPopular": "人気",
   "actionClear": "空にする",
-
   "trayShowMainWindow": "VaultPass メインウィンドウを開く",
   "trayFloatingAssistant": "フローティングアシスタント (Ctrl+Alt+V)",
   "trayLockNow": "今すぐ保管庫をロック",
   "trayExitApp": "VaultPass を終了",
-
   "browserPairingTitle": "ブラウザ拡張機能セキュリティペアリング",
   "browserPairingClient": "クライアント: {clientName}",
   "browserPairingOrigin": "送信元: {origin}",
   "browserPairingInstruction": "ブラウザ拡張機能のポップアップに次の 6 桁のペアリングコードを入力し、X25519 鍵交換を完了してください：",
   "browserPairingAttempts": "残り試行回数: {attempts}（2分間有効）",
   "browserPairingReject": "拒否 / ペアリングをキャンセル",
-
   "settingsTitle": "設定",
   "settingsTitleSync": "設定と同期",
   "settingsCloseTooltip": "設定を閉じる",
@@ -170,7 +167,6 @@
   "settingsAboutTitle": "VaultPass クロスプラットフォームパスワードマネージャー",
   "settingsAboutEngineNative": "Rust ネイティブ暗号エンジン (mlock + zxcvbn)",
   "settingsAboutEngineDart": "Dart 互換暗号エンジン",
-
   "categoryLogin": "ログイン",
   "categoryCreditCard": "クレジットカード",
   "categoryIdentity": "個人情報",
@@ -183,7 +179,6 @@
   "categoryWifi": "Wi-Fi",
   "categoryMisc": "その他",
   "categoryPasskey": "パスキー",
-
   "auditStrongLabel": "安全",
   "auditStrongDesc": "重複や老朽化のリスクがない強力なパスワード",
   "auditBreachedLabel": "漏洩済み",
@@ -198,17 +193,14 @@
   "auditMissing2faDesc": "ワンタイムコードが未設定のログイン項目",
   "auditExpiringLabel": "期限切れ間近",
   "auditExpiringDesc": "60日以内に期限切れになるカード・証明書",
-
   "sortTitle": "タイトル",
   "sortChineseFirstChar": "中国語頭文字",
   "sortUpdatedAt": "更新日時",
   "sortCreatedAt": "作成日時",
-
   "browseAllItems": "すべての項目",
   "browseFavorites": "お気に入り",
   "browseCategory": "カテゴリ",
   "browseAudit": "セキュリティ監査",
-
   "sidebarOther": "その他",
   "sidebarTotp": "ワンタイムコード",
   "sidebarAttachments": "添付ファイル",
@@ -236,7 +228,6 @@
   "sidebarUnlockWithBiometric": "生体認証で解除",
   "sidebarUnlocking": "解除中...",
   "sidebarUnlock": "ロック解除",
-
   "labelPinCode": "PIN コード",
   "labelMasterPassword": "マスターパスワード",
   "tooltipShowContent": "表示",
@@ -252,7 +243,6 @@
   "unlockBlockLoadingSettings": "セキュリティ設定を読み込み中...",
   "unlockBlockOsRebooted": "OS の再起動が検出されました。安全のためマスターパスワードでロック解除してください",
   "unlockBlockAppRestarted": "アプリの再起動後はマスターパスワードでロック解除してください",
-
   "onboardingDefaultVaultName": "個人用保管庫",
   "onboardingSubtitle": "オフライン優先 · Argon2id + AES-256-GCM",
   "onboardingIntro": "すべてのパスワードは中央サーバーに依存せずローカルで暗号化されます。マスターパスワードを設定してください（紛失すると復元できません）。",
@@ -274,7 +264,6 @@
   "onboardingBackupPwdHint": "この .vpx 保管庫のマスターパスワードを入力",
   "onboardingRestoreAction": "復元",
   "onboardingRestoreFailed": "復元に失敗しました: {error}",
-
   "menuFile": "ファイル",
   "menuFileNewVault": "新しい保管庫...",
   "menuFileImport": "パスワードをインポート (CSV / JSON / TXT)...",
@@ -288,6 +277,15 @@
   "menuViewSortChinese": "中国語頭文字順",
   "menuViewSortUpdated": "更新日時順",
   "menuViewSortCreated": "作成日時順",
+  "menuViewShowItemCount": "アイテム数を表示",
+  "menuViewHideSensitive": "機密情報を隠す",
+  "menuViewCategories": "カテゴリ",
+  "menuViewTags": "タグ",
+  "menuViewAuditInSidebar": "サイドバーに監査を表示",
+  "menuViewShowOldPasswords": "古いパスワードを表示",
+  "menuViewOthers": "その他",
+  "menuViewPrevGroup": "前のグループ",
+  "menuViewNextGroup": "次のグループ",
   "menuItem": "項目",
   "menuItemDuplicate": "複製",
   "menuItemArchive": "アーカイブ",
@@ -307,7 +305,6 @@
   "menuToolsBreachCheck": "オンライン漏洩チェック (k-匿名)",
   "menuHelp": "ヘルプ",
   "menuHelpAbout": "VaultPass について",
-
   "homeCreateVaultHint": "保管庫名（例：仕事）",
   "homeAboutBody": "VaultPass v{version}\n\n• オフライン優先クロスプラットフォームパスワードマネージャー（Argon2id + AES-256-GCM · {engine}）\n• マルチ保管庫分離、TOTP 2FA、{templateCount} 種類のログインテンプレート、WebDAV E2E 暗号化同期、k-匿名漏洩チェックに対応。",
   "homeAboutEngineNative": "Rust ネイティブ暗号エンジン",
@@ -339,7 +336,6 @@
   "homeClipboardBanner": "クリップボードの機密データは {seconds} 秒後に消去されます",
   "copiedWithAutoClear": "「{label}」をコピーしました（{seconds} 秒後に自動消去）",
   "copiedWithoutAutoClear": "「{label}」をコピーしました",
-
   "dashboardBadge": "VaultPass オフライン暗号版",
   "dashboardSecurityScore": "セキュリティスコア",
   "dashboardScoreExcellent": "優",
@@ -368,7 +364,6 @@
   "dashboardTotpCardLabel": "2FA コード",
   "dashboardTotpDialogTitle": "TOTP 2FA 対応",
   "dashboardTotpDialogBody": "RFC 6238 ワンタイムコードが設定されており、リアルタイムで 6/8 桁のコードを確認できます。",
-
   "listEmptyTrashTitle": "ゴミ箱を空にしますか？",
   "listEmptyTrashBody": "ゴミ箱内のすべての項目が完全に削除され、復元できなくなります。",
   "listEmptyTrashConfirm": "完全に削除",
@@ -384,7 +379,6 @@
   "itemAttachmentCount": "{count} 件の添付",
   "listCopyPasswordTooltip": "パスワードをコピー",
   "listCopiedPasswordToast": "パスワードをクリップボードにコピーしました",
-
   "detailPreviewCopyContent": "内容をコピー",
   "detailPreviewFailed": "添付ファイルのプレビューに失敗しました: {error}",
   "detailExportAttTitle": "暗号化添付ファイル「{fileName}」をエクスポート",
@@ -421,7 +415,6 @@
   "detailAttExportTooltip": "復号してエクスポート",
   "detailAttDeleteTooltip": "添付を削除",
   "detailLastUpdated": "最終更新：{time}",
-
   "assistantTitle": "VaultPass アシスタント",
   "assistantLockTooltip": "保管庫をロック",
   "assistantExpandMainTooltip": "メインウィンドウを展開",
@@ -438,7 +431,6 @@
   "assistantCopiedLabelTotp": "認証コード",
   "assistantCopiedToast": "{label}をコピーしました（{seconds} 秒後に消去）",
   "assistantCopiedToastPlain": "{label}をコピーしました",
-
   "addItemTitle": "項目を追加",
   "addItemSearchHint": "すべてのカテゴリから検索...",
   "addItemDefault": "デフォルト",
@@ -447,7 +439,6 @@
   "addItemClipboardNoteTitle": "クリップボードメモ",
   "addItemNoMatch": "一致するテンプレートまたはカテゴリがありません",
   "addItemCreateDefaultLogin": "デフォルトログインを作成",
-
   "editorNewTitle": "新規{category}",
   "editorEditTitle": "項目を編集",
   "editorTitleLabel": "タイトル *",
@@ -477,7 +468,6 @@
   "editorTotpSelectTitle": "入力する 2FA アカウントを選択",
   "editorTotpAccountFallback": "アカウント #{index}",
   "editorTotpFilledToast": "2FA 設定を入力しました",
-
   "fieldTypeText": "テキスト",
   "fieldTypeEmail": "メール",
   "fieldTypePhone": "電話番号",
@@ -486,7 +476,6 @@
   "fieldTypeTotp": "TOTP シークレット",
   "fieldTypePasskey": "パスキー",
   "fieldTypeNote": "複数行メモ",
-
   "fieldLabelUsername": "ユーザー名 / アカウント",
   "fieldLabelUsernameShort": "ユーザー名",
   "fieldLabelEmail": "メール",
@@ -541,7 +530,6 @@
   "fieldLabelPasskeyId": "パスキー / 公開鍵",
   "fieldLabelPasskeyPrivateKey": "秘密鍵 / 資格情報鍵",
   "fieldLabelPasskeyRecovery": "リカバリコード",
-
   "strengthEnterPassword": "パスワードを入力してください",
   "strengthPrefix": "強度：{level}",
   "strengthVeryWeak": "非常に弱い",
@@ -549,7 +537,6 @@
   "strengthFair": "普通",
   "strengthStrong": "強い",
   "strengthVeryStrong": "非常に強い",
-
   "templatePickerTitle": "ログインテンプレートを選択",
   "templatePickerSearchHint": "サイト名または URL を検索（例：Google、Steam）...",
   "templatePickerEmpty": "一致するテンプレートが見つかりません",
@@ -557,7 +544,6 @@
   "templatePickerCreateNamed": "「{name}」でカスタムログインを作成",
   "templatePickerCustomTitle": "カスタムログイン（空テンプレート）",
   "templatePickerCustomSubtitle": "サイト名と URL を手動で入力",
-
   "auditTitle": "セキュリティ監査",
   "auditGoodEmpty": "良好です！該当するリスク項目はありません",
   "auditScoreTitle": "パスワード健全性スコア",
@@ -576,9 +562,7 @@
   "auditCardExpiringTitle": "期限切れ間近・期限切れのカード/証明書",
   "auditCardExpiringSubtitle": "60日以内に期限切れ",
   "auditCardExpiringGroup": "期限切れ間近のカード/証明書",
-
   "browseOpenMenuTooltip": "カテゴリメニューを開く",
-
   "pwdGenTitle": "パスワードジェネレーター",
   "pwdGenRegenerate": "再生成",
   "pwdGenUseThis": "このパスワードを使用",
@@ -601,13 +585,11 @@
   "pwdGenCapitalize": "頭文字を大文字",
   "pwdGenIncludeNumber": "ランダムな数字を追加",
   "pwdGenWordlistHint": "単語リスト：EFF 7,776語標準リスト（約 12.9 bits/語）",
-
   "totpScreenTitle": "ワンタイムコード (2FA)",
   "totpImportTooltip": "スキャン / 画像から 2FA をインポート",
   "totpManualAddTooltip": "TOTP 付きログインを手動追加",
   "totpEmptyHint": "TOTP が設定された項目はありません。\nQR スキャン、画像認識、または otpauth:// リンクからインポートできます。",
   "totpCopiedToast": "{title} の認証コードをコピーしました",
-
   "totpSheetTitle": "2FA コードのスキャン / インポート",
   "totpSheetCameraTitle": "カメラでスキャン",
   "totpSheetCameraSubtitle": "Web の 2FA QR コードや移行用 QR コードを読み取ります",
@@ -639,13 +621,11 @@
   "totpBatchHotpSkipped": "注：HOTP 項目 {count} 件は自動的にスキップされました。",
   "totpBatchImportBtn": "選択項目をインポート ({count})",
   "totpBatchImportedToast": "{count} 件の 2FA ログインをインポートしました",
-
   "qrScannerTitle": "2FA QR コードをスキャン",
   "qrFlashOffTooltip": "ライトをオフ",
   "qrFlashOnTooltip": "ライトをオン",
   "qrGalleryBtn": "アルバムから",
   "qrScannerHint": "2FA QR コードまたは移行用 QR コードを枠内に合わせてください",
-
   "webdavConfigTitle": "WebDAV クラウド同期 · {name}",
   "webdavConfigInfo": "すべてのデータはローカルで AES-256-GCM 暗号化されてから WebDAV サーバーへアップロードされます。",
   "webdavPresetJianguoyun": "堅果雲プリセット",
@@ -661,7 +641,6 @@
   "webdavSaveAndSyncBtn": "保存して今すぐ同期",
   "webdavRequireUrlAndUser": "WebDAV サーバー URL とユーザー名を入力してください",
   "webdavSaveAndSyncDone": "保存・同期完了：取得 {downloaded} 件、送信 {uploaded} 件",
-
   "webdavRestoreTitle": "WebDAV から保管庫を復元",
   "webdavRestoreScanBtn": "リモート保管庫をスキャン (.vpx / 差分ディレクトリ)",
   "webdavRestoreScanningBtn": "スキャン中...",
@@ -676,7 +655,6 @@
   "webdavRestoreActionBusy": "復元中...",
   "webdavRestoreLinkedToast": "WebDAV から「{name}」を復元し同期 ID を関連付けました",
   "webdavRestoreClonedToast": "同一 ID の保管庫が既に存在するため、新しいコピー「{name}」としてインポートしました",
-
   "exportVerifyTitle": "エクスポート前の本人確認",
   "exportVerifyHeader": "保管庫：{vaultName}\n形式：{formatLabel}",
   "exportVerifyPlaintextWarn": "セキュリティ警告：{ext} は暗号化されない平文形式です。すべてのパスワードと TOTP 鍵が閲覧可能になります。取り扱いと移行後の削除にご注意ください！",
@@ -708,5 +686,49 @@
   "totpInvalidConfigHint": "有効な TOTP 設定として解析できません。シークレットを確認するか再度スキャンしてください",
   "totpMultiMigrationHint": "複数アカウントの移行 QR コードを検出しました。右側のスキャンボタンから1件選択するか、ワンタイムコード画面で一括インポートしてください",
   "detailTotpSecretLabel": "TOTP シークレット設定",
-  "totpComputingPlaceholder": "計算中..."
+  "totpComputingPlaceholder": "計算中...",
+  "settingsGroupDiagnostics": "診断とフィードバック",
+  "settingsDiagnosticLoggingTitle": "ローカル診断ログを有効にする",
+  "settingsDiagnosticLoggingSubtitle": "実行時エラーと診断イベントをマスク済みログファイルに記録します（パスワード・鍵・URL は含まれません）",
+  "settingsViewDiagnosticsTitle": "診断ログの表示とエクスポート",
+  "settingsViewDiagnosticsSubtitle": "マスク済み実行ログの確認、ファイル出力、または履歴の消去",
+  "settingsGithubFeedbackTitle": "GitHub にワンクリックでフィードバック",
+  "settingsGithubFeedbackSubtitle": "マスク済みログと環境情報を自動添付して GitHub Issue ページを開きます",
+  "menuHelpDiagnostics": "診断ログを表示",
+  "menuHelpFeedback": "GitHub フィードバックを送信...",
+  "diagLogViewerTitle": "診断ログ",
+  "diagLogStatusEnabled": "ログ記録有効",
+  "diagLogStatusDisabled": "ログ記録無効（メモリのみ）",
+  "diagLogStatsSummary": "{count} 件 · {size}",
+  "diagLogEmptyHint": "診断ログはまだありません。調査する場合は診断ログを有効にして問題を再現してください。",
+  "diagCopyLogs": "ログをコピー",
+  "diagLogsCopiedToast": "マスク済み診断ログをクリップボードにコピーしました",
+  "diagExportLogs": "ログをエクスポート",
+  "diagExportLogsDialogTitle": "診断ログをエクスポート",
+  "diagExportSuccessToast": "診断ログを {path} にエクスポートしました",
+  "diagExportFailedToast": "診断ログのエクスポートに失敗しました: {error}",
+  "diagClearLogs": "ログを消去",
+  "diagLogsClearedToast": "診断ログを消去しました",
+  "diagSubmitToGithub": "GitHub に送信",
+  "feedbackGithubTitle": "GitHub フィードバック送信",
+  "feedbackTypeBug": "バグ報告",
+  "feedbackTypeFeature": "機能リクエスト",
+  "feedbackTitleLabel": "タイトル（任意）",
+  "feedbackTitleHint": "問題や提案の概要を入力",
+  "feedbackDescLabel": "問題の詳細 / 再現手順",
+  "feedbackDescHint": "発生した現象や再現手順、ご要望を入力してください...",
+  "feedbackIncludeLogsTitle": "診断ログを自動インポート（マスク済み）",
+  "feedbackIncludeLogsSubtitle": "パスワード・鍵・TOTP・メール・URL・ユーザーパスを自動でマスクして添付します",
+  "feedbackImportLogFile": "外部ログファイルをインポート...",
+  "feedbackImportLogFileDialogTitle": "インポートするログファイルを選択",
+  "feedbackImportedFileChip": "{name} をインポート済み（{lines} 行）",
+  "feedbackImportFailedToast": "ログファイルの読み込みに失敗しました: {error}",
+  "feedbackLoggingOffBanner": "診断ログが無効でキャッシュもありません。問題を再現する前に有効にすることをおすすめします。",
+  "feedbackEnableLoggingNow": "今すぐ有効化",
+  "feedbackLogsLineCount": "マスク済みログ {lines} 行が添付されます",
+  "feedbackNoLogsWillAttach": "ログがないため環境情報のみが添付されます",
+  "feedbackOpenGithubBtn": "ログを取り込んで GitHub を開く",
+  "feedbackOpenedToast": "GitHub フィードバックページを開き、全文をクリップボードにコピーしました",
+  "feedbackOpenedTruncatedToast": "GitHub フィードバックページを開きました（URL 長制限のため一部省略。全文はクリップボードにコピー済みです）",
+  "feedbackLaunchFailedToast": "ブラウザを開けませんでした。全文をクリップボードにコピーしたため GitHub Issues に貼り付けて送信してください"
 }

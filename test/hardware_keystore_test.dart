@@ -133,6 +133,9 @@ void main() {
     });
 
     test('PlatformBridge hardware keystore handles seal, unseal, and KEY_INVALIDATED',
+        skip: !(Platform.isWindows || Platform.isAndroid)
+            ? 'Requires Windows or Android PlatformBridge channel'
+            : null,
         () async {
       final channelName = Platform.isAndroid
           ? 'com.vaultpass.app/native'

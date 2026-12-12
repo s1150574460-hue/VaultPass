@@ -284,6 +284,26 @@ class NativeCrypto {
           errors.add('$path: $e');
         }
       }
+    } else if (Platform.isLinux) {
+      final sep = Platform.pathSeparator;
+      final exeDir = File(Platform.resolvedExecutable).parent.path;
+      final candidates = <String>[
+        '$exeDir${sep}lib${sep}libvaultpass_crypto.so',
+        '$exeDir${sep}libvaultpass_crypto.so',
+        'libvaultpass_crypto.so',
+        '${Directory.current.path}${sep}rust${sep}vaultpass_crypto${sep}target${sep}release${sep}libvaultpass_crypto.so',
+      ];
+      for (final path in candidates) {
+        try {
+          if (path == 'libvaultpass_crypto.so' || File(path).existsSync()) {
+            return DynamicLibrary.open(path);
+          }
+        } on ArgumentError catch (e) {
+          errors.add('$path: $e');
+        } on FileSystemException catch (e) {
+          errors.add('$path: $e');
+        }
+      }
     }
     _loadFailureReason = errors.isEmpty
         ? 'Native crypto library not found for ${Platform.operatingSystem}'

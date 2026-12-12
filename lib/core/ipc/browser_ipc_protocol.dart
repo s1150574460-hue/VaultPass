@@ -673,26 +673,37 @@ class BrowserIpcServer {
         }
         final url = params['url'] as String? ?? '';
         final matches = findMatchingItemsForUrl(getActiveItems(), url);
+        final nowUtc = _now().toUtc();
+        final serializedItems = <Map<String, dynamic>>[];
+        for (final it in matches) {
+          final totpCfg = _parseItemTotp(it);
+          final liveTotp = totpCfg != null
+              ? await _computeLiveTotp(totpCfg, nowUtc)
+              : null;
+          serializedItems.add({
+            'id': it.id,
+            'title': it.title,
+            'username': it.preferredAutofillAccount ?? '',
+            'email': it.primaryEmail ?? '',
+            'phone': it.primaryPhone ?? '',
+            'accountName': it.primaryUsername ?? '',
+            'url': it.primaryUrl ?? '',
+            'hasPassword': it.primaryPassword?.isNotEmpty ?? false,
+            'hasTotp': liveTotp != null,
+            if (liveTotp != null) ...{
+              'totp': liveTotp.code,
+              'totpPeriod': liveTotp.period,
+              'totpRemaining': liveTotp.remaining,
+              'totpRemainingMs': liveTotp.remainingMs,
+            },
+          });
+        }
         return {
           'id': reqId,
           'ok': true,
           'data': {
             'unlocked': true,
-            'items': matches
-                .map(
-                  (it) => {
-                    'id': it.id,
-                    'title': it.title,
-                    'username': it.preferredAutofillAccount ?? '',
-                    'email': it.primaryEmail ?? '',
-                    'phone': it.primaryPhone ?? '',
-                    'accountName': it.primaryUsername ?? '',
-                    'url': it.primaryUrl ?? '',
-                    'hasTotp': it.primaryTotp != null &&
-                        TotpConfig.parse(it.primaryTotp!) != null,
-                  },
-                )
-                .toList(),
+            'items': serializedItems,
           },
         };
 
@@ -732,14 +743,10 @@ class BrowserIpcServer {
             'error': '当前页面域名与凭据域名不匹配',
           };
         }
-        String? totpCode;
-        final rawTotp = item.primaryTotp;
-        if (rawTotp != null && rawTotp.trim().isNotEmpty) {
-          final cfg = TotpConfig.parse(rawTotp);
-          if (cfg != null) {
-            totpCode = await TotpService.generateCode(cfg);
-          }
-        }
+        final totpCfg = _parseItemTotp(item);
+        final liveTotp = totpCfg != null
+            ? await _computeLiveTotp(totpCfg, _now().toUtc())
+            : null;
         return {
           'id': reqId,
           'ok': true,
@@ -751,7 +758,12 @@ class BrowserIpcServer {
             'phone': item.primaryPhone ?? '',
             'accountName': item.primaryUsername ?? '',
             'password': item.primaryPassword ?? '',
-            'totp': totpCode ?? '',
+            'totp': liveTotp?.code ?? '',
+            if (liveTotp != null) ...{
+              'totpPeriod': liveTotp.period,
+              'totpRemaining': liveTotp.remaining,
+              'totpRemainingMs': liveTotp.remainingMs,
+            },
           },
         };
 
@@ -1076,6 +1088,31 @@ class BrowserIpcServer {
     return false;
   }
 
+  static TotpConfig? _parseItemTotp(VaultItem item) {
+    final raw = item.primaryTotp;
+    if (raw == null || raw.trim().isEmpty) return null;
+    return TotpConfig.parse(raw);
+  }
+
+  Future<({String code, int period, int remaining, int remainingMs})?>
+      _computeLiveTotp(TotpConfig cfg, DateTime nowUtc) async {
+    try {
+      final code = await TotpService.generateCode(cfg, now: nowUtc);
+      final periodMs = cfg.period * 1000;
+      final remainingMs =
+          periodMs - (nowUtc.millisecondsSinceEpoch % periodMs);
+      final remaining = TotpService.remainingSeconds(cfg, now: nowUtc);
+      return (
+        code: code,
+        period: cfg.period,
+        remaining: remaining,
+        remainingMs: remainingMs,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   static List<VaultItem> findMatchingItemsForUrl(
     List<VaultItem> items,
     String rawUrl,
@@ -1085,7 +1122,8 @@ class BrowserIpcServer {
           (it) =>
               !it.isDeleted &&
               !it.isArchived &&
-              (it.primaryPassword?.isNotEmpty ?? false) &&
+              ((it.primaryPassword?.isNotEmpty ?? false) ||
+                  _parseItemTotp(it) != null) &&
               itemMatchesUrl(it, rawUrl),
         )
         .toList();

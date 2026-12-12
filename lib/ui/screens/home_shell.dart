@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/app_info.dart';
 import '../../core/crypto/vault_crypto.dart';
+import '../../core/models/item_preset_templates.dart';
 import '../../core/models/login_templates.dart';
 import '../../core/models/vault_models.dart';
 import '../../core/platform/platform_bridge.dart';
@@ -16,6 +17,7 @@ import '../../state/app_providers.dart';
 import '../theme/app_theme.dart';
 import '../widgets/category_icon.dart';
 import '../widgets/dashboard_pane.dart';
+import '../widgets/diagnostic_log_dialog.dart';
 import '../widgets/english_ime_guard.dart';
 import '../widgets/import_export_dialogs.dart';
 import '../widgets/item_detail_pane.dart';
@@ -31,11 +33,17 @@ import 'webdav_config_screen.dart';
 
 enum _DesktopRightView { home, totp }
 
+const TextStyle _kTopBarTextStyle = TextStyle(
+  fontSize: 13.5,
+  fontWeight: FontWeight.w500,
+);
+
 class _DesktopEditorDraft {
   const _DesktopEditorDraft({
     this.existingItem,
     this.initialCategory = ItemCategory.login,
     this.loginTemplate,
+    this.presetTemplate,
     this.initialTitle,
     this.initialUrl,
     this.initialTotp,
@@ -46,6 +54,7 @@ class _DesktopEditorDraft {
     return _DesktopEditorDraft(
       initialCategory: selection.category,
       loginTemplate: selection.loginTemplate,
+      presetTemplate: selection.presetTemplate,
       initialTitle: selection.initialTitle,
       initialUrl: selection.initialUrl,
       initialTotp: selection.initialTotp,
@@ -60,10 +69,23 @@ class _DesktopEditorDraft {
   final VaultItem? existingItem;
   final ItemCategory initialCategory;
   final LoginTemplate? loginTemplate;
+  final ItemPresetTemplate? presetTemplate;
   final String? initialTitle;
   final String? initialUrl;
   final String? initialTotp;
   final String? initialNote;
+}
+
+enum _DesktopViewMenuAction {
+  showItemCount,
+  hideSensitive,
+  showCategories,
+  showTags,
+  showAudit,
+  showOldPasswords,
+  showOthers,
+  previousGroup,
+  nextGroup,
 }
 
 enum _DesktopItemMenuAction {
@@ -101,6 +123,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   @override
   void initState() {
     super.initState();
+    _revealSelectedPasswords = !ref.read(settingsProvider).hideSensitive;
     HardwareKeyboard.instance.addHandler(_onHardwareKey);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final pendingSave = ref.read(vaultSessionProvider).pendingAutofillSave;
@@ -329,9 +352,37 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     );
   }
 
+  void _stepSidebarGroup(int delta) {
+    final session = ref.read(vaultSessionProvider);
+    final settings = ref.read(settingsProvider);
+    final notifier = ref.read(vaultSessionProvider.notifier);
+    final groups = visibleSidebarGroups(session, settings);
+    if (groups.isEmpty) return;
+
+    final curIdx = groups.indexOf(session.filter);
+    final int nextIdx;
+    if (curIdx < 0) {
+      nextIdx = delta > 0 ? 0 : groups.length - 1;
+    } else {
+      nextIdx = (curIdx + delta).clamp(0, groups.length - 1);
+    }
+    final target = groups[nextIdx];
+    if (target.kind == BrowseFilterKind.totp) {
+      _openDesktopTotp(notifier);
+      return;
+    }
+    notifier.setFilter(target);
+    notifier.selectItem(null);
+    setState(() {
+      _desktopEditorDraft = null;
+      _desktopView = _DesktopRightView.home;
+    });
+  }
+
   bool _onHardwareKey(KeyEvent event) {
     if (_desktopEditorDraft != null) return false;
-    if (event is! KeyDownEvent) return false;
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) return false;
+    final isKeyDown = event is KeyDownEvent;
     if (MediaQuery.sizeOf(context).width < 960) return false;
     if (!(ModalRoute.of(context)?.isCurrent ?? false)) return false;
 
@@ -339,11 +390,6 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     if (session.phase != VaultScreenPhase.unlocked || session.assistantMode) {
       return false;
     }
-
-    final selectedId = session.selectedItemId;
-    if (selectedId == null) return false;
-    final selectedItem = session.itemById(selectedId);
-    if (selectedItem == null) return false;
 
     final kb = HardwareKeyboard.instance;
     final ctrl = kb.isControlPressed;
@@ -357,6 +403,22 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     final isEditingText = primaryCtx != null &&
         (primaryCtx.widget is EditableText ||
             primaryCtx.findAncestorStateOfType<EditableTextState>() != null);
+
+    if (ctrl &&
+        !shift &&
+        !isEditingText &&
+        (key == LogicalKeyboardKey.arrowUp ||
+            key == LogicalKeyboardKey.arrowDown)) {
+      _stepSidebarGroup(key == LogicalKeyboardKey.arrowUp ? -1 : 1);
+      return true;
+    }
+
+    if (!isKeyDown) return false;
+
+    final selectedId = session.selectedItemId;
+    if (selectedId == null) return false;
+    final selectedItem = session.itemById(selectedId);
+    if (selectedItem == null) return false;
 
     if (key == LogicalKeyboardKey.backspace) {
       if (ctrl || isEditingText || selectedItem.isDeleted) return false;
@@ -642,12 +704,12 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     }
   }
 
-  PopupMenuItem<_DesktopItemMenuAction> _buildShortcutMenuItem(
+  PopupMenuItem<T> _buildShortcutMenuItem<T>(
     BuildContext context, {
-    required _DesktopItemMenuAction value,
+    required T value,
     required String label,
     String? shortcut,
-    required bool enabled,
+    bool enabled = true,
   }) {
     final theme = Theme.of(context);
     final labelColor = enabled
@@ -657,7 +719,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         ? theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.85)
         : theme.colorScheme.onSurface.withValues(alpha: 0.32);
 
-    return PopupMenuItem<_DesktopItemMenuAction>(
+    return PopupMenuItem<T>(
       value: value,
       enabled: enabled,
       height: 38,
@@ -687,6 +749,43 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     );
   }
 
+  PopupMenuItem<T> _buildCheckMenuItem<T>(
+    BuildContext context, {
+    required T value,
+    required String label,
+    required bool checked,
+  }) {
+    final theme = Theme.of(context);
+    return PopupMenuItem<T>(
+      value: value,
+      height: 38,
+      child: Row(
+        children: [
+          SizedBox(
+            width: 24,
+            child: checked
+                ? Icon(
+                    Icons.check_rounded,
+                    size: 17,
+                    color: theme.colorScheme.onSurface,
+                  )
+                : null,
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 13.5,
+                color: theme.colorScheme.onSurface,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     ref.listen<PendingAutofillSave?>(
@@ -702,8 +801,18 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     ref.listen<String?>(
       vaultSessionProvider.select((s) => s.selectedItemId),
       (prev, next) {
-        if (prev != next && _revealSelectedPasswords) {
-          setState(() => _revealSelectedPasswords = false);
+        final defaultReveal = !ref.read(settingsProvider).hideSensitive;
+        if (prev != next && _revealSelectedPasswords != defaultReveal) {
+          setState(() => _revealSelectedPasswords = defaultReveal);
+        }
+      },
+    );
+    ref.listen<bool>(
+      settingsProvider.select((s) => s.hideSensitive),
+      (prev, next) {
+        final defaultReveal = !next;
+        if (prev != next && _revealSelectedPasswords != defaultReveal) {
+          setState(() => _revealSelectedPasswords = defaultReveal);
         }
       },
     );
@@ -770,6 +879,27 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   }) {
     final l10n = context.l10n;
     final settingsNotifier = ref.read(settingsProvider.notifier);
+    final (
+      showItemCount,
+      hideSensitive,
+      showCategories,
+      showTags,
+      showAudit,
+      showOldPasswords,
+      showOthers,
+    ) = ref.watch(
+      settingsProvider.select(
+        (s) => (
+          s.showItemCount,
+          s.hideSensitive,
+          s.showSidebarCategories,
+          s.showSidebarTags,
+          s.showSidebarAudit,
+          s.showOldPasswords,
+          s.showSidebarOthers,
+        ),
+      ),
+    );
 
     Widget rightPane;
     final editorDraft = _desktopEditorDraft;
@@ -780,6 +910,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         existingItem: editorDraft.existingItem,
         initialCategory: editorDraft.initialCategory,
         loginTemplate: editorDraft.loginTemplate,
+        presetTemplate: editorDraft.presetTemplate,
         initialTitle: editorDraft.initialTitle,
         initialUrl: editorDraft.initialUrl,
         initialTotp: editorDraft.initialTotp,
@@ -890,54 +1021,88 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                     ),
                   ],
                 ),
-                _TopMenuButton<String>(
+                _TopMenuButton<_DesktopViewMenuAction>(
                   label: l10n.menuView,
-                  onSelected: (v) {
-                    if (v == 'light') {
-                      settingsNotifier.setThemeMode(ThemeMode.light);
-                    } else if (v == 'dark') {
-                      settingsNotifier.setThemeMode(ThemeMode.dark);
-                    } else if (v == 'system') {
-                      settingsNotifier.setThemeMode(ThemeMode.system);
-                    } else if (v == 'sort_title') {
-                      notifier.setSortOrder(ItemSortOrder.title);
-                    } else if (v == 'sort_zh_first') {
-                      notifier.setSortOrder(ItemSortOrder.chineseFirstChar);
-                    } else if (v == 'sort_updated') {
-                      notifier.setSortOrder(ItemSortOrder.updatedAt);
-                    } else if (v == 'sort_created') {
-                      notifier.setSortOrder(ItemSortOrder.createdAt);
+                  constraints: const BoxConstraints(minWidth: 230),
+                  onSelected: (action) {
+                    switch (action) {
+                      case _DesktopViewMenuAction.showItemCount:
+                        settingsNotifier.setShowItemCount(!showItemCount);
+                      case _DesktopViewMenuAction.hideSensitive:
+                        settingsNotifier.setHideSensitive(!hideSensitive);
+                      case _DesktopViewMenuAction.showCategories:
+                        settingsNotifier
+                            .setShowSidebarCategories(!showCategories);
+                      case _DesktopViewMenuAction.showTags:
+                        settingsNotifier.setShowSidebarTags(!showTags);
+                      case _DesktopViewMenuAction.showAudit:
+                        settingsNotifier.setShowSidebarAudit(!showAudit);
+                      case _DesktopViewMenuAction.showOldPasswords:
+                        settingsNotifier.setShowOldPasswords(!showOldPasswords);
+                      case _DesktopViewMenuAction.showOthers:
+                        settingsNotifier.setShowSidebarOthers(!showOthers);
+                      case _DesktopViewMenuAction.previousGroup:
+                        _stepSidebarGroup(-1);
+                      case _DesktopViewMenuAction.nextGroup:
+                        _stepSidebarGroup(1);
                     }
                   },
                   items: [
-                    PopupMenuItem(
-                      value: 'light',
-                      child: Text(l10n.menuViewLight),
+                    _buildCheckMenuItem(
+                      context,
+                      value: _DesktopViewMenuAction.showItemCount,
+                      label: l10n.menuViewShowItemCount,
+                      checked: showItemCount,
                     ),
-                    PopupMenuItem(
-                      value: 'dark',
-                      child: Text(l10n.menuViewDark),
+                    _buildCheckMenuItem(
+                      context,
+                      value: _DesktopViewMenuAction.hideSensitive,
+                      label: l10n.menuViewHideSensitive,
+                      checked: hideSensitive,
                     ),
-                    PopupMenuItem(
-                      value: 'system',
-                      child: Text(l10n.menuViewSystemTheme),
+                    const PopupMenuDivider(height: 12),
+                    _buildCheckMenuItem(
+                      context,
+                      value: _DesktopViewMenuAction.showCategories,
+                      label: l10n.menuViewCategories,
+                      checked: showCategories,
                     ),
-                    const PopupMenuDivider(),
-                    PopupMenuItem(
-                      value: 'sort_title',
-                      child: Text(l10n.menuViewSortTitle),
+                    _buildCheckMenuItem(
+                      context,
+                      value: _DesktopViewMenuAction.showTags,
+                      label: l10n.menuViewTags,
+                      checked: showTags,
                     ),
-                    PopupMenuItem(
-                      value: 'sort_zh_first',
-                      child: Text(l10n.menuViewSortChinese),
+                    _buildCheckMenuItem(
+                      context,
+                      value: _DesktopViewMenuAction.showAudit,
+                      label: l10n.menuViewAuditInSidebar,
+                      checked: showAudit,
                     ),
-                    PopupMenuItem(
-                      value: 'sort_updated',
-                      child: Text(l10n.menuViewSortUpdated),
+                    _buildCheckMenuItem(
+                      context,
+                      value: _DesktopViewMenuAction.showOldPasswords,
+                      label: l10n.menuViewShowOldPasswords,
+                      checked: showOldPasswords,
                     ),
-                    PopupMenuItem(
-                      value: 'sort_created',
-                      child: Text(l10n.menuViewSortCreated),
+                    _buildCheckMenuItem(
+                      context,
+                      value: _DesktopViewMenuAction.showOthers,
+                      label: l10n.menuViewOthers,
+                      checked: showOthers,
+                    ),
+                    const PopupMenuDivider(height: 12),
+                    _buildShortcutMenuItem(
+                      context,
+                      value: _DesktopViewMenuAction.previousGroup,
+                      label: l10n.menuViewPrevGroup,
+                      shortcut: 'Ctrl+up',
+                    ),
+                    _buildShortcutMenuItem(
+                      context,
+                      value: _DesktopViewMenuAction.nextGroup,
+                      label: l10n.menuViewNextGroup,
+                      shortcut: 'Ctrl+down',
                     ),
                   ],
                 ),
@@ -1087,11 +1252,24 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 _TopMenuButton<String>(
                   label: l10n.menuHelp,
                   onSelected: (v) {
-                    if (v == 'about') {
+                    if (v == 'diagnostics') {
+                      showDiagnosticLogViewerDialog(context, ref);
+                    } else if (v == 'feedback') {
+                      showGitHubFeedbackDialog(context, ref);
+                    } else if (v == 'about') {
                       _showAboutDialog();
                     }
                   },
                   items: [
+                    PopupMenuItem(
+                      value: 'diagnostics',
+                      child: Text(l10n.menuHelpDiagnostics),
+                    ),
+                    PopupMenuItem(
+                      value: 'feedback',
+                      child: Text(l10n.menuHelpFeedback),
+                    ),
+                    const PopupMenuDivider(height: 12),
                     PopupMenuItem(
                       value: 'about',
                       child: Text(l10n.menuHelpAbout),
@@ -1103,6 +1281,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                   style: FilledButton.styleFrom(
                     backgroundColor: AppTheme.brandBlue,
                     foregroundColor: Colors.white,
+                    textStyle: _kTopBarTextStyle,
                     padding: const EdgeInsets.symmetric(
                       horizontal: 16,
                       vertical: 10,
@@ -1128,6 +1307,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 const SizedBox(width: 10),
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
+                    textStyle: _kTopBarTextStyle,
                     padding: const EdgeInsets.symmetric(
                       horizontal: 14,
                       vertical: 10,
@@ -1195,6 +1375,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 SizedBox(
                   width: 300,
                   child: ItemListPane(
+                    keyboardNavigationEnabled: _desktopEditorDraft == null,
                     onItemTap: (item) {
                       notifier.selectItem(item.id);
                       setState(() {
@@ -1404,7 +1585,7 @@ class _TopMenuButton<T> extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         child: Text(
           label,
-          style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
+          style: _kTopBarTextStyle,
         ),
       ),
     );

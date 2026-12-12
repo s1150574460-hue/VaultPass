@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/diagnostics/app_diagnostics.dart';
+import '../../core/models/item_preset_templates.dart';
 import '../../core/models/login_templates.dart';
 import '../../core/models/vault_models.dart';
 import '../../core/storage/attachment_store.dart';
@@ -24,6 +25,7 @@ class ItemEditorScreen extends ConsumerStatefulWidget {
     this.existingItem,
     this.initialCategory = ItemCategory.login,
     this.loginTemplate,
+    this.presetTemplate,
     this.initialTitle,
     this.initialUsername,
     this.initialPassword,
@@ -47,6 +49,7 @@ class ItemEditorScreen extends ConsumerStatefulWidget {
   final VaultItem? existingItem;
   final ItemCategory initialCategory;
   final LoginTemplate? loginTemplate;
+  final ItemPresetTemplate? presetTemplate;
   final String? initialTitle;
   final String? initialUsername;
   final String? initialPassword;
@@ -102,11 +105,16 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
     super.initState();
     final existing = widget.existingItem;
     final template = widget.loginTemplate;
+    final preset = widget.presetTemplate;
     final notifier = ref.read(vaultSessionProvider.notifier);
     _category = existing?.category ?? widget.initialCategory;
-    _iconName = existing?.iconName ?? template?.id;
+    _iconName = existing?.iconName ?? template?.id ?? preset?.id;
     _titleCtrl = TextEditingController(
-      text: existing?.title ?? template?.name ?? widget.initialTitle ?? '',
+      text: existing?.title ??
+          template?.name ??
+          widget.initialTitle ??
+          preset?.name ??
+          '',
     );
     _tagsCtrl = TextEditingController(
       text: existing?.tags.join(', ') ?? '',
@@ -122,7 +130,9 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
     _attachments = List<VaultAttachment>.from(existing?.attachments ?? const []);
 
     final baseFields = List<ItemField>.from(
-      existing?.fields ?? ItemTemplates.defaultFieldsFor(_category),
+      existing?.fields ??
+          preset?.fields ??
+          ItemTemplates.defaultFieldsFor(_category),
     );
     if (existing != null &&
         _category == ItemCategory.login &&
@@ -588,6 +598,10 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
   Widget _buildLiveAvatar(LoginTemplate? activeTemplate, double size) {
     if (activeTemplate != null) {
       return LoginTemplateAvatar(template: activeTemplate, size: size);
+    }
+    final activePreset = ItemPresetTemplates.byId(_iconName);
+    if (activePreset != null) {
+      return PresetTemplateAvatar(template: activePreset, size: size);
     }
     if (_category == ItemCategory.login) {
       return Container(

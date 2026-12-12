@@ -921,6 +921,33 @@ class AppLocalizationsJa extends AppLocalizations {
   String get menuViewSortCreated => '作成日時順';
 
   @override
+  String get menuViewShowItemCount => 'アイテム数を表示';
+
+  @override
+  String get menuViewHideSensitive => '機密情報を隠す';
+
+  @override
+  String get menuViewCategories => 'カテゴリ';
+
+  @override
+  String get menuViewTags => 'タグ';
+
+  @override
+  String get menuViewAuditInSidebar => 'サイドバーに監査を表示';
+
+  @override
+  String get menuViewShowOldPasswords => '古いパスワードを表示';
+
+  @override
+  String get menuViewOthers => 'その他';
+
+  @override
+  String get menuViewPrevGroup => '前のグループ';
+
+  @override
+  String get menuViewNextGroup => '次のグループ';
+
+  @override
   String get menuItem => '項目';
 
   @override
@@ -2280,4 +2307,154 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get totpComputingPlaceholder => '計算中...';
+
+  @override
+  String get settingsGroupDiagnostics => '診断とフィードバック';
+
+  @override
+  String get settingsDiagnosticLoggingTitle => 'ローカル診断ログを有効にする';
+
+  @override
+  String get settingsDiagnosticLoggingSubtitle =>
+      '実行時エラーと診断イベントをマスク済みログファイルに記録します（パスワード・鍵・URL は含まれません）';
+
+  @override
+  String get settingsViewDiagnosticsTitle => '診断ログの表示とエクスポート';
+
+  @override
+  String get settingsViewDiagnosticsSubtitle => 'マスク済み実行ログの確認、ファイル出力、または履歴の消去';
+
+  @override
+  String get settingsGithubFeedbackTitle => 'GitHub にワンクリックでフィードバック';
+
+  @override
+  String get settingsGithubFeedbackSubtitle =>
+      'マスク済みログと環境情報を自動添付して GitHub Issue ページを開きます';
+
+  @override
+  String get menuHelpDiagnostics => '診断ログを表示';
+
+  @override
+  String get menuHelpFeedback => 'GitHub フィードバックを送信...';
+
+  @override
+  String get diagLogViewerTitle => '診断ログ';
+
+  @override
+  String get diagLogStatusEnabled => 'ログ記録有効';
+
+  @override
+  String get diagLogStatusDisabled => 'ログ記録無効（メモリのみ）';
+
+  @override
+  String diagLogStatsSummary(int count, String size) {
+    return '$count 件 · $size';
+  }
+
+  @override
+  String get diagLogEmptyHint => '診断ログはまだありません。調査する場合は診断ログを有効にして問題を再現してください。';
+
+  @override
+  String get diagCopyLogs => 'ログをコピー';
+
+  @override
+  String get diagLogsCopiedToast => 'マスク済み診断ログをクリップボードにコピーしました';
+
+  @override
+  String get diagExportLogs => 'ログをエクスポート';
+
+  @override
+  String get diagExportLogsDialogTitle => '診断ログをエクスポート';
+
+  @override
+  String diagExportSuccessToast(String path) {
+    return '診断ログを $path にエクスポートしました';
+  }
+
+  @override
+  String diagExportFailedToast(String error) {
+    return '診断ログのエクスポートに失敗しました: $error';
+  }
+
+  @override
+  String get diagClearLogs => 'ログを消去';
+
+  @override
+  String get diagLogsClearedToast => '診断ログを消去しました';
+
+  @override
+  String get diagSubmitToGithub => 'GitHub に送信';
+
+  @override
+  String get feedbackGithubTitle => 'GitHub フィードバック送信';
+
+  @override
+  String get feedbackTypeBug => 'バグ報告';
+
+  @override
+  String get feedbackTypeFeature => '機能リクエスト';
+
+  @override
+  String get feedbackTitleLabel => 'タイトル（任意）';
+
+  @override
+  String get feedbackTitleHint => '問題や提案の概要を入力';
+
+  @override
+  String get feedbackDescLabel => '問題の詳細 / 再現手順';
+
+  @override
+  String get feedbackDescHint => '発生した現象や再現手順、ご要望を入力してください...';
+
+  @override
+  String get feedbackIncludeLogsTitle => '診断ログを自動インポート（マスク済み）';
+
+  @override
+  String get feedbackIncludeLogsSubtitle =>
+      'パスワード・鍵・TOTP・メール・URL・ユーザーパスを自動でマスクして添付します';
+
+  @override
+  String get feedbackImportLogFile => '外部ログファイルをインポート...';
+
+  @override
+  String get feedbackImportLogFileDialogTitle => 'インポートするログファイルを選択';
+
+  @override
+  String feedbackImportedFileChip(String name, int lines) {
+    return '$name をインポート済み（$lines 行）';
+  }
+
+  @override
+  String feedbackImportFailedToast(String error) {
+    return 'ログファイルの読み込みに失敗しました: $error';
+  }
+
+  @override
+  String get feedbackLoggingOffBanner =>
+      '診断ログが無効でキャッシュもありません。問題を再現する前に有効にすることをおすすめします。';
+
+  @override
+  String get feedbackEnableLoggingNow => '今すぐ有効化';
+
+  @override
+  String feedbackLogsLineCount(int lines) {
+    return 'マスク済みログ $lines 行が添付されます';
+  }
+
+  @override
+  String get feedbackNoLogsWillAttach => 'ログがないため環境情報のみが添付されます';
+
+  @override
+  String get feedbackOpenGithubBtn => 'ログを取り込んで GitHub を開く';
+
+  @override
+  String get feedbackOpenedToast => 'GitHub フィードバックページを開き、全文をクリップボードにコピーしました';
+
+  @override
+  String get feedbackOpenedTruncatedToast =>
+      'GitHub フィードバックページを開きました（URL 長制限のため一部省略。全文はクリップボードにコピー済みです）';
+
+  @override
+  String get feedbackLaunchFailedToast =>
+      'ブラウザを開けませんでした。全文をクリップボードにコピーしたため GitHub Issues に貼り付けて送信してください';
 }

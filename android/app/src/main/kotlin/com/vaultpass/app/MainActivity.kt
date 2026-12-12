@@ -365,6 +365,25 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                 }
 
+                "launchExternalUrl" -> {
+                    val rawUrl = call.argument<String>("url")?.trim() ?: ""
+                    val isHttp = rawUrl.startsWith("http://", ignoreCase = true) ||
+                        rawUrl.startsWith("https://", ignoreCase = true)
+                    if (!isHttp || rawUrl.length > 4096) {
+                        result.success(false)
+                        return@setMethodCallHandler
+                    }
+                    val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(rawUrl)).apply {
+                        addCategory(Intent.CATEGORY_BROWSABLE)
+                    }
+                    try {
+                        startActivity(viewIntent)
+                        result.success(true)
+                    } catch (_: Exception) {
+                        result.success(false)
+                    }
+                }
+
                 else -> result.notImplemented()
             }
         }

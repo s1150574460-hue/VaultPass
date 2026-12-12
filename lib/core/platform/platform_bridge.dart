@@ -422,6 +422,15 @@ class PlatformBridge {
       );
       return ok ?? false;
     }
+    if (isAndroid || isIOS) {
+      final ok = await _invokeOrNull<bool>(
+        _channel,
+        'launchExternalUrl',
+        arguments: {'url': normalized},
+        tag: 'platform.url',
+      );
+      return ok ?? false;
+    }
     if (Platform.isMacOS) {
       try {
         await Process.start('open', [normalized], runInShell: false);

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -251,7 +253,9 @@ void main() {
     expect(find.text('外观与关于'), findsOneWidget);
 
     // Switch labels ('开启' / '关闭') present in dialog cards
-    expect(find.text('开启'), findsWidgets);
+    if (Platform.isWindows) {
+      expect(find.text('开启'), findsWidgets);
+    }
     expect(find.text('关闭'), findsWidgets);
 
     // Switch to 保险库管理

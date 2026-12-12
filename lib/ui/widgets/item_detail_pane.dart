@@ -47,7 +47,7 @@ class ItemDetailPane extends ConsumerStatefulWidget {
 }
 
 class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
-  final Set<String> _revealedFields = {};
+  final Map<String, bool> _fieldRevealOverrides = {};
   Timer? _totpTimer;
   String? _totpCode;
   String? _cachedTotpRaw;
@@ -60,8 +60,12 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
   @override
   void initState() {
     super.initState();
-    if (widget.revealPasswords) {
-      _applyExternalReveal(_findItem(ref.read(vaultSessionProvider)), true);
+    final hideSensitive = ref.read(settingsProvider).hideSensitive;
+    if (widget.revealPasswords != !hideSensitive) {
+      _applyExternalReveal(
+        _findItem(ref.read(vaultSessionProvider)),
+        widget.revealPasswords,
+      );
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _refreshTotp();
@@ -72,9 +76,13 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
   void didUpdateWidget(covariant ItemDetailPane oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.itemId != widget.itemId) {
-      _revealedFields.clear();
-      if (widget.revealPasswords) {
-        _applyExternalReveal(_findItem(ref.read(vaultSessionProvider)), true);
+      _fieldRevealOverrides.clear();
+      final hideSensitive = ref.read(settingsProvider).hideSensitive;
+      if (widget.revealPasswords != !hideSensitive) {
+        _applyExternalReveal(
+          _findItem(ref.read(vaultSessionProvider)),
+          widget.revealPasswords,
+        );
       }
       _totpCode = null;
       _cachedTotpRaw = null;
@@ -99,13 +107,14 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
     }
   }
 
+  bool _isFieldRevealed(ItemField field, bool hideSensitive) =>
+      !field.isSensitive ||
+      (_fieldRevealOverrides[field.id] ?? !hideSensitive);
+
   void _applyExternalReveal(VaultItem? item, bool reveal) {
     if (item == null) return;
-    final ids = _passwordFieldIds(item);
-    if (reveal) {
-      _revealedFields.addAll(ids);
-    } else {
-      _revealedFields.removeAll(ids);
+    for (final id in _passwordFieldIds(item)) {
+      _fieldRevealOverrides[id] = reveal;
     }
   }
 
@@ -628,6 +637,15 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
         _syncTotpTimer(false);
       }
     });
+    ref.listen<bool>(settingsProvider.select((s) => s.hideSensitive),
+        (prev, next) {
+      if (prev != next && _fieldRevealOverrides.isNotEmpty) {
+        setState(() => _fieldRevealOverrides.clear());
+      }
+    });
+    final hideSensitive = ref.watch(
+      settingsProvider.select((s) => s.hideSensitive),
+    );
 
     final item = ref.watch(
       vaultSessionProvider.select((s) => _findItem(s)),
@@ -690,6 +708,7 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
     }
 
     final body = ListView(
+      primary: false,
       padding: EdgeInsets.all(widget.embedded ? 22 : 16),
       children: [
         if (item.isArchived && !item.isDeleted) ...[
@@ -865,7 +884,7 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
             child: Column(
               children: visibleStandardFields.map((field) {
                 final fieldLabel = localizedFieldLabel(field, l10n);
-                final revealed = _revealedFields.contains(field.id);
+                final revealed = _isFieldRevealed(field, hideSensitive);
                 final displayValue = (field.isSensitive && !revealed)
                     ? '•' * field.value.length.clamp(6, 16)
                     : field.value;
@@ -904,17 +923,17 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
                               ),
                               onPressed: () {
                                 setState(() {
-                                  if (revealed) {
-                                    _revealedFields.remove(field.id);
-                                  } else {
-                                    _revealedFields.add(field.id);
-                                  }
+                                  _fieldRevealOverrides[field.id] = !revealed;
                                 });
                                 if (field.type == FieldType.password) {
                                   final pwdIds =
                                       _passwordFieldIds(item).toList();
                                   final allRevealed = pwdIds.isNotEmpty &&
-                                      pwdIds.every(_revealedFields.contains);
+                                      pwdIds.every(
+                                        (id) =>
+                                            _fieldRevealOverrides[id] ??
+                                            !hideSensitive,
+                                      );
                                   widget.onRevealPasswordsChanged
                                       ?.call(allRevealed);
                                 }

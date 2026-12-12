@@ -10,6 +10,7 @@ import 'package:uuid/uuid.dart';
 
 import '../core/crypto/vault_crypto.dart';
 import '../core/diagnostics/app_diagnostics.dart';
+import '../core/diagnostics/diagnostic_log_service.dart';
 import '../core/import_export/backup_service.dart';
 import '../core/ipc/browser_extension_registrar.dart';
 import '../core/ipc/browser_ipc_protocol.dart';
@@ -131,6 +132,14 @@ class AppSettingsState {
     this.enableGlobalAssistantHotkey = true,
     this.launchAtStartup = false,
     bool? requireMasterPasswordOnAppStart,
+    this.showItemCount = true,
+    this.hideSensitive = true,
+    this.showSidebarCategories = true,
+    this.showSidebarTags = true,
+    this.showSidebarAudit = true,
+    this.showOldPasswords = true,
+    this.showSidebarOthers = true,
+    this.diagnosticLoggingEnabled = false,
     this.loaded = false,
   })  : flagSecure = flagSecure ?? defaultFlagSecure,
         requireMasterPasswordOnAppStart =
@@ -150,6 +159,14 @@ class AppSettingsState {
   final bool enableGlobalAssistantHotkey;
   final bool launchAtStartup;
   final bool requireMasterPasswordOnAppStart;
+  final bool showItemCount;
+  final bool hideSensitive;
+  final bool showSidebarCategories;
+  final bool showSidebarTags;
+  final bool showSidebarAudit;
+  final bool showOldPasswords;
+  final bool showSidebarOthers;
+  final bool diagnosticLoggingEnabled;
   final bool loaded;
 
   AppSettingsState copyWith({
@@ -163,6 +180,14 @@ class AppSettingsState {
     bool? enableGlobalAssistantHotkey,
     bool? launchAtStartup,
     bool? requireMasterPasswordOnAppStart,
+    bool? showItemCount,
+    bool? hideSensitive,
+    bool? showSidebarCategories,
+    bool? showSidebarTags,
+    bool? showSidebarAudit,
+    bool? showOldPasswords,
+    bool? showSidebarOthers,
+    bool? diagnosticLoggingEnabled,
     bool? loaded,
   }) {
     return AppSettingsState(
@@ -180,6 +205,16 @@ class AppSettingsState {
       launchAtStartup: launchAtStartup ?? this.launchAtStartup,
       requireMasterPasswordOnAppStart: requireMasterPasswordOnAppStart ??
           this.requireMasterPasswordOnAppStart,
+      showItemCount: showItemCount ?? this.showItemCount,
+      hideSensitive: hideSensitive ?? this.hideSensitive,
+      showSidebarCategories:
+          showSidebarCategories ?? this.showSidebarCategories,
+      showSidebarTags: showSidebarTags ?? this.showSidebarTags,
+      showSidebarAudit: showSidebarAudit ?? this.showSidebarAudit,
+      showOldPasswords: showOldPasswords ?? this.showOldPasswords,
+      showSidebarOthers: showSidebarOthers ?? this.showSidebarOthers,
+      diagnosticLoggingEnabled:
+          diagnosticLoggingEnabled ?? this.diagnosticLoggingEnabled,
       loaded: loaded ?? this.loaded,
     );
   }
@@ -196,6 +231,14 @@ class SettingsNotifier extends Notifier<AppSettingsState> {
   static const _kAssistantHotkey = 'settings_enable_assistant_hotkey';
   static const _kLaunchAtStartup = 'settings_launch_at_startup';
   static const _kRequireMasterOnStart = 'settings_require_master_on_start';
+  static const _kViewShowItemCount = 'settings_view_show_item_count';
+  static const _kViewHideSensitive = 'settings_view_hide_sensitive';
+  static const _kViewSidebarCategories = 'settings_view_sidebar_categories';
+  static const _kViewSidebarTags = 'settings_view_sidebar_tags';
+  static const _kViewSidebarAudit = 'settings_view_sidebar_audit';
+  static const _kViewShowOldPasswords = 'settings_view_show_old_passwords';
+  static const _kViewSidebarOthers = 'settings_view_sidebar_others';
+  static const _kDiagnosticLogging = 'settings_diagnostic_logging_enabled';
 
   bool _disposed = false;
 
@@ -221,6 +264,16 @@ class SettingsNotifier extends Notifier<AppSettingsState> {
       var launchAtStartup = prefs.getBool(_kLaunchAtStartup) ?? false;
       final requireMasterOnStart = prefs.getBool(_kRequireMasterOnStart) ??
           AppSettingsState.defaultRequireMasterOnAppStart;
+      final showItemCount = prefs.getBool(_kViewShowItemCount) ?? true;
+      final hideSensitive = prefs.getBool(_kViewHideSensitive) ?? true;
+      final showSidebarCategories =
+          prefs.getBool(_kViewSidebarCategories) ?? true;
+      final showSidebarTags = prefs.getBool(_kViewSidebarTags) ?? true;
+      final showSidebarAudit = prefs.getBool(_kViewSidebarAudit) ?? true;
+      final showOldPasswords = prefs.getBool(_kViewShowOldPasswords) ?? true;
+      final showSidebarOthers = prefs.getBool(_kViewSidebarOthers) ?? true;
+      final diagnosticLoggingEnabled =
+          prefs.getBool(_kDiagnosticLogging) ?? false;
 
       if (PlatformBridge.isWindows) {
         final osStartup = await PlatformBridge.getWindowsLaunchAtStartup();
@@ -248,8 +301,17 @@ class SettingsNotifier extends Notifier<AppSettingsState> {
         enableGlobalAssistantHotkey: assistantHotkey,
         launchAtStartup: launchAtStartup,
         requireMasterPasswordOnAppStart: requireMasterOnStart,
+        showItemCount: showItemCount,
+        hideSensitive: hideSensitive,
+        showSidebarCategories: showSidebarCategories,
+        showSidebarTags: showSidebarTags,
+        showSidebarAudit: showSidebarAudit,
+        showOldPasswords: showOldPasswords,
+        showSidebarOthers: showSidebarOthers,
+        diagnosticLoggingEnabled: diagnosticLoggingEnabled,
         loaded: true,
       );
+      await DiagnosticLogService.instance.setEnabled(diagnosticLoggingEnabled);
       await PlatformBridge.setFlagSecure(flagSecure);
       if (PlatformBridge.isWindows) {
         await PlatformBridge.setWindowsTrayBehavior(minimizeToTray);
@@ -333,6 +395,55 @@ class SettingsNotifier extends Notifier<AppSettingsState> {
     state = state.copyWith(requireMasterPasswordOnAppStart: enabled);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kRequireMasterOnStart, enabled);
+  }
+
+  Future<void> setShowItemCount(bool enabled) async {
+    state = state.copyWith(showItemCount: enabled);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kViewShowItemCount, enabled);
+  }
+
+  Future<void> setHideSensitive(bool enabled) async {
+    state = state.copyWith(hideSensitive: enabled);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kViewHideSensitive, enabled);
+  }
+
+  Future<void> setShowSidebarCategories(bool enabled) async {
+    state = state.copyWith(showSidebarCategories: enabled);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kViewSidebarCategories, enabled);
+  }
+
+  Future<void> setShowSidebarTags(bool enabled) async {
+    state = state.copyWith(showSidebarTags: enabled);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kViewSidebarTags, enabled);
+  }
+
+  Future<void> setShowSidebarAudit(bool enabled) async {
+    state = state.copyWith(showSidebarAudit: enabled);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kViewSidebarAudit, enabled);
+  }
+
+  Future<void> setShowOldPasswords(bool enabled) async {
+    state = state.copyWith(showOldPasswords: enabled);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kViewShowOldPasswords, enabled);
+  }
+
+  Future<void> setShowSidebarOthers(bool enabled) async {
+    state = state.copyWith(showSidebarOthers: enabled);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kViewSidebarOthers, enabled);
+  }
+
+  Future<void> setDiagnosticLoggingEnabled(bool enabled) async {
+    state = state.copyWith(diagnosticLoggingEnabled: enabled);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kDiagnosticLogging, enabled);
+    await DiagnosticLogService.instance.setEnabled(enabled);
   }
 }
 

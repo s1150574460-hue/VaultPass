@@ -963,6 +963,33 @@ class AppLocalizationsEs extends AppLocalizations {
   String get menuViewSortCreated => 'Ordenar por creación';
 
   @override
+  String get menuViewShowItemCount => 'Mostrar recuento de elementos';
+
+  @override
+  String get menuViewHideSensitive => 'Ocultar datos confidenciales';
+
+  @override
+  String get menuViewCategories => 'Categorías';
+
+  @override
+  String get menuViewTags => 'Etiquetas';
+
+  @override
+  String get menuViewAuditInSidebar => 'Auditoría en la barra lateral';
+
+  @override
+  String get menuViewShowOldPasswords => 'Mostrar contraseñas antiguas';
+
+  @override
+  String get menuViewOthers => 'Otros';
+
+  @override
+  String get menuViewPrevGroup => 'Grupo anterior';
+
+  @override
+  String get menuViewNextGroup => 'Siguiente grupo';
+
+  @override
   String get menuItem => 'Elemento';
 
   @override
@@ -2349,4 +2376,164 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get totpComputingPlaceholder => 'Generando...';
+
+  @override
+  String get settingsGroupDiagnostics => 'Diagnóstico y comentarios';
+
+  @override
+  String get settingsDiagnosticLoggingTitle =>
+      'Habilitar registro de diagnóstico local';
+
+  @override
+  String get settingsDiagnosticLoggingSubtitle =>
+      'Guarda errores y eventos de diagnóstico en archivos censurados (sin contraseñas, claves ni URLs)';
+
+  @override
+  String get settingsViewDiagnosticsTitle =>
+      'Ver y exportar registros de diagnóstico';
+
+  @override
+  String get settingsViewDiagnosticsSubtitle =>
+      'Revisa los registros censurados, expórtalos o limpia el historial';
+
+  @override
+  String get settingsGithubFeedbackTitle => 'Enviar comentarios a GitHub';
+
+  @override
+  String get settingsGithubFeedbackSubtitle =>
+      'Adjunta automáticamente registros censurados e info del entorno en GitHub Issues';
+
+  @override
+  String get menuHelpDiagnostics => 'Ver registros de diagnóstico';
+
+  @override
+  String get menuHelpFeedback => 'Enviar comentarios a GitHub...';
+
+  @override
+  String get diagLogViewerTitle => 'Registros de diagnóstico';
+
+  @override
+  String get diagLogStatusEnabled => 'Registro activado';
+
+  @override
+  String get diagLogStatusDisabled => 'Registro desactivado (solo memoria)';
+
+  @override
+  String diagLogStatsSummary(int count, String size) {
+    return '$count entradas · $size';
+  }
+
+  @override
+  String get diagLogEmptyHint =>
+      'Aún no hay registros de diagnóstico. Activa el registro local y reproduce el problema para investigarlo.';
+
+  @override
+  String get diagCopyLogs => 'Copiar registros';
+
+  @override
+  String get diagLogsCopiedToast =>
+      'Registros de diagnóstico censurados copiados al portapapeles';
+
+  @override
+  String get diagExportLogs => 'Exportar registros';
+
+  @override
+  String get diagExportLogsDialogTitle => 'Exportar registros de diagnóstico';
+
+  @override
+  String diagExportSuccessToast(String path) {
+    return 'Registros exportados a $path';
+  }
+
+  @override
+  String diagExportFailedToast(String error) {
+    return 'Error al exportar registros: $error';
+  }
+
+  @override
+  String get diagClearLogs => 'Limpiar registros';
+
+  @override
+  String get diagLogsClearedToast => 'Registros de diagnóstico limpiados';
+
+  @override
+  String get diagSubmitToGithub => 'Enviar a GitHub';
+
+  @override
+  String get feedbackGithubTitle => 'Enviar comentarios a GitHub';
+
+  @override
+  String get feedbackTypeBug => 'Reporte de error';
+
+  @override
+  String get feedbackTypeFeature => 'Sugerencia';
+
+  @override
+  String get feedbackTitleLabel => 'Título (opcional)';
+
+  @override
+  String get feedbackTitleHint => 'Resumen breve del problema o sugerencia';
+
+  @override
+  String get feedbackDescLabel => 'Descripción / Pasos para reproducir';
+
+  @override
+  String get feedbackDescHint =>
+      'Describe lo sucedido, los pasos para reproducirlo o tu sugerencia...';
+
+  @override
+  String get feedbackIncludeLogsTitle =>
+      'Importar registros automáticamente (censurados)';
+
+  @override
+  String get feedbackIncludeLogsSubtitle =>
+      'Oculta contraseñas, claves, TOTP, correos, URLs y rutas de usuario antes de adjuntar';
+
+  @override
+  String get feedbackImportLogFile => 'Importar archivo de registro externo...';
+
+  @override
+  String get feedbackImportLogFileDialogTitle =>
+      'Selecciona un archivo de registro';
+
+  @override
+  String feedbackImportedFileChip(String name, int lines) {
+    return 'Importado $name ($lines líneas)';
+  }
+
+  @override
+  String feedbackImportFailedToast(String error) {
+    return 'Error al leer el archivo de registro: $error';
+  }
+
+  @override
+  String get feedbackLoggingOffBanner =>
+      'El registro local está desactivado y no hay registros en memoria. Actívalo antes de reproducir el problema.';
+
+  @override
+  String get feedbackEnableLoggingNow => 'Activar ahora';
+
+  @override
+  String feedbackLogsLineCount(int lines) {
+    return 'Se adjuntarán $lines líneas de registro censuradas';
+  }
+
+  @override
+  String get feedbackNoLogsWillAttach =>
+      'No hay registros disponibles; solo se adjuntará información del entorno';
+
+  @override
+  String get feedbackOpenGithubBtn => 'Importar y abrir GitHub';
+
+  @override
+  String get feedbackOpenedToast =>
+      'Se abrió la página de GitHub y se copió el informe completo al portapapeles';
+
+  @override
+  String get feedbackOpenedTruncatedToast =>
+      'Se abrió GitHub (registros truncados en la URL; el informe completo se copió al portapapeles)';
+
+  @override
+  String get feedbackLaunchFailedToast =>
+      'No se pudo abrir el navegador. El informe completo se copió al portapapeles para pegarlo en GitHub Issues';
 }

@@ -45,6 +45,7 @@ class AppDiagnostics {
 
   static int _maxEntries = defaultMaxEntries;
   static final ListQueue<DiagnosticEntry> _buffer = ListQueue<DiagnosticEntry>();
+  static void Function(DiagnosticEntry entry)? _entryListener;
 
   static final RegExp _otpUriRegex = RegExp(
     r'''otpauth://[^\s"']+''',
@@ -59,19 +60,53 @@ class AppDiagnostics {
     caseSensitive: false,
   );
   static final RegExp _secretKvRegex = RegExp(
-    r'''(?:password|passwd|pwd|secret|token|dek|kek|pin|passphrase)\s*[:=]\s*[^\s,;}"']+''',
+    r'''["']?(?:password|passwd|pwd|secret|token|dek|kek|pin|passphrase|authorization|cookie|private_key|seed_phrase)["']?\s*[:=]\s*["']?[^\s,;}"']+["']?''',
     caseSensitive: false,
   );
+  static final RegExp _emailRegex = RegExp(
+    r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}',
+  );
+  static final RegExp _windowsUserPathRegex = RegExp(
+    r'([A-Za-z]:[\\/]+Users[\\/]+)[^\\/\s"\x27]+',
+    caseSensitive: false,
+  );
+  static final RegExp _macosUserPathRegex = RegExp(r'(/Users/)[^/\s]+');
+  static final RegExp _linuxUserPathRegex = RegExp(r'(/home/)[^/\s]+');
   static final RegExp _longTokenRegex = RegExp(r'[A-Za-z0-9+/=_-]{32,}');
 
-  /// Redacts sensitive material and caps the string at [maxDetailLength] chars.
-  static String sanitize(String input) {
+  static void setEntryListener(
+    void Function(DiagnosticEntry entry)? listener,
+  ) {
+    _entryListener = listener;
+  }
+
+  /// Redacts sensitive material from a single log string without truncating it.
+  static String redactSecrets(String input) {
     var out = input.replaceAll(RegExp(r'[\r\n]+'), ' ');
     out = out.replaceAll(_otpUriRegex, '[REDACTED_OTP]');
     out = out.replaceAll(_httpUrlRegex, '[REDACTED_URL]');
     out = out.replaceAll(_authHeaderRegex, '[REDACTED_AUTH]');
     out = out.replaceAll(_secretKvRegex, '[REDACTED_SECRET]');
+    out = out.replaceAll(_emailRegex, '[REDACTED_EMAIL]');
+    out = out.replaceAllMapped(
+      _windowsUserPathRegex,
+      (m) => '${m.group(1)}[REDACTED_USER]',
+    );
+    out = out.replaceAllMapped(
+      _macosUserPathRegex,
+      (m) => '${m.group(1)}[REDACTED_USER]',
+    );
+    out = out.replaceAllMapped(
+      _linuxUserPathRegex,
+      (m) => '${m.group(1)}[REDACTED_USER]',
+    );
     out = out.replaceAll(_longTokenRegex, '[REDACTED_TOKEN]');
+    return out;
+  }
+
+  /// Redacts sensitive material and caps the string at [maxDetailLength] chars.
+  static String sanitize(String input) {
+    final out = redactSecrets(input);
     if (out.length > maxDetailLength) {
       return '${out.substring(0, maxDetailLength - 3)}...';
     }
@@ -92,16 +127,23 @@ class AppDiagnostics {
     while (_buffer.length >= _maxEntries) {
       _buffer.removeFirst();
     }
-    _buffer.addLast(
-      DiagnosticEntry(
-        timestamp: DateTime.now().toUtc(),
-        level: level,
-        tag: safeTag,
-        message: safeMessage,
-        errorType: errorType,
-        errorDetail: errorDetail,
-      ),
+    final entry = DiagnosticEntry(
+      timestamp: DateTime.now().toUtc(),
+      level: level,
+      tag: safeTag,
+      message: safeMessage,
+      errorType: errorType,
+      errorDetail: errorDetail,
     );
+    _buffer.addLast(entry);
+    final listener = _entryListener;
+    if (listener != null) {
+      try {
+        listener(entry);
+      } catch (_) {
+        // Never allow log persistence failures to recurse into diagnostics.
+      }
+    }
   }
 
   static List<DiagnosticEntry> get entries =>
@@ -136,6 +178,7 @@ class AppDiagnostics {
 
   static void resetForTesting() {
     _maxEntries = defaultMaxEntries;
+    _entryListener = null;
     _buffer.clear();
   }
 }

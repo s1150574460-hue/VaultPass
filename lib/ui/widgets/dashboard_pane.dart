@@ -95,6 +95,9 @@ class DashboardPane extends ConsumerWidget {
         ),
       ),
     );
+    final showOldPasswords = ref.watch(
+      settingsProvider.select((s) => s.showOldPasswords),
+    );
     final notifier = ref.read(vaultSessionProvider.notifier);
     final scoreColor = _scoreColor(report.healthScore);
     final scoreRating = _scoreLabel(l10n, report.healthScore);
@@ -226,18 +229,19 @@ class DashboardPane extends ConsumerWidget {
               ),
               onTap: () => onSelectAuditFilter(AuditFilterType.missing2fa),
             ),
-            _MetricCard(
-              count: report.oldItems.length,
-              countColor: const Color(0xFF0284C7),
-              label: AuditFilterType.old.localizedLabel(l10n),
-              suffix: l10n.dashboardCardSuffix,
-              onInfo: () => _showMetricInfo(
-                context,
-                l10n.dashboardOldDialogTitle,
-                AuditFilterType.old.localizedDescription(l10n),
+            if (showOldPasswords)
+              _MetricCard(
+                count: report.oldItems.length,
+                countColor: const Color(0xFF0284C7),
+                label: AuditFilterType.old.localizedLabel(l10n),
+                suffix: l10n.dashboardCardSuffix,
+                onInfo: () => _showMetricInfo(
+                  context,
+                  l10n.dashboardOldDialogTitle,
+                  AuditFilterType.old.localizedDescription(l10n),
+                ),
+                onTap: () => onSelectAuditFilter(AuditFilterType.old),
               ),
-              onTap: () => onSelectAuditFilter(AuditFilterType.old),
-            ),
             _MetricCard(
               count: report.expiringCards.length,
               countColor: const Color(0xFF7C3AED),
@@ -265,6 +269,7 @@ class DashboardPane extends ConsumerWidget {
           ];
 
           return ListView(
+            primary: false,
             padding: EdgeInsets.fromLTRB(
               horizontalPad,
               20,

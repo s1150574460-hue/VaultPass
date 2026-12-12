@@ -28,19 +28,50 @@ class ItemListPane extends ConsumerStatefulWidget {
     required this.onItemTap,
     this.onClearFilter,
     this.highlightSelection = true,
+    this.keyboardNavigationEnabled = true,
     this.bottomPadding = 16,
   });
 
   final ValueChanged<VaultItem> onItemTap;
   final VoidCallback? onClearFilter;
   final bool highlightSelection;
+  final bool keyboardNavigationEnabled;
   final double bottomPadding;
+
+  /// Maps an alphanumeric [LogicalKeyboardKey] to uppercase `'A'..'Z'` or `'0'..'9'`
+  /// for direct list jump, or `null` for non-jump keys (including Shift+digit symbols).
+  static String? jumpCharForKey(
+    LogicalKeyboardKey key, {
+    required bool shiftPressed,
+  }) {
+    final id = key.keyId;
+    if (id >= LogicalKeyboardKey.keyA.keyId &&
+        id <= LogicalKeyboardKey.keyZ.keyId) {
+      return String.fromCharCode(0x41 + (id - LogicalKeyboardKey.keyA.keyId));
+    }
+    if (!shiftPressed &&
+        id >= LogicalKeyboardKey.digit0.keyId &&
+        id <= LogicalKeyboardKey.digit9.keyId) {
+      return String.fromCharCode(0x30 + (id - LogicalKeyboardKey.digit0.keyId));
+    }
+    if (!shiftPressed &&
+        id >= LogicalKeyboardKey.numpad0.keyId &&
+        id <= LogicalKeyboardKey.numpad9.keyId) {
+      return String.fromCharCode(
+        0x30 + (id - LogicalKeyboardKey.numpad0.keyId),
+      );
+    }
+    return null;
+  }
 
   @override
   ConsumerState<ItemListPane> createState() => _ItemListPaneState();
 }
 
 class _ItemListPaneState extends ConsumerState<ItemListPane> {
+  static const double _kHeaderRowHeight = 30.0;
+  static const double _kItemRowHeight = 58.0;
+
   late final TextEditingController _searchCtrl;
   final FocusNode _searchFocus = FocusNode();
   final ScrollController _scrollCtrl = ScrollController();
@@ -67,18 +98,8 @@ class _ItemListPaneState extends ConsumerState<ItemListPane> {
   }
 
   bool _onHardwareKey(KeyEvent event) {
+    if (!widget.keyboardNavigationEnabled) return false;
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) return false;
-    final key = event.logicalKey;
-    if (key != LogicalKeyboardKey.arrowDown &&
-        key != LogicalKeyboardKey.arrowUp) {
-      return false;
-    }
-    if (HardwareKeyboard.instance.isControlPressed ||
-        HardwareKeyboard.instance.isAltPressed ||
-        HardwareKeyboard.instance.isMetaPressed ||
-        HardwareKeyboard.instance.isShiftPressed) {
-      return false;
-    }
     if (!(ModalRoute.of(context)?.isCurrent ?? false)) return false;
 
     final session = ref.read(vaultSessionProvider);
@@ -86,27 +107,126 @@ class _ItemListPaneState extends ConsumerState<ItemListPane> {
       return false;
     }
 
-    // Do not hijack arrow keys if the user is typing in another input (e.g., detail/editor).
-    final primaryWidget = FocusManager.instance.primaryFocus?.context?.widget;
-    if (!_searchFocus.hasFocus && primaryWidget is EditableText) {
-      return false;
+    final key = event.logicalKey;
+    final kb = HardwareKeyboard.instance;
+    final ctrl = kb.isControlPressed;
+    final alt = kb.isAltPressed;
+    final meta = kb.isMetaPressed;
+    final shift = kb.isShiftPressed;
+
+    if (event is KeyDownEvent &&
+        key == LogicalKeyboardKey.escape &&
+        _searchFocus.hasFocus) {
+      _searchFocus.unfocus();
+      return true;
     }
+
+    final primaryCtx = FocusManager.instance.primaryFocus?.context;
+    final primaryIsEditable = primaryCtx != null &&
+        (primaryCtx.widget is EditableText ||
+            primaryCtx.findAncestorStateOfType<EditableTextState>() != null);
+
+    if (key == LogicalKeyboardKey.arrowDown ||
+        key == LogicalKeyboardKey.arrowUp) {
+      if (ctrl || alt || meta || shift) return false;
+      // Do not hijack arrow keys if the user is typing in another input (e.g., detail/editor).
+      if (!_searchFocus.hasFocus && primaryIsEditable) {
+        return false;
+      }
+
+      final items = session.filteredItems;
+      if (items.isEmpty) return false;
+
+      final delta = key == LogicalKeyboardKey.arrowDown ? 1 : -1;
+      final curIdx = items.indexWhere((i) => i.id == session.selectedItemId);
+      final int nextIdx;
+      if (curIdx < 0) {
+        nextIdx = delta > 0 ? 0 : items.length - 1;
+      } else {
+        nextIdx = (curIdx + delta).clamp(0, items.length - 1);
+      }
+      final nextItem = items[nextIdx];
+      widget.onItemTap(nextItem);
+      _ensureItemVisible(items, session.sortOrder, nextItem.id);
+      return true;
+    }
+
+    if (event is! KeyDownEvent) return false;
+    if (ctrl || alt || meta) return false;
+    if (_searchFocus.hasFocus || primaryIsEditable) return false;
+
+    final targetChar = ItemListPane.jumpCharForKey(key, shiftPressed: shift);
+    if (targetChar == null) return false;
 
     final items = session.filteredItems;
     if (items.isEmpty) return false;
 
-    final delta = key == LogicalKeyboardKey.arrowDown ? 1 : -1;
-    final curIdx = items.indexWhere((i) => i.id == session.selectedItemId);
-    final int nextIdx;
-    if (curIdx < 0) {
-      nextIdx = delta > 0 ? 0 : items.length - 1;
-    } else {
-      nextIdx = (curIdx + delta).clamp(0, items.length - 1);
+    final matchingIndices = <int>[];
+    for (var i = 0; i < items.length; i++) {
+      final headerChar = ChineseSort.groupHeaderForTitle(
+        items[i].title,
+        byChineseFirstChar: false,
+      );
+      if (headerChar == targetChar) {
+        matchingIndices.add(i);
+      }
     }
-    final nextItem = items[nextIdx];
-    widget.onItemTap(nextItem);
-    _ensureItemVisible(items, session.sortOrder, nextItem.id);
+    if (matchingIndices.isEmpty) return false;
+
+    final curIdx = items.indexWhere((i) => i.id == session.selectedItemId);
+    final matchPos = matchingIndices.indexOf(curIdx);
+    final targetIdx = matchPos < 0
+        ? matchingIndices.first
+        : matchingIndices[(matchPos + 1) % matchingIndices.length];
+    final targetItem = items[targetIdx];
+    widget.onItemTap(targetItem);
+    _scrollToJumpTarget(
+      items,
+      session.sortOrder,
+      targetItem.id,
+      alignSectionHeaderTop: matchPos < 0 || targetIdx == matchingIndices.first,
+    );
     return true;
+  }
+
+  void _scrollToJumpTarget(
+    List<VaultItem> items,
+    ItemSortOrder sortOrder,
+    String itemId, {
+    required bool alignSectionHeaderTop,
+  }) {
+    if (!_scrollCtrl.hasClients) return;
+    final rows = _getRows(items, sortOrder);
+    var offset = 0.0;
+    double? currentHeaderOffset;
+    for (final entry in rows) {
+      if (entry is _HeaderRow) {
+        currentHeaderOffset = offset;
+        offset += _kHeaderRowHeight;
+      } else if (entry is _ItemRow) {
+        if (entry.item.id == itemId) {
+          final pos = _scrollCtrl.position;
+          if (alignSectionHeaderTop) {
+            final topTarget = currentHeaderOffset ?? offset;
+            _scrollCtrl.jumpTo(topTarget.clamp(0.0, pos.maxScrollExtent));
+          } else {
+            final viewport = pos.viewportDimension;
+            final cur = _scrollCtrl.offset;
+            double? target;
+            if (offset < cur) {
+              target = offset;
+            } else if (offset + _kItemRowHeight > cur + viewport) {
+              target = offset + _kItemRowHeight - viewport;
+            }
+            if (target != null) {
+              _scrollCtrl.jumpTo(target.clamp(0.0, pos.maxScrollExtent));
+            }
+          }
+          return;
+        }
+        offset += _kItemRowHeight;
+      }
+    }
   }
 
   void _ensureItemVisible(
@@ -117,11 +237,9 @@ class _ItemListPaneState extends ConsumerState<ItemListPane> {
     if (!_scrollCtrl.hasClients) return;
     final rows = _getRows(items, sortOrder);
     var offset = 0.0;
-    const headerHeight = 30.0;
-    const itemHeight = 58.0;
     for (final entry in rows) {
       if (entry is _HeaderRow) {
-        offset += headerHeight;
+        offset += _kHeaderRowHeight;
       } else if (entry is _ItemRow) {
         if (entry.item.id == itemId) {
           final pos = _scrollCtrl.position;
@@ -130,15 +248,15 @@ class _ItemListPaneState extends ConsumerState<ItemListPane> {
           double? target;
           if (offset < cur) {
             target = offset;
-          } else if (offset + itemHeight > cur + viewport) {
-            target = offset + itemHeight - viewport;
+          } else if (offset + _kItemRowHeight > cur + viewport) {
+            target = offset + _kItemRowHeight - viewport;
           }
           if (target != null) {
             _scrollCtrl.jumpTo(target.clamp(0.0, pos.maxScrollExtent));
           }
           return;
         }
-        offset += itemHeight;
+        offset += _kItemRowHeight;
       }
     }
   }
@@ -312,50 +430,60 @@ class _ItemListPaneState extends ConsumerState<ItemListPane> {
             padding: const EdgeInsets.fromLTRB(14, 2, 10, 6),
             child: Row(
               children: [
-                Flexible(
-                  child: PopupMenuButton<ItemSortOrder>(
-                    tooltip: l10n.listSortTooltip,
-                    initialValue: session.sortOrder,
-                    onSelected: notifier.setSortOrder,
-                    itemBuilder: (_) => ItemSortOrder.values
-                        .map(
-                          (order) => PopupMenuItem(
-                            value: order,
-                            child: Text(order.localizedLabel(l10n)),
-                          ),
-                        )
-                        .toList(),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          l10n.listSortPrefix,
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .onSurfaceVariant,
-                              ),
-                        ),
-                        Flexible(
-                          child: Text(
-                            session.sortOrder.localizedLabel(l10n),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: PopupMenuButton<ItemSortOrder>(
+                      tooltip: l10n.listSortTooltip,
+                      initialValue: session.sortOrder,
+                      onSelected: notifier.setSortOrder,
+                      itemBuilder: (_) => ItemSortOrder.values
+                          .map(
+                            (order) => PopupMenuItem(
+                              value: order,
+                              child: Text(order.localizedLabel(l10n)),
+                            ),
+                          )
+                          .toList(),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            l10n.listSortPrefix,
                             style:
                                 Theme.of(context).textTheme.bodySmall?.copyWith(
-                                      fontWeight: FontWeight.w600,
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onSurfaceVariant,
                                     ),
                           ),
-                        ),
-                        const SizedBox(width: 2),
-                        const Icon(Icons.keyboard_arrow_down_rounded, size: 16),
-                      ],
+                          Flexible(
+                            child: Text(
+                              session.sortOrder.localizedLabel(l10n),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodySmall
+                                  ?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                            ),
+                          ),
+                          const SizedBox(width: 2),
+                          const Icon(
+                            Icons.keyboard_arrow_down_rounded,
+                            size: 16,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
-                const Spacer(),
-                if (session.filter.kind != BrowseFilterKind.all)
-                  Flexible(
+                if (session.filter.kind != BrowseFilterKind.all) ...[
+                  const SizedBox(width: 8),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 132),
                     child: InkWell(
                       borderRadius: BorderRadius.circular(12),
                       onTap: () {
@@ -394,6 +522,7 @@ class _ItemListPaneState extends ConsumerState<ItemListPane> {
                       ),
                     ),
                   ),
+                ],
                 if (session.filter.kind == BrowseFilterKind.trash &&
                     items.isNotEmpty)
                   TextButton(
@@ -451,18 +580,26 @@ class _ItemListPaneState extends ConsumerState<ItemListPane> {
                     itemBuilder: (context, index) {
                       final entry = rows[index];
                       if (entry is _HeaderRow) {
-                        return Padding(
-                          padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
-                          child: Text(
-                            entry.letter,
-                            style:
-                                Theme.of(context).textTheme.bodySmall?.copyWith(
+                        return SizedBox(
+                          height: _kHeaderRowHeight,
+                          child: Align(
+                            alignment: Alignment.bottomLeft,
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(14, 0, 14, 4),
+                              child: Text(
+                                entry.letter,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodySmall
+                                    ?.copyWith(
                                       fontSize: 11.5,
                                       fontWeight: FontWeight.w600,
                                       color: Theme.of(context)
                                           .colorScheme
                                           .onSurfaceVariant,
                                     ),
+                              ),
+                            ),
                           ),
                         );
                       }
@@ -478,21 +615,26 @@ class _ItemListPaneState extends ConsumerState<ItemListPane> {
                             ? AppTheme.selectedTileBg(context)
                             : Colors.transparent,
                         child: InkWell(
-                          onTap: () => widget.onItemTap(item),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 8,
-                            ),
-                            child: Row(
-                              children: [
-                                ItemAvatar(item: item, size: 38),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
+                          onTap: () {
+                            _searchFocus.unfocus();
+                            widget.onItemTap(item);
+                          },
+                          child: SizedBox(
+                            height: _kItemRowHeight,
+                            child: Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 12),
+                              child: Row(
+                                children: [
+                                  ItemAvatar(item: item, size: 38),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
                                       Row(
                                         children: [
                                           Expanded(
@@ -587,7 +729,8 @@ class _ItemListPaneState extends ConsumerState<ItemListPane> {
                                       );
                                     },
                                   ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
                         ),

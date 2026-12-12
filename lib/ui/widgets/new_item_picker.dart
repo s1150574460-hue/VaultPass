@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/models/item_preset_templates.dart';
 import '../../core/models/login_templates.dart';
 import '../../core/models/vault_models.dart';
 import '../../core/platform/platform_bridge.dart';
@@ -15,6 +16,7 @@ class NewItemSelection {
   const NewItemSelection({
     required this.category,
     this.loginTemplate,
+    this.presetTemplate,
     this.initialTitle,
     this.initialUrl,
     this.initialTotp,
@@ -23,6 +25,7 @@ class NewItemSelection {
 
   final ItemCategory category;
   final LoginTemplate? loginTemplate;
+  final ItemPresetTemplate? presetTemplate;
   final String? initialTitle;
   final String? initialUrl;
   final String? initialTotp;
@@ -86,7 +89,100 @@ Future<void> showNewItemCategoryPicker(
                     );
                   }
                 } else {
-                  Navigator.pop(ctx, NewItemSelection(category: cat));
+                  final presets = ItemPresetTemplates.forCategory(cat);
+                  if (presets.isEmpty) {
+                    Navigator.pop(ctx, NewItemSelection(category: cat));
+                  } else {
+                    final pickedPreset =
+                        await showModalBottomSheet<ItemPresetTemplate>(
+                      context: ctx,
+                      showDragHandle: true,
+                      builder: (presetCtx) {
+                        final pL10n = presetCtx.l10n;
+                        return SafeArea(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Padding(
+                                padding:
+                                    const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                                child: Row(
+                                  children: [
+                                    CategoryAvatar(category: cat, size: 28),
+                                    const SizedBox(width: 10),
+                                    Text(
+                                      cat.localizedLabel(pL10n),
+                                      style: Theme.of(presetCtx)
+                                          .textTheme
+                                          .titleMedium
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Flexible(
+                                child: GridView.count(
+                                  shrinkWrap: true,
+                                  crossAxisCount: 3,
+                                  padding:
+                                      const EdgeInsets.fromLTRB(12, 4, 12, 20),
+                                  mainAxisSpacing: 8,
+                                  crossAxisSpacing: 8,
+                                  children: presets
+                                      .map(
+                                        (preset) => InkWell(
+                                          borderRadius:
+                                              BorderRadius.circular(14),
+                                          onTap: () =>
+                                              Navigator.pop(presetCtx, preset),
+                                          child: Column(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
+                                            children: [
+                                              PresetTemplateAvatar(
+                                                template: preset,
+                                                size: 44,
+                                              ),
+                                              const SizedBox(height: 6),
+                                              Text(
+                                                preset.localizedName(
+                                                  pL10n.localeName,
+                                                ),
+                                                textAlign: TextAlign.center,
+                                                maxLines: 2,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontSize: 12,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      )
+                                      .toList(),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    );
+                    if (!ctx.mounted) return;
+                    if (pickedPreset != null) {
+                      Navigator.pop(
+                        ctx,
+                        NewItemSelection(
+                          category: pickedPreset.category,
+                          presetTemplate: pickedPreset,
+                          initialTitle: pickedPreset.localizedName(
+                            ctx.l10n.localeName,
+                          ),
+                        ),
+                      );
+                    }
+                  }
                 }
               },
               child: Column(
@@ -123,6 +219,7 @@ Future<void> showNewItemCategoryPicker(
       builder: (_) => ItemEditorScreen(
         initialCategory: picked.category,
         loginTemplate: picked.loginTemplate,
+        presetTemplate: picked.presetTemplate,
         initialTitle: picked.initialTitle,
         initialUrl: picked.initialUrl,
         initialTotp: picked.initialTotp,
@@ -217,6 +314,7 @@ class _AddItemDialogState extends State<_AddItemDialog> {
     if (trimmedQuery.isNotEmpty) {
       final qLower = trimmedQuery.toLowerCase();
       final matchedTemplates = LoginTemplates.search(query: trimmedQuery);
+      final matchedPresets = ItemPresetTemplates.search(trimmedQuery);
       for (final cat in ItemCategory.values) {
         final locLabel = cat.localizedLabel(l10n);
         if (locLabel.toLowerCase().contains(qLower) ||
@@ -224,6 +322,9 @@ class _AddItemDialogState extends State<_AddItemDialog> {
             cat.id.toLowerCase().contains(qLower)) {
           entries.add(_GridEntry.category(cat, label: locLabel));
         }
+      }
+      for (final preset in matchedPresets) {
+        entries.add(_GridEntry.preset(preset));
       }
       for (final tpl in matchedTemplates) {
         entries.add(_GridEntry.template(tpl));
@@ -237,6 +338,14 @@ class _AddItemDialogState extends State<_AddItemDialog> {
       );
       for (final tpl in _orderedLoginTemplates) {
         entries.add(_GridEntry.template(tpl));
+      }
+      return entries;
+    }
+
+    final categoryPresets = ItemPresetTemplates.forCategory(_selectedCategory);
+    if (categoryPresets.isNotEmpty) {
+      for (final preset in categoryPresets) {
+        entries.add(_GridEntry.preset(preset));
       }
       return entries;
     }
@@ -274,6 +383,22 @@ class _AddItemDialogState extends State<_AddItemDialog> {
         onTap: () => Navigator.pop(
           context,
           const NewItemSelection(category: ItemCategory.login),
+        ),
+      );
+    }
+    if (entry.preset != null) {
+      final preset = entry.preset!;
+      final presetLabel = preset.localizedName(l10n.localeName);
+      return _TemplateGridTile(
+        avatar: PresetTemplateAvatar(template: preset, size: 42),
+        label: presetLabel,
+        onTap: () => Navigator.pop(
+          context,
+          NewItemSelection(
+            category: preset.category,
+            presetTemplate: preset,
+            initialTitle: presetLabel,
+          ),
         ),
       );
     }
@@ -601,6 +726,7 @@ class _GridEntry {
       : isDefaultLogin = true,
         category = null,
         template = null,
+        preset = null,
         label = null,
         highlighted = true;
 
@@ -609,17 +735,27 @@ class _GridEntry {
     this.label,
     this.highlighted = false,
   })  : isDefaultLogin = false,
-        template = null;
+        template = null,
+        preset = null;
 
   const _GridEntry.template(LoginTemplate this.template)
       : isDefaultLogin = false,
         category = null,
+        preset = null,
+        label = null,
+        highlighted = false;
+
+  const _GridEntry.preset(ItemPresetTemplate this.preset)
+      : isDefaultLogin = false,
+        category = null,
+        template = null,
         label = null,
         highlighted = false;
 
   final bool isDefaultLogin;
   final ItemCategory? category;
   final LoginTemplate? template;
+  final ItemPresetTemplate? preset;
   final String? label;
   final bool highlighted;
 }

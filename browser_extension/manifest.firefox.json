@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "VaultPass 浏览器助手",
-  "version": "2.3.4",
+  "version": "2.4.0",
   "description": "VaultPass 本地安全密码库桌面端协同扩展，通过同用户命名管道与 X25519 + AES-256-GCM 端到端加密自动填充和保存凭据。",
   "browser_specific_settings": {
     "gecko": {

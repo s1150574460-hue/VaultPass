@@ -1776,6 +1776,60 @@ abstract class AppLocalizations {
   /// **'按创建时间排序'**
   String get menuViewSortCreated;
 
+  /// No description provided for @menuViewShowItemCount.
+  ///
+  /// In zh, this message translates to:
+  /// **'显示项目计数'**
+  String get menuViewShowItemCount;
+
+  /// No description provided for @menuViewHideSensitive.
+  ///
+  /// In zh, this message translates to:
+  /// **'隐藏敏感'**
+  String get menuViewHideSensitive;
+
+  /// No description provided for @menuViewCategories.
+  ///
+  /// In zh, this message translates to:
+  /// **'类别'**
+  String get menuViewCategories;
+
+  /// No description provided for @menuViewTags.
+  ///
+  /// In zh, this message translates to:
+  /// **'标签'**
+  String get menuViewTags;
+
+  /// No description provided for @menuViewAuditInSidebar.
+  ///
+  /// In zh, this message translates to:
+  /// **'在侧栏审计'**
+  String get menuViewAuditInSidebar;
+
+  /// No description provided for @menuViewShowOldPasswords.
+  ///
+  /// In zh, this message translates to:
+  /// **'显示旧密码'**
+  String get menuViewShowOldPasswords;
+
+  /// No description provided for @menuViewOthers.
+  ///
+  /// In zh, this message translates to:
+  /// **'其他'**
+  String get menuViewOthers;
+
+  /// No description provided for @menuViewPrevGroup.
+  ///
+  /// In zh, this message translates to:
+  /// **'上一组'**
+  String get menuViewPrevGroup;
+
+  /// No description provided for @menuViewNextGroup.
+  ///
+  /// In zh, this message translates to:
+  /// **'下一组'**
+  String get menuViewNextGroup;
+
   /// No description provided for @menuItem.
   ///
   /// In zh, this message translates to:
@@ -4185,6 +4239,270 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'计算中...'**
   String get totpComputingPlaceholder;
+
+  /// No description provided for @settingsGroupDiagnostics.
+  ///
+  /// In zh, this message translates to:
+  /// **'诊断与反馈'**
+  String get settingsGroupDiagnostics;
+
+  /// No description provided for @settingsDiagnosticLoggingTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'启用本地诊断日志'**
+  String get settingsDiagnosticLoggingTitle;
+
+  /// No description provided for @settingsDiagnosticLoggingSubtitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'记录运行错误与诊断事件到脱敏日志文件（不包含密码、密钥或网址）'**
+  String get settingsDiagnosticLoggingSubtitle;
+
+  /// No description provided for @settingsViewDiagnosticsTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'查看与导出诊断日志'**
+  String get settingsViewDiagnosticsTitle;
+
+  /// No description provided for @settingsViewDiagnosticsSubtitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'检查已脱敏的运行日志、导出日志文件或清空记录'**
+  String get settingsViewDiagnosticsSubtitle;
+
+  /// No description provided for @settingsGithubFeedbackTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'一键提交 GitHub 问题反馈'**
+  String get settingsGithubFeedbackTitle;
+
+  /// No description provided for @settingsGithubFeedbackSubtitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'自动导入脱敏日志与环境信息，直达 GitHub Issue 页面'**
+  String get settingsGithubFeedbackSubtitle;
+
+  /// No description provided for @menuHelpDiagnostics.
+  ///
+  /// In zh, this message translates to:
+  /// **'查看诊断日志'**
+  String get menuHelpDiagnostics;
+
+  /// No description provided for @menuHelpFeedback.
+  ///
+  /// In zh, this message translates to:
+  /// **'提交 GitHub 反馈...'**
+  String get menuHelpFeedback;
+
+  /// No description provided for @diagLogViewerTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'诊断日志'**
+  String get diagLogViewerTitle;
+
+  /// No description provided for @diagLogStatusEnabled.
+  ///
+  /// In zh, this message translates to:
+  /// **'日志记录已开启'**
+  String get diagLogStatusEnabled;
+
+  /// No description provided for @diagLogStatusDisabled.
+  ///
+  /// In zh, this message translates to:
+  /// **'日志记录已关闭（仅内存缓存）'**
+  String get diagLogStatusDisabled;
+
+  /// No description provided for @diagLogStatsSummary.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 条记录 · {size}'**
+  String diagLogStatsSummary(int count, String size);
+
+  /// No description provided for @diagLogEmptyHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'暂无诊断日志。若要排查问题，请先开启本地诊断日志后复现问题。'**
+  String get diagLogEmptyHint;
+
+  /// No description provided for @diagCopyLogs.
+  ///
+  /// In zh, this message translates to:
+  /// **'复制日志'**
+  String get diagCopyLogs;
+
+  /// No description provided for @diagLogsCopiedToast.
+  ///
+  /// In zh, this message translates to:
+  /// **'脱敏诊断日志已复制到剪贴板'**
+  String get diagLogsCopiedToast;
+
+  /// No description provided for @diagExportLogs.
+  ///
+  /// In zh, this message translates to:
+  /// **'导出日志'**
+  String get diagExportLogs;
+
+  /// No description provided for @diagExportLogsDialogTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'导出诊断日志'**
+  String get diagExportLogsDialogTitle;
+
+  /// No description provided for @diagExportSuccessToast.
+  ///
+  /// In zh, this message translates to:
+  /// **'诊断日志已导出至 {path}'**
+  String diagExportSuccessToast(String path);
+
+  /// No description provided for @diagExportFailedToast.
+  ///
+  /// In zh, this message translates to:
+  /// **'导出诊断日志失败：{error}'**
+  String diagExportFailedToast(String error);
+
+  /// No description provided for @diagClearLogs.
+  ///
+  /// In zh, this message translates to:
+  /// **'清空日志'**
+  String get diagClearLogs;
+
+  /// No description provided for @diagLogsClearedToast.
+  ///
+  /// In zh, this message translates to:
+  /// **'已清空诊断日志'**
+  String get diagLogsClearedToast;
+
+  /// No description provided for @diagSubmitToGithub.
+  ///
+  /// In zh, this message translates to:
+  /// **'提交到 GitHub 反馈'**
+  String get diagSubmitToGithub;
+
+  /// No description provided for @feedbackGithubTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'提交 GitHub 问题反馈'**
+  String get feedbackGithubTitle;
+
+  /// No description provided for @feedbackTypeBug.
+  ///
+  /// In zh, this message translates to:
+  /// **'Bug 反馈'**
+  String get feedbackTypeBug;
+
+  /// No description provided for @feedbackTypeFeature.
+  ///
+  /// In zh, this message translates to:
+  /// **'功能建议'**
+  String get feedbackTypeFeature;
+
+  /// No description provided for @feedbackTitleLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'反馈标题（可选）'**
+  String get feedbackTitleLabel;
+
+  /// No description provided for @feedbackTitleHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'简要描述遇到的问题或建议'**
+  String get feedbackTitleHint;
+
+  /// No description provided for @feedbackDescLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'问题描述 / 复现步骤'**
+  String get feedbackDescLabel;
+
+  /// No description provided for @feedbackDescHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'请描述问题现象、复现步骤或改进建议...'**
+  String get feedbackDescHint;
+
+  /// No description provided for @feedbackIncludeLogsTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'自动导入诊断日志（已脱敏）'**
+  String get feedbackIncludeLogsTitle;
+
+  /// No description provided for @feedbackIncludeLogsSubtitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'自动脱敏密码、密钥、TOTP、邮箱、网址与用户目录后附带到反馈内容'**
+  String get feedbackIncludeLogsSubtitle;
+
+  /// No description provided for @feedbackImportLogFile.
+  ///
+  /// In zh, this message translates to:
+  /// **'导入外部日志文件...'**
+  String get feedbackImportLogFile;
+
+  /// No description provided for @feedbackImportLogFileDialogTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'选择要导入的日志文件'**
+  String get feedbackImportLogFileDialogTitle;
+
+  /// No description provided for @feedbackImportedFileChip.
+  ///
+  /// In zh, this message translates to:
+  /// **'已导入 {name}（{lines} 行）'**
+  String feedbackImportedFileChip(String name, int lines);
+
+  /// No description provided for @feedbackImportFailedToast.
+  ///
+  /// In zh, this message translates to:
+  /// **'读取日志文件失败：{error}'**
+  String feedbackImportFailedToast(String error);
+
+  /// No description provided for @feedbackLoggingOffBanner.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前未开启本地诊断日志且暂无缓存记录，建议先开启后再复现问题。'**
+  String get feedbackLoggingOffBanner;
+
+  /// No description provided for @feedbackEnableLoggingNow.
+  ///
+  /// In zh, this message translates to:
+  /// **'立即开启'**
+  String get feedbackEnableLoggingNow;
+
+  /// No description provided for @feedbackLogsLineCount.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前将附带 {lines} 行脱敏日志'**
+  String feedbackLogsLineCount(int lines);
+
+  /// No description provided for @feedbackNoLogsWillAttach.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前无可用日志，将仅附带环境信息'**
+  String get feedbackNoLogsWillAttach;
+
+  /// No description provided for @feedbackOpenGithubBtn.
+  ///
+  /// In zh, this message translates to:
+  /// **'一键导入并打开 GitHub'**
+  String get feedbackOpenGithubBtn;
+
+  /// No description provided for @feedbackOpenedToast.
+  ///
+  /// In zh, this message translates to:
+  /// **'已打开 GitHub 反馈页面，完整内容也已复制到剪贴板'**
+  String get feedbackOpenedToast;
+
+  /// No description provided for @feedbackOpenedTruncatedToast.
+  ///
+  /// In zh, this message translates to:
+  /// **'已打开 GitHub 反馈页面（日志较长已在 URL 中截断，完整内容已复制到剪贴板可直接 Ctrl+V 粘贴）'**
+  String get feedbackOpenedTruncatedToast;
+
+  /// No description provided for @feedbackLaunchFailedToast.
+  ///
+  /// In zh, this message translates to:
+  /// **'无法打开浏览器，完整反馈内容已复制到剪贴板，请手动访问 GitHub Issues 粘贴提交'**
+  String get feedbackLaunchFailedToast;
 }
 
 class _AppLocalizationsDelegate

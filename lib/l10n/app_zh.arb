@@ -17,34 +17,37 @@
   "actionAll": "全部",
   "actionPopular": "热门",
   "actionClear": "清空",
-
   "trayShowMainWindow": "打开 VaultPass 主窗口",
   "trayFloatingAssistant": "悬浮快捷助手 (Ctrl+Alt+V)",
   "trayLockNow": "立即锁定保险库",
   "trayExitApp": "退出 VaultPass",
-
   "browserPairingTitle": "浏览器扩展安全配对请求",
   "browserPairingClient": "客户端：{clientName}",
   "@browserPairingClient": {
     "placeholders": {
-      "clientName": { "type": "String" }
+      "clientName": {
+        "type": "String"
+      }
     }
   },
   "browserPairingOrigin": "来源：{origin}",
   "@browserPairingOrigin": {
     "placeholders": {
-      "origin": { "type": "String" }
+      "origin": {
+        "type": "String"
+      }
     }
   },
   "browserPairingInstruction": "请在浏览器扩展弹窗中输入以下 6 位动态配对码，完成 X25519 密钥交换：",
   "browserPairingAttempts": "剩余可尝试次数：{attempts}（2 分钟内有效）",
   "@browserPairingAttempts": {
     "placeholders": {
-      "attempts": { "type": "int" }
+      "attempts": {
+        "type": "int"
+      }
     }
   },
   "browserPairingReject": "拒绝 / 取消配对",
-
   "settingsTitle": "设置",
   "settingsTitleSync": "设置与同步",
   "settingsCloseTooltip": "关闭设置",
@@ -86,7 +89,9 @@
   "settingsMinutesCount": "{minutes} 分钟",
   "@settingsMinutesCount": {
     "placeholders": {
-      "minutes": { "type": "int" }
+      "minutes": {
+        "type": "int"
+      }
     }
   },
   "settingsNever": "从不",
@@ -94,19 +99,25 @@
   "settingsSecondsCount": "{seconds} 秒",
   "@settingsSecondsCount": {
     "placeholders": {
-      "seconds": { "type": "int" }
+      "seconds": {
+        "type": "int"
+      }
     }
   },
   "settingsCurrentVault": "当前保险库 ({name})",
   "@settingsCurrentVault": {
     "placeholders": {
-      "name": { "type": "String" }
+      "name": {
+        "type": "String"
+      }
     }
   },
   "settingsAllVaults": "全部保险库管理 ({count})",
   "@settingsAllVaults": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "settingsBiometricDesktopTitle": "Windows Hello 快捷解锁（含设备 PIN）",
@@ -135,7 +146,9 @@
   "settingsChangeMasterPasswordTitle": "修改「{name}」主密码",
   "@settingsChangeMasterPasswordTitle": {
     "placeholders": {
-      "name": { "type": "String" }
+      "name": {
+        "type": "String"
+      }
     }
   },
   "settingsCurrentMasterPassword": "当前主密码",
@@ -149,7 +162,9 @@
   "settingsWebDavLastSynced": "上次同步: {time}",
   "@settingsWebDavLastSynced": {
     "placeholders": {
-      "time": { "type": "String" }
+      "time": {
+        "type": "String"
+      }
     }
   },
   "settingsSyncNow": "立即同步此保险库",
@@ -158,23 +173,37 @@
   "settingsSyncAttachmentDelta": "，附件 ↓{down}/↑{up}",
   "@settingsSyncAttachmentDelta": {
     "placeholders": {
-      "down": { "type": "int" },
-      "up": { "type": "int" }
+      "down": {
+        "type": "int"
+      },
+      "up": {
+        "type": "int"
+      }
     }
   },
   "settingsSyncResult": "{prefix}：下载 {downloaded} 项，上传 {uploaded} 项{att}",
   "@settingsSyncResult": {
     "placeholders": {
-      "prefix": { "type": "String" },
-      "downloaded": { "type": "int" },
-      "uploaded": { "type": "int" },
-      "att": { "type": "String" }
+      "prefix": {
+        "type": "String"
+      },
+      "downloaded": {
+        "type": "int"
+      },
+      "uploaded": {
+        "type": "int"
+      },
+      "att": {
+        "type": "String"
+      }
     }
   },
   "settingsSyncFailed": "同步失败: {error}",
   "@settingsSyncFailed": {
     "placeholders": {
-      "error": { "type": "String" }
+      "error": {
+        "type": "String"
+      }
     }
   },
   "settingsCreateVaultMulti": "创建新保险库（多库隔离）",
@@ -186,7 +215,9 @@
   "settingsVaultUnlockedStatus": "已解锁 ({count} 项)",
   "@settingsVaultUnlockedStatus": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "settingsVaultLockedStatus": "已锁定",
@@ -200,13 +231,17 @@
   "settingsVaultRenamedToast": "已重命名为「{name}」",
   "@settingsVaultRenamedToast": {
     "placeholders": {
-      "name": { "type": "String" }
+      "name": {
+        "type": "String"
+      }
     }
   },
   "settingsDeleteVaultTitle": "删除保险库「{name}」",
   "@settingsDeleteVaultTitle": {
     "placeholders": {
-      "name": { "type": "String" }
+      "name": {
+        "type": "String"
+      }
     }
   },
   "settingsDeleteVaultWarning": "此操作将永久删除本设备上的 .vpx 保险库文件与本地生物识别/WebDAV 凭据且无法恢复（若此前同步至 WebDAV，云端副本不会被删除）。",
@@ -216,13 +251,17 @@
   "settingsDeleteVaultEnterName": "输入「{name}」确认删除",
   "@settingsDeleteVaultEnterName": {
     "placeholders": {
-      "name": { "type": "String" }
+      "name": {
+        "type": "String"
+      }
     }
   },
   "settingsDeleteVaultNameRequired": "请准确输入保险库名称「{name}」",
   "@settingsDeleteVaultNameRequired": {
     "placeholders": {
-      "name": { "type": "String" }
+      "name": {
+        "type": "String"
+      }
     }
   },
   "settingsDeleteVaultVerifying": "验证中...",
@@ -230,7 +269,9 @@
   "settingsVaultDeletedToast": "已删除保险库「{name}」",
   "@settingsVaultDeletedToast": {
     "placeholders": {
-      "name": { "type": "String" }
+      "name": {
+        "type": "String"
+      }
     }
   },
   "settingsNmhGroup": "Native Messaging Host",
@@ -264,7 +305,6 @@
   "settingsAboutTitle": "VaultPass 跨平台密码管理器",
   "settingsAboutEngineNative": "Rust 原生加密引擎 (mlock + zxcvbn)",
   "settingsAboutEngineDart": "Dart 兼容加密引擎",
-
   "categoryLogin": "登录",
   "categoryCreditCard": "信用卡",
   "categoryIdentity": "身份",
@@ -277,7 +317,6 @@
   "categoryWifi": "Wi-Fi",
   "categoryMisc": "杂项",
   "categoryPasskey": "密钥",
-
   "auditStrongLabel": "非常好",
   "auditStrongDesc": "高强度且无重复与老化风险的密码",
   "auditBreachedLabel": "已外泄",
@@ -292,17 +331,14 @@
   "auditMissing2faDesc": "尚未绑定动态验证码的登录项",
   "auditExpiringLabel": "已过期",
   "auditExpiringDesc": "60 天内到期或已过期的银行卡与证件",
-
   "sortTitle": "头衔",
   "sortChineseFirstChar": "中文首字",
   "sortUpdatedAt": "更新时间",
   "sortCreatedAt": "创建时间",
-
   "browseAllItems": "全部项目",
   "browseFavorites": "收藏夹",
   "browseCategory": "类别",
   "browseAudit": "安全审计",
-
   "sidebarOther": "其他",
   "sidebarTotp": "一次性代码",
   "sidebarAttachments": "附件",
@@ -318,14 +354,18 @@
   "sidebarVaultLockedSuffix": "{name}（已锁定）",
   "@sidebarVaultLockedSuffix": {
     "placeholders": {
-      "name": { "type": "String" }
+      "name": {
+        "type": "String"
+      }
     }
   },
   "sidebarNewVault": "新建保险库",
   "sidebarAllUnlockedTitle": "全部已解锁 ({count})",
   "@sidebarAllUnlockedTitle": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "sidebarPrimaryVaultDefault": "主保险库",
@@ -333,7 +373,9 @@
   "sidebarUnlockVaultTitle": "解锁「{name}」",
   "@sidebarUnlockVaultTitle": {
     "placeholders": {
-      "name": { "type": "String" }
+      "name": {
+        "type": "String"
+      }
     }
   },
   "sidebarPinWrong": "PIN 码错误",
@@ -345,7 +387,6 @@
   "sidebarUnlockWithBiometric": "生物识别解锁",
   "sidebarUnlocking": "解锁中...",
   "sidebarUnlock": "解锁",
-
   "labelPinCode": "PIN 码",
   "labelMasterPassword": "主密码",
   "tooltipShowContent": "显示内容",
@@ -359,14 +400,15 @@
   "unlockPendingAutofillBanner": "正在为 {target} 自动填充凭据",
   "@unlockPendingAutofillBanner": {
     "placeholders": {
-      "target": { "type": "String" }
+      "target": {
+        "type": "String"
+      }
     }
   },
   "unlockSwitchVaultTooltip": "切换保险库",
   "unlockBlockLoadingSettings": "正在加载安全设置...",
   "unlockBlockOsRebooted": "检测到系统已重启，为保障安全请先输入主密码解锁",
   "unlockBlockAppRestarted": "应用重新启动后，为保障安全请先输入主密码解锁",
-
   "onboardingDefaultVaultName": "个人保险库",
   "onboardingSubtitle": "离线优先 · Argon2id + AES-256-GCM",
   "onboardingIntro": "你的所有密码均在本地加密存储，不依赖中心服务器。请设置主密码——忘记主密码将无法恢复数据。",
@@ -390,10 +432,11 @@
   "onboardingRestoreFailed": "恢复失败: {error}",
   "@onboardingRestoreFailed": {
     "placeholders": {
-      "error": { "type": "String" }
+      "error": {
+        "type": "String"
+      }
     }
   },
-
   "menuFile": "文件",
   "menuFileNewVault": "新建保险库...",
   "menuFileImport": "导入密码文件 (CSV / JSON / TXT)...",
@@ -407,6 +450,15 @@
   "menuViewSortChinese": "按中文首字排序",
   "menuViewSortUpdated": "按更新时间排序",
   "menuViewSortCreated": "按创建时间排序",
+  "menuViewShowItemCount": "显示项目计数",
+  "menuViewHideSensitive": "隐藏敏感",
+  "menuViewCategories": "类别",
+  "menuViewTags": "标签",
+  "menuViewAuditInSidebar": "在侧栏审计",
+  "menuViewShowOldPasswords": "显示旧密码",
+  "menuViewOthers": "其他",
+  "menuViewPrevGroup": "上一组",
+  "menuViewNextGroup": "下一组",
   "menuItem": "项目",
   "menuItemDuplicate": "复制",
   "menuItemArchive": "归档",
@@ -426,14 +478,19 @@
   "menuToolsBreachCheck": "联网泄露检测 (k-匿名)",
   "menuHelp": "帮助",
   "menuHelpAbout": "关于 VaultPass",
-
   "homeCreateVaultHint": "保险库名称（如：工作）",
   "homeAboutBody": "VaultPass v{version}\n\n• 离线优先跨平台密码管理器（Argon2id + AES-256-GCM · {engine}）\n• 支持多保险库隔离、TOTP 2FA、{templateCount} 套热门登录模板、WebDAV 端到端加密同步与 k-匿名泄露检测。",
   "@homeAboutBody": {
     "placeholders": {
-      "version": { "type": "String" },
-      "engine": { "type": "String" },
-      "templateCount": { "type": "int" }
+      "version": {
+        "type": "String"
+      },
+      "engine": {
+        "type": "String"
+      },
+      "templateCount": {
+        "type": "int"
+      }
     }
   },
   "homeAboutEngineNative": "Rust 原生加密引擎",
@@ -444,22 +501,34 @@
   "homeSaveCredAccountSuffix": "（账号：{username}）",
   "@homeSaveCredAccountSuffix": {
     "placeholders": {
-      "username": { "type": "String" }
+      "username": {
+        "type": "String"
+      }
     }
   },
   "homeSaveCredUpdateBody": "检测到来自「{target}」的登录凭据{account}。\n\n本地已存在条目「{existingTitle}」，是否更新其密码或另存为新条目？",
   "@homeSaveCredUpdateBody": {
     "placeholders": {
-      "target": { "type": "String" },
-      "account": { "type": "String" },
-      "existingTitle": { "type": "String" }
+      "target": {
+        "type": "String"
+      },
+      "account": {
+        "type": "String"
+      },
+      "existingTitle": {
+        "type": "String"
+      }
     }
   },
   "homeSaveCredNewBody": "检测到来自「{target}」的登录凭据{account}。\n\n是否将其保存到当前保险库？",
   "@homeSaveCredNewBody": {
     "placeholders": {
-      "target": { "type": "String" },
-      "account": { "type": "String" }
+      "target": {
+        "type": "String"
+      },
+      "account": {
+        "type": "String"
+      }
     }
   },
   "homeSaveCredIgnore": "忽略",
@@ -469,7 +538,9 @@
   "homeSaveCredUpdatedToast": "已更新「{title}」的密码",
   "@homeSaveCredUpdatedToast": {
     "placeholders": {
-      "title": { "type": "String" }
+      "title": {
+        "type": "String"
+      }
     }
   },
   "homeToolbarGeneratePwd": "生成密码",
@@ -478,45 +549,63 @@
   "homeCategoryChangedToast": "已将「{title}」的类别更改为「{category}」",
   "@homeCategoryChangedToast": {
     "placeholders": {
-      "title": { "type": "String" },
-      "category": { "type": "String" }
+      "title": {
+        "type": "String"
+      },
+      "category": {
+        "type": "String"
+      }
     }
   },
   "homeVaultItemCount": "{count} 个项目",
   "@homeVaultItemCount": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "homeAddedToVaultToast": "已将「{title}」添加到保险库「{vaultName}」",
   "@homeAddedToVaultToast": {
     "placeholders": {
-      "title": { "type": "String" },
-      "vaultName": { "type": "String" }
+      "title": {
+        "type": "String"
+      },
+      "vaultName": {
+        "type": "String"
+      }
     }
   },
   "homeDuplicatedToast": "已复制项目「{title}」",
   "@homeDuplicatedToast": {
     "placeholders": {
-      "title": { "type": "String" }
+      "title": {
+        "type": "String"
+      }
     }
   },
   "homeUnarchivedToast": "已取消归档「{title}」",
   "@homeUnarchivedToast": {
     "placeholders": {
-      "title": { "type": "String" }
+      "title": {
+        "type": "String"
+      }
     }
   },
   "homeArchivedToast": "已归档「{title}」",
   "@homeArchivedToast": {
     "placeholders": {
-      "title": { "type": "String" }
+      "title": {
+        "type": "String"
+      }
     }
   },
   "homeTrashedToast": "已将「{title}」移到垃圾桶",
   "@homeTrashedToast": {
     "placeholders": {
-      "title": { "type": "String" }
+      "title": {
+        "type": "String"
+      }
     }
   },
   "homeInvalidUrlToast": "无法打开无效网址",
@@ -525,23 +614,30 @@
   "homeClipboardBanner": "剪贴板敏感数据将在 {seconds} 秒后自动清空",
   "@homeClipboardBanner": {
     "placeholders": {
-      "seconds": { "type": "int" }
+      "seconds": {
+        "type": "int"
+      }
     }
   },
   "copiedWithAutoClear": "已复制「{label}」（{seconds} 秒后自动清除）",
   "@copiedWithAutoClear": {
     "placeholders": {
-      "label": { "type": "String" },
-      "seconds": { "type": "int" }
+      "label": {
+        "type": "String"
+      },
+      "seconds": {
+        "type": "int"
+      }
     }
   },
   "copiedWithoutAutoClear": "已复制「{label}」",
   "@copiedWithoutAutoClear": {
     "placeholders": {
-      "label": { "type": "String" }
+      "label": {
+        "type": "String"
+      }
     }
   },
-
   "dashboardBadge": "VaultPass 离线加密版",
   "dashboardSecurityScore": "安全分数",
   "dashboardScoreExcellent": "优",
@@ -555,15 +651,21 @@
   "dashboardBreachCheckedAt": "泄露检测: {time}",
   "@dashboardBreachCheckedAt": {
     "placeholders": {
-      "time": { "type": "String" }
+      "time": {
+        "type": "String"
+      }
     }
   },
   "dashboardCardSuffix": "项目",
   "dashboardCheckProgress": "检测 {completed}/{total}",
   "@dashboardCheckProgress": {
     "placeholders": {
-      "completed": { "type": "int" },
-      "total": { "type": "int" }
+      "completed": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
     }
   },
   "dashboardChecking": "检测中...",
@@ -575,7 +677,9 @@
   "dashboardLastCheckTime": "上次检测：{time}",
   "@dashboardLastCheckTime": {
     "placeholders": {
-      "time": { "type": "String" }
+      "time": {
+        "type": "String"
+      }
     }
   },
   "dashboardWeakDialogTitle": "弱密码项目",
@@ -586,14 +690,15 @@
   "dashboardTotpCardLabel": "动态验证码",
   "dashboardTotpDialogTitle": "支持 TOTP 2FA",
   "dashboardTotpDialogBody": "已绑定 RFC 6238 动态验证码密钥，可点击查看实时 6/8 位一次性口令。",
-
   "listEmptyTrashTitle": "确认清空已丢弃项目？",
   "listEmptyTrashBody": "清空后，已丢弃列表中的所有条目将被永久删除且无法恢复。",
   "listEmptyTrashConfirm": "永久删除",
   "listAutofillBanner": "自动填充：{target}",
   "@listAutofillBanner": {
     "placeholders": {
-      "target": { "type": "String" }
+      "target": {
+        "type": "String"
+      }
     }
   },
   "listSortTooltip": "更改排序方式",
@@ -607,35 +712,44 @@
   "itemAttachmentCount": "{count} 个附件",
   "@itemAttachmentCount": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "listCopyPasswordTooltip": "复制密码",
   "listCopiedPasswordToast": "已复制密码到剪贴板",
-
   "detailPreviewCopyContent": "复制内容",
   "detailPreviewFailed": "附件解密预览失败: {error}",
   "@detailPreviewFailed": {
     "placeholders": {
-      "error": { "type": "String" }
+      "error": {
+        "type": "String"
+      }
     }
   },
   "detailExportAttTitle": "导出加密附件「{fileName}」",
   "@detailExportAttTitle": {
     "placeholders": {
-      "fileName": { "type": "String" }
+      "fileName": {
+        "type": "String"
+      }
     }
   },
   "detailExportAttDone": "已解密导出到: {path}",
   "@detailExportAttDone": {
     "placeholders": {
-      "path": { "type": "String" }
+      "path": {
+        "type": "String"
+      }
     }
   },
   "detailExportAttFailed": "导出附件失败: {error}",
   "@detailExportAttFailed": {
     "placeholders": {
-      "error": { "type": "String" }
+      "error": {
+        "type": "String"
+      }
     }
   },
   "detailAddAttPickerTitle": "选择要加密附加的文件（最大 50 MB）",
@@ -643,26 +757,34 @@
   "detailAttAddedToast": "已加密附加「{fileName}」",
   "@detailAttAddedToast": {
     "placeholders": {
-      "fileName": { "type": "String" }
+      "fileName": {
+        "type": "String"
+      }
     }
   },
   "detailAttAddFailed": "附加失败: {error}",
   "@detailAttAddFailed": {
     "placeholders": {
-      "error": { "type": "String" }
+      "error": {
+        "type": "String"
+      }
     }
   },
   "detailDeleteAttTitle": "删除加密附件",
   "detailDeleteAttConfirm": "确定删除附件「{fileName}」？删除后本地分块密文将被彻底清除。",
   "@detailDeleteAttConfirm": {
     "placeholders": {
-      "fileName": { "type": "String" }
+      "fileName": {
+        "type": "String"
+      }
     }
   },
   "detailHistoryTitle": "历史密码记录 ({count})",
   "@detailHistoryTitle": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "detailHistoryEmpty": "暂无历史密码变更记录",
@@ -680,13 +802,17 @@
   "detailBreachWarning": "安全警告：此密码在公开数据泄露记录中已出现 {count} 次，建议立即更换为高强度随机密码！",
   "@detailBreachWarning": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "detailAutofillTo": "一键填充到 {target}",
   "@detailAutofillTo": {
     "placeholders": {
-      "target": { "type": "String" }
+      "target": {
+        "type": "String"
+      }
     }
   },
   "detailTotpSubtitle": "动态两步验证码 (TOTP)",
@@ -694,7 +820,9 @@
   "detailAttHeader": "加密附件 ({count})",
   "@detailAttHeader": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "detailAttAddBtn": "添加附件",
@@ -702,8 +830,12 @@
   "detailAttChunkMeta": "{size} · {chunks} 块 AES-GCM · ",
   "@detailAttChunkMeta": {
     "placeholders": {
-      "size": { "type": "String" },
-      "chunks": { "type": "int" }
+      "size": {
+        "type": "String"
+      },
+      "chunks": {
+        "type": "int"
+      }
     }
   },
   "detailAttPreviewTooltip": "内存解密预览",
@@ -712,10 +844,11 @@
   "detailLastUpdated": "最后更新：{time}",
   "@detailLastUpdated": {
     "placeholders": {
-      "time": { "type": "String" }
+      "time": {
+        "type": "String"
+      }
     }
   },
-
   "assistantTitle": "VaultPass 助手",
   "assistantLockTooltip": "锁定保险库",
   "assistantExpandMainTooltip": "展开主窗口",
@@ -733,17 +866,22 @@
   "assistantCopiedToast": "已复制{label}（{seconds} 秒后清除）",
   "@assistantCopiedToast": {
     "placeholders": {
-      "label": { "type": "String" },
-      "seconds": { "type": "int" }
+      "label": {
+        "type": "String"
+      },
+      "seconds": {
+        "type": "int"
+      }
     }
   },
   "assistantCopiedToastPlain": "已复制{label}",
   "@assistantCopiedToastPlain": {
     "placeholders": {
-      "label": { "type": "String" }
+      "label": {
+        "type": "String"
+      }
     }
   },
-
   "addItemTitle": "添加项目",
   "addItemSearchHint": "在所有类别中搜索...",
   "addItemDefault": "默认",
@@ -752,11 +890,12 @@
   "addItemClipboardNoteTitle": "剪贴板备注",
   "addItemNoMatch": "未找到匹配的模板或类别",
   "addItemCreateDefaultLogin": "创建默认登录",
-
   "editorNewTitle": "新建{category}",
   "@editorNewTitle": {
     "placeholders": {
-      "category": { "type": "String" }
+      "category": {
+        "type": "String"
+      }
     }
   },
   "editorEditTitle": "编辑项目",
@@ -766,7 +905,9 @@
   "editorSaveFailed": "保存失败: {error}",
   "@editorSaveFailed": {
     "placeholders": {
-      "error": { "type": "String" }
+      "error": {
+        "type": "String"
+      }
     }
   },
   "editorDefaultLoginBadge": "默认登录",
@@ -788,14 +929,20 @@
   "editorAttPendingMeta": "{size} · 待保存加密",
   "@editorAttPendingMeta": {
     "placeholders": {
-      "size": { "type": "String" }
+      "size": {
+        "type": "String"
+      }
     }
   },
   "editorAttSavedMeta": "{size} · 已分 {chunks} 块加密",
   "@editorAttSavedMeta": {
     "placeholders": {
-      "size": { "type": "String" },
-      "chunks": { "type": "int" }
+      "size": {
+        "type": "String"
+      },
+      "chunks": {
+        "type": "int"
+      }
     }
   },
   "editorAttHint": "支持 64KB 分块 AES-256-GCM 加密存储证件照片、SSH 私钥、恢复码等文件",
@@ -804,11 +951,12 @@
   "editorTotpAccountFallback": "账号 #{index}",
   "@editorTotpAccountFallback": {
     "placeholders": {
-      "index": { "type": "int" }
+      "index": {
+        "type": "int"
+      }
     }
   },
   "editorTotpFilledToast": "已填入 2FA 动态验证码配置",
-
   "fieldTypeText": "文本",
   "fieldTypeEmail": "邮箱",
   "fieldTypePhone": "手机号",
@@ -817,7 +965,6 @@
   "fieldTypeTotp": "TOTP 密钥",
   "fieldTypePasskey": "密钥 / Passkey",
   "fieldTypeNote": "多行备注",
-
   "fieldLabelUsername": "用户名 / 账号",
   "fieldLabelUsernameShort": "用户名",
   "fieldLabelEmail": "邮箱",
@@ -872,12 +1019,13 @@
   "fieldLabelPasskeyId": "通行密钥 / 公钥",
   "fieldLabelPasskeyPrivateKey": "私钥 / 凭据密钥",
   "fieldLabelPasskeyRecovery": "恢复码",
-
   "strengthEnterPassword": "请输入密码",
   "strengthPrefix": "密码强度：{level}",
   "@strengthPrefix": {
     "placeholders": {
-      "level": { "type": "String" }
+      "level": {
+        "type": "String"
+      }
     }
   },
   "strengthVeryWeak": "极弱",
@@ -885,7 +1033,6 @@
   "strengthFair": "一般",
   "strengthStrong": "强",
   "strengthVeryStrong": "极强",
-
   "templatePickerTitle": "选择登录模板",
   "templatePickerSearchHint": "搜索网站名称、拼音或网址（如 谷歌、Steam、淘宝）...",
   "templatePickerEmpty": "未找到匹配的登录模板",
@@ -893,19 +1040,22 @@
   "templatePickerCreateNamed": "使用「{name}」新建自定义登录",
   "@templatePickerCreateNamed": {
     "placeholders": {
-      "name": { "type": "String" }
+      "name": {
+        "type": "String"
+      }
     }
   },
   "templatePickerCustomTitle": "自定义登录（空白模板）",
   "templatePickerCustomSubtitle": "手动输入网站名称与网址",
-
   "auditTitle": "安全审计",
   "auditGoodEmpty": "状态良好，无此类风险条目",
   "auditScoreTitle": "密码健康度评分",
   "auditTotalChecked": "已检测 {count} 个包含密码的条目",
   "@auditTotalChecked": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "auditCardWeakTitle": "弱密码",
@@ -915,7 +1065,9 @@
   "auditCardReusedSubtitle": "{count} 组密码被多个网站共用",
   "@auditCardReusedSubtitle": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "auditCardReusedGroup": "重复密码条目",
@@ -927,9 +1079,7 @@
   "auditCardExpiringTitle": "即将过期或已过期证件/银行卡",
   "auditCardExpiringSubtitle": "60 天内到期",
   "auditCardExpiringGroup": "即将过期的卡证",
-
   "browseOpenMenuTooltip": "打开分类菜单",
-
   "pwdGenTitle": "强密码生成器",
   "pwdGenRegenerate": "重新生成",
   "pwdGenUseThis": "使用此密码",
@@ -937,7 +1087,9 @@
   "pwdGenCopiedAutoClear": "已复制密码到剪贴板（{seconds} 秒后自动清除）",
   "@pwdGenCopiedAutoClear": {
     "placeholders": {
-      "seconds": { "type": "int" }
+      "seconds": {
+        "type": "int"
+      }
     }
   },
   "pwdGenCopied": "已复制密码到剪贴板",
@@ -947,7 +1099,9 @@
   "pwdGenLengthValue": "{length} 位",
   "@pwdGenLengthValue": {
     "placeholders": {
-      "length": { "type": "int" }
+      "length": {
+        "type": "int"
+      }
     }
   },
   "pwdGenUppercase": "包含大写字母 (A-Z)",
@@ -959,7 +1113,9 @@
   "pwdGenWordCountValue": "{count} 个",
   "@pwdGenWordCountValue": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "pwdGenSeparatorLabel": "分隔符",
@@ -967,7 +1123,6 @@
   "pwdGenCapitalize": "首字母大写",
   "pwdGenIncludeNumber": "附加随机数字",
   "pwdGenWordlistHint": "词表：EFF 7,776 词标准词库（约 12.9 bits/词）",
-
   "totpScreenTitle": "动态验证码 (2FA)",
   "totpImportTooltip": "扫码 / 识图导入 2FA",
   "totpManualAddTooltip": "手动添加带 TOTP 的登录项",
@@ -975,10 +1130,11 @@
   "totpCopiedToast": "已复制 {title} 验证码",
   "@totpCopiedToast": {
     "placeholders": {
-      "title": { "type": "String" }
+      "title": {
+        "type": "String"
+      }
     }
   },
-
   "totpSheetTitle": "扫码 / 导入 2FA 动态验证码",
   "totpSheetCameraTitle": "摄像头实时扫码",
   "totpSheetCameraSubtitle": "扫描网页 2FA 二维码或 Google 验证器迁移码",
@@ -1005,7 +1161,9 @@
   "totpCreatedWith2fa": "已新建「{title}」并启用 2FA",
   "@totpCreatedWith2fa": {
     "placeholders": {
-      "title": { "type": "String" }
+      "title": {
+        "type": "String"
+      }
     }
   },
   "totpNoBindableItems": "当前没有可绑定的已有条目，请先新建",
@@ -1013,44 +1171,54 @@
   "totpBoundToItem": "已为「{title}」绑定 2FA 验证码",
   "@totpBoundToItem": {
     "placeholders": {
-      "title": { "type": "String" }
+      "title": {
+        "type": "String"
+      }
     }
   },
   "totpBatchMigrateTitle": "Google 验证器批量迁移 ({count} 项)",
   "@totpBatchMigrateTitle": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "totpBatchHotpSkipped": "注：已自动跳过 {count} 个仅支持计数器的 HOTP 条目。",
   "@totpBatchHotpSkipped": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "totpBatchImportBtn": "导入选中项 ({count})",
   "@totpBatchImportBtn": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "totpBatchImportedToast": "成功批量导入 {count} 个 2FA 登录条目",
   "@totpBatchImportedToast": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
-
   "qrScannerTitle": "扫描 2FA 二维码",
   "qrFlashOffTooltip": "关闭闪光灯",
   "qrFlashOnTooltip": "开启闪光灯",
   "qrGalleryBtn": "相册识图",
   "qrScannerHint": "对准 2FA 二维码或 Google Authenticator 迁移二维码",
-
   "webdavConfigTitle": "WebDAV 云同步 · {name}",
   "@webdavConfigTitle": {
     "placeholders": {
-      "name": { "type": "String" }
+      "name": {
+        "type": "String"
+      }
     }
   },
   "webdavConfigInfo": "所有数据在本地使用 AES-256-GCM 加密后才上传至你的 WebDAV 服务器（支持坚果云、群晖 NAS、Nextcloud 等）。",
@@ -1069,18 +1237,23 @@
   "webdavSaveAndSyncDone": "已保存并同步：拉取 {downloaded} 项，上传 {uploaded} 项",
   "@webdavSaveAndSyncDone": {
     "placeholders": {
-      "downloaded": { "type": "int" },
-      "uploaded": { "type": "int" }
+      "downloaded": {
+        "type": "int"
+      },
+      "uploaded": {
+        "type": "int"
+      }
     }
   },
-
   "webdavRestoreTitle": "从 WebDAV 恢复保险库",
   "webdavRestoreScanBtn": "扫描远端保险库 (.vpx / 增量目录)",
   "webdavRestoreScanningBtn": "正在扫描...",
   "webdavRestoreFoundCount": "发现 {count} 个远端保险库：",
   "@webdavRestoreFoundCount": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "webdavRestoreNoFiles": "目录中暂未发现 .vpx 文件，可在下方手动输入保险库文件名恢复",
@@ -1094,28 +1267,37 @@
   "webdavRestoreLinkedToast": "已从 WebDAV 恢复「{name}」并关联原同步 ID",
   "@webdavRestoreLinkedToast": {
     "placeholders": {
-      "name": { "type": "String" }
+      "name": {
+        "type": "String"
+      }
     }
   },
   "webdavRestoreClonedToast": "检测到本地已存在同 ID 保险库，已作为新副本「{name}」导入",
   "@webdavRestoreClonedToast": {
     "placeholders": {
-      "name": { "type": "String" }
+      "name": {
+        "type": "String"
+      }
     }
   },
-
   "exportVerifyTitle": "导出二次验证",
   "exportVerifyHeader": "保险库：{vaultName}\n导出格式：{formatLabel}",
   "@exportVerifyHeader": {
     "placeholders": {
-      "vaultName": { "type": "String" },
-      "formatLabel": { "type": "String" }
+      "vaultName": {
+        "type": "String"
+      },
+      "formatLabel": {
+        "type": "String"
+      }
     }
   },
   "exportVerifyPlaintextWarn": "安全警告：{ext} 为明文格式，不包含任何加密保护，导出的所有密码与 TOTP 密钥均可直接读取。请妥善保管并在迁移完成后彻底删除！",
   "@exportVerifyPlaintextWarn": {
     "placeholders": {
-      "ext": { "type": "String" }
+      "ext": {
+        "type": "String"
+      }
     }
   },
   "exportVerifyEncryptedDesc": "导出加密备份文件前需要重新验证主密码，以防止他人趁设备未锁定时复制您的保险库数据。",
@@ -1127,8 +1309,12 @@
   "exportFormatSubtitle": "当前保险库「{name}」共有 {count} 条有效记录：",
   "@exportFormatSubtitle": {
     "placeholders": {
-      "name": { "type": "String" },
-      "count": { "type": "int" }
+      "name": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
     }
   },
   "exportBadgeEncrypted": "已加密",
@@ -1138,38 +1324,52 @@
   "exportDialogTitleEncrypted": "导出{label}",
   "@exportDialogTitleEncrypted": {
     "placeholders": {
-      "label": { "type": "String" }
+      "label": {
+        "type": "String"
+      }
     }
   },
   "exportDialogTitlePlaintext": "导出{label}（明文请注意保密）",
   "@exportDialogTitlePlaintext": {
     "placeholders": {
-      "label": { "type": "String" }
+      "label": {
+        "type": "String"
+      }
     }
   },
   "exportSuccessToast": "已导出 {label} 到: {path}",
   "@exportSuccessToast": {
     "placeholders": {
-      "label": { "type": "String" },
-      "path": { "type": "String" }
+      "label": {
+        "type": "String"
+      },
+      "path": {
+        "type": "String"
+      }
     }
   },
   "exportFailedToast": "导出失败：{error}",
   "@exportFailedToast": {
     "placeholders": {
-      "error": { "type": "String" }
+      "error": {
+        "type": "String"
+      }
     }
   },
   "exportShareSubjectEncrypted": "VaultPass 加密保险库备份 ({name})",
   "@exportShareSubjectEncrypted": {
     "placeholders": {
-      "name": { "type": "String" }
+      "name": {
+        "type": "String"
+      }
     }
   },
   "exportShareSubjectPlaintext": "VaultPass {label} 导出（明文请注意保密）",
   "@exportShareSubjectPlaintext": {
     "placeholders": {
-      "label": { "type": "String" }
+      "label": {
+        "type": "String"
+      }
     }
   },
   "importPickTitle": "选择密码导入文件（支持 CSV / JSON / TXT）",
@@ -1180,19 +1380,117 @@
   "importSuccessToast": "成功导入 {count} 条记录（识别格式：{format}）",
   "@importSuccessToast": {
     "placeholders": {
-      "count": { "type": "int" },
-      "format": { "type": "String" }
+      "count": {
+        "type": "int"
+      },
+      "format": {
+        "type": "String"
+      }
     }
   },
   "importFailedToast": "导入失败：{error}",
   "@importFailedToast": {
     "placeholders": {
-      "error": { "type": "String" }
+      "error": {
+        "type": "String"
+      }
     }
   },
   "totpLiveCodeLabel": "当前动态验证码",
   "totpInvalidConfigHint": "无法解析为有效的 TOTP 配置，请检查密钥或重新扫码",
   "totpMultiMigrationHint": "检测到多账号迁移二维码，请点击右侧扫码按钮选择单个账号或前往动态验证码页批量导入",
   "detailTotpSecretLabel": "TOTP 密钥配置",
-  "totpComputingPlaceholder": "计算中..."
+  "totpComputingPlaceholder": "计算中...",
+  "settingsGroupDiagnostics": "诊断与反馈",
+  "settingsDiagnosticLoggingTitle": "启用本地诊断日志",
+  "settingsDiagnosticLoggingSubtitle": "记录运行错误与诊断事件到脱敏日志文件（不包含密码、密钥或网址）",
+  "settingsViewDiagnosticsTitle": "查看与导出诊断日志",
+  "settingsViewDiagnosticsSubtitle": "检查已脱敏的运行日志、导出日志文件或清空记录",
+  "settingsGithubFeedbackTitle": "一键提交 GitHub 问题反馈",
+  "settingsGithubFeedbackSubtitle": "自动导入脱敏日志与环境信息，直达 GitHub Issue 页面",
+  "menuHelpDiagnostics": "查看诊断日志",
+  "menuHelpFeedback": "提交 GitHub 反馈...",
+  "diagLogViewerTitle": "诊断日志",
+  "diagLogStatusEnabled": "日志记录已开启",
+  "diagLogStatusDisabled": "日志记录已关闭（仅内存缓存）",
+  "diagLogStatsSummary": "{count} 条记录 · {size}",
+  "@diagLogStatsSummary": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "diagLogEmptyHint": "暂无诊断日志。若要排查问题，请先开启本地诊断日志后复现问题。",
+  "diagCopyLogs": "复制日志",
+  "diagLogsCopiedToast": "脱敏诊断日志已复制到剪贴板",
+  "diagExportLogs": "导出日志",
+  "diagExportLogsDialogTitle": "导出诊断日志",
+  "diagExportSuccessToast": "诊断日志已导出至 {path}",
+  "@diagExportSuccessToast": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "diagExportFailedToast": "导出诊断日志失败：{error}",
+  "@diagExportFailedToast": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "diagClearLogs": "清空日志",
+  "diagLogsClearedToast": "已清空诊断日志",
+  "diagSubmitToGithub": "提交到 GitHub 反馈",
+  "feedbackGithubTitle": "提交 GitHub 问题反馈",
+  "feedbackTypeBug": "Bug 反馈",
+  "feedbackTypeFeature": "功能建议",
+  "feedbackTitleLabel": "反馈标题（可选）",
+  "feedbackTitleHint": "简要描述遇到的问题或建议",
+  "feedbackDescLabel": "问题描述 / 复现步骤",
+  "feedbackDescHint": "请描述问题现象、复现步骤或改进建议...",
+  "feedbackIncludeLogsTitle": "自动导入诊断日志（已脱敏）",
+  "feedbackIncludeLogsSubtitle": "自动脱敏密码、密钥、TOTP、邮箱、网址与用户目录后附带到反馈内容",
+  "feedbackImportLogFile": "导入外部日志文件...",
+  "feedbackImportLogFileDialogTitle": "选择要导入的日志文件",
+  "feedbackImportedFileChip": "已导入 {name}（{lines} 行）",
+  "@feedbackImportedFileChip": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "lines": {
+        "type": "int"
+      }
+    }
+  },
+  "feedbackImportFailedToast": "读取日志文件失败：{error}",
+  "@feedbackImportFailedToast": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "feedbackLoggingOffBanner": "当前未开启本地诊断日志且暂无缓存记录，建议先开启后再复现问题。",
+  "feedbackEnableLoggingNow": "立即开启",
+  "feedbackLogsLineCount": "当前将附带 {lines} 行脱敏日志",
+  "@feedbackLogsLineCount": {
+    "placeholders": {
+      "lines": {
+        "type": "int"
+      }
+    }
+  },
+  "feedbackNoLogsWillAttach": "当前无可用日志，将仅附带环境信息",
+  "feedbackOpenGithubBtn": "一键导入并打开 GitHub",
+  "feedbackOpenedToast": "已打开 GitHub 反馈页面，完整内容也已复制到剪贴板",
+  "feedbackOpenedTruncatedToast": "已打开 GitHub 反馈页面（日志较长已在 URL 中截断，完整内容已复制到剪贴板可直接 Ctrl+V 粘贴）",
+  "feedbackLaunchFailedToast": "无法打开浏览器，完整反馈内容已复制到剪贴板，请手动访问 GitHub Issues 粘贴提交"
 }

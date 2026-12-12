@@ -17,19 +17,16 @@
   "actionAll": "Todos",
   "actionPopular": "Populares",
   "actionClear": "Vaciar",
-
   "trayShowMainWindow": "Abrir ventana principal de VaultPass",
   "trayFloatingAssistant": "Asistente flotante (Ctrl+Alt+V)",
   "trayLockNow": "Bloquear bóveda ahora",
   "trayExitApp": "Salir de VaultPass",
-
   "browserPairingTitle": "Emparejamiento seguro de extensión",
   "browserPairingClient": "Cliente: {clientName}",
   "browserPairingOrigin": "Origen: {origin}",
   "browserPairingInstruction": "Introduce el siguiente código de 6 dígitos en la ventana emergente de la extensión para completar el intercambio de claves X25519:",
   "browserPairingAttempts": "Intentos restantes: {attempts} (válido 2 minutos)",
   "browserPairingReject": "Rechazar / Cancelar",
-
   "settingsTitle": "Ajustes",
   "settingsTitleSync": "Ajustes y sincronización",
   "settingsCloseTooltip": "Cerrar ajustes",
@@ -170,7 +167,6 @@
   "settingsAboutTitle": "VaultPass Gestor de Contraseñas Multiplataforma",
   "settingsAboutEngineNative": "Motor criptográfico nativo Rust (mlock + zxcvbn)",
   "settingsAboutEngineDart": "Motor criptográfico compatible Dart",
-
   "categoryLogin": "Inicio de sesión",
   "categoryCreditCard": "Tarjeta de crédito",
   "categoryIdentity": "Identidad",
@@ -183,7 +179,6 @@
   "categoryWifi": "Wi-Fi",
   "categoryMisc": "Varios",
   "categoryPasskey": "Clave de acceso",
-
   "auditStrongLabel": "Segura",
   "auditStrongDesc": "Contraseñas robustas sin reutilización ni antigüedad",
   "auditBreachedLabel": "Filtrada",
@@ -198,17 +193,14 @@
   "auditMissing2faDesc": "Inicios de sesión sin código de verificación TOTP",
   "auditExpiringLabel": "Por caducar",
   "auditExpiringDesc": "Tarjetas o documentos caducados o que caducan en 60 días",
-
   "sortTitle": "Título",
   "sortChineseFirstChar": "Carácter inicial chino",
   "sortUpdatedAt": "Fecha de modificación",
   "sortCreatedAt": "Fecha de creación",
-
   "browseAllItems": "Todos los elementos",
   "browseFavorites": "Favoritos",
   "browseCategory": "Categoría",
   "browseAudit": "Auditoría de seguridad",
-
   "sidebarOther": "Otros",
   "sidebarTotp": "Códigos de un uso",
   "sidebarAttachments": "Adjuntos",
@@ -236,7 +228,6 @@
   "sidebarUnlockWithBiometric": "Desbloqueo biométrico",
   "sidebarUnlocking": "Desbloqueando...",
   "sidebarUnlock": "Desbloquear",
-
   "labelPinCode": "PIN",
   "labelMasterPassword": "Contraseña maestra",
   "tooltipShowContent": "Mostrar",
@@ -252,7 +243,6 @@
   "unlockBlockLoadingSettings": "Cargando ajustes de seguridad...",
   "unlockBlockOsRebooted": "Se detectó un reinicio del sistema. Introduce tu contraseña maestra.",
   "unlockBlockAppRestarted": "Introduce tu contraseña maestra tras reiniciar la aplicación.",
-
   "onboardingDefaultVaultName": "Bóveda personal",
   "onboardingSubtitle": "Sin conexión primero · Argon2id + AES-256-GCM",
   "onboardingIntro": "Todas tus contraseñas se cifran localmente sin servidor central. Configura una contraseña maestra (no se puede recuperar si la olvidas).",
@@ -274,7 +264,6 @@
   "onboardingBackupPwdHint": "Introduce la contraseña maestra de este archivo .vpx",
   "onboardingRestoreAction": "Restaurar",
   "onboardingRestoreFailed": "Error al restaurar: {error}",
-
   "menuFile": "Archivo",
   "menuFileNewVault": "Nueva bóveda...",
   "menuFileImport": "Importar contraseñas (CSV / JSON / TXT)...",
@@ -288,6 +277,15 @@
   "menuViewSortChinese": "Ordenar por carácter inicial chino",
   "menuViewSortUpdated": "Ordenar por actualización",
   "menuViewSortCreated": "Ordenar por creación",
+  "menuViewShowItemCount": "Mostrar recuento de elementos",
+  "menuViewHideSensitive": "Ocultar datos confidenciales",
+  "menuViewCategories": "Categorías",
+  "menuViewTags": "Etiquetas",
+  "menuViewAuditInSidebar": "Auditoría en la barra lateral",
+  "menuViewShowOldPasswords": "Mostrar contraseñas antiguas",
+  "menuViewOthers": "Otros",
+  "menuViewPrevGroup": "Grupo anterior",
+  "menuViewNextGroup": "Siguiente grupo",
   "menuItem": "Elemento",
   "menuItemDuplicate": "Duplicar",
   "menuItemArchive": "Archivar",
@@ -307,7 +305,6 @@
   "menuToolsBreachCheck": "Comprobar filtraciones (k-anonimato)",
   "menuHelp": "Ayuda",
   "menuHelpAbout": "Acerca de VaultPass",
-
   "homeCreateVaultHint": "Nombre de bóveda (ej. Trabajo)",
   "homeAboutBody": "VaultPass v{version}\n\n• Gestor de contraseñas multiplataforma local (Argon2id + AES-256-GCM · {engine})\n• Aislamiento multibóveda, TOTP 2FA, {templateCount} plantillas, sincronización WebDAV E2E y detección k-anónima de filtraciones.",
   "homeAboutEngineNative": "Motor criptográfico nativo Rust",
@@ -339,7 +336,6 @@
   "homeClipboardBanner": "El portapapeles se limpiará en {seconds}s",
   "copiedWithAutoClear": "\"{label}\" copiado (se borra en {seconds}s)",
   "copiedWithoutAutoClear": "\"{label}\" copiado",
-
   "dashboardBadge": "VaultPass Cifrado Local",
   "dashboardSecurityScore": "Puntuación de seguridad",
   "dashboardScoreExcellent": "Óptima",
@@ -368,7 +364,6 @@
   "dashboardTotpCardLabel": "Códigos 2FA",
   "dashboardTotpDialogTitle": "Con TOTP 2FA",
   "dashboardTotpDialogBody": "Elementos vinculados con secretos TOTP RFC 6238; pulsa para ver códigos en tiempo real.",
-
   "listEmptyTrashTitle": "¿Vaciar la papelera?",
   "listEmptyTrashBody": "Todos los elementos de la papelera se eliminarán permanentemente sin posibilidad de recuperación.",
   "listEmptyTrashConfirm": "Eliminar para siempre",
@@ -384,7 +379,6 @@
   "itemAttachmentCount": "{count} adjunto(s)",
   "listCopyPasswordTooltip": "Copiar contraseña",
   "listCopiedPasswordToast": "Contraseña copiada al portapapeles",
-
   "detailPreviewCopyContent": "Copiar contenido",
   "detailPreviewFailed": "Error al previsualizar adjunto: {error}",
   "detailExportAttTitle": "Exportar adjunto cifrado \"{fileName}\"",
@@ -421,7 +415,6 @@
   "detailAttExportTooltip": "Descifrar y exportar",
   "detailAttDeleteTooltip": "Eliminar adjunto",
   "detailLastUpdated": "Última actualización: {time}",
-
   "assistantTitle": "Asistente VaultPass",
   "assistantLockTooltip": "Bloquear bóveda",
   "assistantExpandMainTooltip": "Expandir ventana principal",
@@ -438,7 +431,6 @@
   "assistantCopiedLabelTotp": "Código 2FA",
   "assistantCopiedToast": "{label} copiado (se borra en {seconds}s)",
   "assistantCopiedToastPlain": "{label} copiado",
-
   "addItemTitle": "Añadir elemento",
   "addItemSearchHint": "Buscar en todas las categorías...",
   "addItemDefault": "Predeterminado",
@@ -447,7 +439,6 @@
   "addItemClipboardNoteTitle": "Nota del portapapeles",
   "addItemNoMatch": "No hay plantillas ni categorías coincidentes",
   "addItemCreateDefaultLogin": "Crear inicio de sesión predeterminado",
-
   "editorNewTitle": "Nuevo: {category}",
   "editorEditTitle": "Editar elemento",
   "editorTitleLabel": "Título *",
@@ -477,7 +468,6 @@
   "editorTotpSelectTitle": "Seleccionar cuenta 2FA",
   "editorTotpAccountFallback": "Cuenta #{index}",
   "editorTotpFilledToast": "Configuración 2FA aplicada",
-
   "fieldTypeText": "Texto",
   "fieldTypeEmail": "Correo electrónico",
   "fieldTypePhone": "Teléfono",
@@ -486,7 +476,6 @@
   "fieldTypeTotp": "Secreto TOTP",
   "fieldTypePasskey": "Clave de acceso",
   "fieldTypeNote": "Nota multilínea",
-
   "fieldLabelUsername": "Usuario / Cuenta",
   "fieldLabelUsernameShort": "Usuario",
   "fieldLabelEmail": "Correo",
@@ -541,7 +530,6 @@
   "fieldLabelPasskeyId": "Passkey / Clave pública",
   "fieldLabelPasskeyPrivateKey": "Clave privada / credencial",
   "fieldLabelPasskeyRecovery": "Código de recuperación",
-
   "strengthEnterPassword": "Introduce una contraseña",
   "strengthPrefix": "Seguridad: {level}",
   "strengthVeryWeak": "Muy débil",
@@ -549,7 +537,6 @@
   "strengthFair": "Aceptable",
   "strengthStrong": "Fuerte",
   "strengthVeryStrong": "Muy fuerte",
-
   "templatePickerTitle": "Elegir plantilla de inicio",
   "templatePickerSearchHint": "Buscar sitio o URL (ej. Google, Steam)...",
   "templatePickerEmpty": "No hay plantillas coincidentes",
@@ -557,7 +544,6 @@
   "templatePickerCreateNamed": "Crear acceso personalizado para \"{name}\"",
   "templatePickerCustomTitle": "Acceso personalizado (en blanco)",
   "templatePickerCustomSubtitle": "Introducir nombre del sitio y URL manualmente",
-
   "auditTitle": "Auditoría de seguridad",
   "auditGoodEmpty": "¡Todo en orden! No hay elementos de riesgo",
   "auditScoreTitle": "Salud de contraseñas",
@@ -576,9 +562,7 @@
   "auditCardExpiringTitle": "Tarjetas o documentos por caducar",
   "auditCardExpiringSubtitle": "Caducan en menos de 60 días",
   "auditCardExpiringGroup": "Tarjetas y documentos por caducar",
-
   "browseOpenMenuTooltip": "Abrir categorías",
-
   "pwdGenTitle": "Generador de contraseñas",
   "pwdGenRegenerate": "Regenerar",
   "pwdGenUseThis": "Usar contraseña",
@@ -601,13 +585,11 @@
   "pwdGenCapitalize": "Inicial en mayúscula",
   "pwdGenIncludeNumber": "Añadir número aleatorio",
   "pwdGenWordlistHint": "Diccionario: EFF de 7.776 palabras (~12,9 bits/palabra)",
-
   "totpScreenTitle": "Códigos de un uso (2FA)",
   "totpImportTooltip": "Escanear / Importar 2FA",
   "totpManualAddTooltip": "Añadir acceso con TOTP manualmente",
   "totpEmptyHint": "No hay elementos con TOTP.\nEscanea un QR, captura de pantalla o pega un enlace otpauth://.",
   "totpCopiedToast": "Código 2FA de {title} copiado",
-
   "totpSheetTitle": "Escanear / Importar código 2FA",
   "totpSheetCameraTitle": "Escanear con cámara",
   "totpSheetCameraSubtitle": "Lee un QR 2FA web o migración de Google Authenticator",
@@ -639,13 +621,11 @@
   "totpBatchHotpSkipped": "Nota: se omitieron {count} elemento(s) HOTP.",
   "totpBatchImportBtn": "Importar seleccionados ({count})",
   "totpBatchImportedToast": "Se importaron {count} acceso(s) 2FA",
-
   "qrScannerTitle": "Escanear QR 2FA",
   "qrFlashOffTooltip": "Apagar flash",
   "qrFlashOnTooltip": "Encender flash",
   "qrGalleryBtn": "Galería",
   "qrScannerHint": "Alinea el código QR 2FA o de migración dentro del marco",
-
   "webdavConfigTitle": "Sincronización WebDAV · {name}",
   "webdavConfigInfo": "Todos los datos se cifran localmente con AES-256-GCM antes de subirse a tu servidor WebDAV.",
   "webdavPresetJianguoyun": "Preajuste Jianguoyun",
@@ -661,7 +641,6 @@
   "webdavSaveAndSyncBtn": "Guardar y sincronizar",
   "webdavRequireUrlAndUser": "Introduce la URL del servidor WebDAV y el usuario",
   "webdavSaveAndSyncDone": "Guardado y sincronizado: {downloaded} descargados, {uploaded} subidos",
-
   "webdavRestoreTitle": "Restaurar bóveda desde WebDAV",
   "webdavRestoreScanBtn": "Buscar bóvedas remotas (.vpx / incremental)",
   "webdavRestoreScanningBtn": "Buscando...",
@@ -676,7 +655,6 @@
   "webdavRestoreActionBusy": "Restaurando...",
   "webdavRestoreLinkedToast": "\"{name}\" restaurada desde WebDAV y vinculada",
   "webdavRestoreClonedToast": "Ya existe ese ID localmente; importada como copia \"{name}\"",
-
   "exportVerifyTitle": "Verificar identidad para exportar",
   "exportVerifyHeader": "Bóveda: {vaultName}\nFormato: {formatLabel}",
   "exportVerifyPlaintextWarn": "Advertencia: {ext} es texto plano sin cifrar. Todas las contraseñas y secretos TOTP serán legibles. ¡Guárdalo de forma segura y elimínalo tras migrar!",
@@ -708,5 +686,49 @@
   "totpInvalidConfigHint": "Configuración TOTP no válida; comprueba la clave o vuelve a escanear el QR",
   "totpMultiMigrationHint": "Se detectaron varias cuentas en el QR de migración; pulsa el icono de escaneo a la derecha para elegir una o usa la pantalla TOTP para importar en lote",
   "detailTotpSecretLabel": "Configuración secreta TOTP",
-  "totpComputingPlaceholder": "Generando..."
+  "totpComputingPlaceholder": "Generando...",
+  "settingsGroupDiagnostics": "Diagnóstico y comentarios",
+  "settingsDiagnosticLoggingTitle": "Habilitar registro de diagnóstico local",
+  "settingsDiagnosticLoggingSubtitle": "Guarda errores y eventos de diagnóstico en archivos censurados (sin contraseñas, claves ni URLs)",
+  "settingsViewDiagnosticsTitle": "Ver y exportar registros de diagnóstico",
+  "settingsViewDiagnosticsSubtitle": "Revisa los registros censurados, expórtalos o limpia el historial",
+  "settingsGithubFeedbackTitle": "Enviar comentarios a GitHub",
+  "settingsGithubFeedbackSubtitle": "Adjunta automáticamente registros censurados e info del entorno en GitHub Issues",
+  "menuHelpDiagnostics": "Ver registros de diagnóstico",
+  "menuHelpFeedback": "Enviar comentarios a GitHub...",
+  "diagLogViewerTitle": "Registros de diagnóstico",
+  "diagLogStatusEnabled": "Registro activado",
+  "diagLogStatusDisabled": "Registro desactivado (solo memoria)",
+  "diagLogStatsSummary": "{count} entradas · {size}",
+  "diagLogEmptyHint": "Aún no hay registros de diagnóstico. Activa el registro local y reproduce el problema para investigarlo.",
+  "diagCopyLogs": "Copiar registros",
+  "diagLogsCopiedToast": "Registros de diagnóstico censurados copiados al portapapeles",
+  "diagExportLogs": "Exportar registros",
+  "diagExportLogsDialogTitle": "Exportar registros de diagnóstico",
+  "diagExportSuccessToast": "Registros exportados a {path}",
+  "diagExportFailedToast": "Error al exportar registros: {error}",
+  "diagClearLogs": "Limpiar registros",
+  "diagLogsClearedToast": "Registros de diagnóstico limpiados",
+  "diagSubmitToGithub": "Enviar a GitHub",
+  "feedbackGithubTitle": "Enviar comentarios a GitHub",
+  "feedbackTypeBug": "Reporte de error",
+  "feedbackTypeFeature": "Sugerencia",
+  "feedbackTitleLabel": "Título (opcional)",
+  "feedbackTitleHint": "Resumen breve del problema o sugerencia",
+  "feedbackDescLabel": "Descripción / Pasos para reproducir",
+  "feedbackDescHint": "Describe lo sucedido, los pasos para reproducirlo o tu sugerencia...",
+  "feedbackIncludeLogsTitle": "Importar registros automáticamente (censurados)",
+  "feedbackIncludeLogsSubtitle": "Oculta contraseñas, claves, TOTP, correos, URLs y rutas de usuario antes de adjuntar",
+  "feedbackImportLogFile": "Importar archivo de registro externo...",
+  "feedbackImportLogFileDialogTitle": "Selecciona un archivo de registro",
+  "feedbackImportedFileChip": "Importado {name} ({lines} líneas)",
+  "feedbackImportFailedToast": "Error al leer el archivo de registro: {error}",
+  "feedbackLoggingOffBanner": "El registro local está desactivado y no hay registros en memoria. Actívalo antes de reproducir el problema.",
+  "feedbackEnableLoggingNow": "Activar ahora",
+  "feedbackLogsLineCount": "Se adjuntarán {lines} líneas de registro censuradas",
+  "feedbackNoLogsWillAttach": "No hay registros disponibles; solo se adjuntará información del entorno",
+  "feedbackOpenGithubBtn": "Importar y abrir GitHub",
+  "feedbackOpenedToast": "Se abrió la página de GitHub y se copió el informe completo al portapapeles",
+  "feedbackOpenedTruncatedToast": "Se abrió GitHub (registros truncados en la URL; el informe completo se copió al portapapeles)",
+  "feedbackLaunchFailedToast": "No se pudo abrir el navegador. El informe completo se copió al portapapeles para pegarlo en GitHub Issues"
 }

@@ -233,7 +233,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: 230px;
+  max-height: 300px;
   overflow-y: auto;
 }
 
@@ -263,8 +263,89 @@ body {
   word-break: break-all;
 }
 
+.cred-totp {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.cred-totp:hover {
+  border-color: var(--primary);
+}
+
+.cred-totp:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.cred-totp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cred-totp-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cred-totp-label {
+  font-size: 11px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.cred-totp-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: var(--primary);
+}
+
+.cred-totp-timer {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.cred-totp-track {
+  height: 3px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.cred-totp-bar {
+  height: 100%;
+  width: 100%;
+  background: var(--primary);
+  transition: width 0.2s linear, background-color 0.2s ease;
+}
+
+.cred-totp.is-urgent .cred-totp-code,
+.cred-totp.is-urgent .cred-totp-timer {
+  color: var(--danger);
+}
+
+.cred-totp.is-urgent .cred-totp-bar {
+  background: var(--danger);
+}
+
 .cred-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
 

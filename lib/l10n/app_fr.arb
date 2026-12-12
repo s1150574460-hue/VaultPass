@@ -17,19 +17,16 @@
   "actionAll": "Tout",
   "actionPopular": "Populaires",
   "actionClear": "Vider",
-
   "trayShowMainWindow": "Ouvrir la fenêtre principale VaultPass",
   "trayFloatingAssistant": "Assistant flottant (Ctrl+Alt+V)",
   "trayLockNow": "Verrouiller le coffre",
   "trayExitApp": "Quitter VaultPass",
-
   "browserPairingTitle": "Jumelage sécurisé d'extension",
   "browserPairingClient": "Client : {clientName}",
   "browserPairingOrigin": "Origine : {origin}",
   "browserPairingInstruction": "Saisissez le code à 6 chiffres suivant dans la fenêtre de l'extension pour finaliser l'échange de clés X25519 :",
   "browserPairingAttempts": "Tentatives restantes : {attempts} (valable 2 minutes)",
   "browserPairingReject": "Refuser / Annuler",
-
   "settingsTitle": "Paramètres",
   "settingsTitleSync": "Paramètres et synchro",
   "settingsCloseTooltip": "Fermer les paramètres",
@@ -170,7 +167,6 @@
   "settingsAboutTitle": "VaultPass Gestionnaire de mots de passe",
   "settingsAboutEngineNative": "Moteur cryptographique natif Rust (mlock + zxcvbn)",
   "settingsAboutEngineDart": "Moteur cryptographique compatible Dart",
-
   "categoryLogin": "Connexion",
   "categoryCreditCard": "Carte bancaire",
   "categoryIdentity": "Identité",
@@ -183,7 +179,6 @@
   "categoryWifi": "Wi-Fi",
   "categoryMisc": "Divers",
   "categoryPasskey": "Clé d'accès",
-
   "auditStrongLabel": "Fort",
   "auditStrongDesc": "Mots de passe robustes sans réutilisation ni ancienneté",
   "auditBreachedLabel": "Compromis",
@@ -198,17 +193,14 @@
   "auditMissing2faDesc": "Connexions sans code TOTP associé",
   "auditExpiringLabel": "Expire bientôt",
   "auditExpiringDesc": "Cartes ou pièces expirées ou expirant sous 60 jours",
-
   "sortTitle": "Titre",
   "sortChineseFirstChar": "Premier caractère chinois",
   "sortUpdatedAt": "Date de modification",
   "sortCreatedAt": "Date de création",
-
   "browseAllItems": "Tous les éléments",
   "browseFavorites": "Favoris",
   "browseCategory": "Catégorie",
   "browseAudit": "Audit de sécurité",
-
   "sidebarOther": "Autre",
   "sidebarTotp": "Codes à usage unique",
   "sidebarAttachments": "Pièces jointes",
@@ -236,7 +228,6 @@
   "sidebarUnlockWithBiometric": "Déverrouillage biométrique",
   "sidebarUnlocking": "Déverrouillage...",
   "sidebarUnlock": "Déverrouiller",
-
   "labelPinCode": "Code PIN",
   "labelMasterPassword": "Mot de passe maître",
   "tooltipShowContent": "Afficher",
@@ -252,7 +243,6 @@
   "unlockBlockLoadingSettings": "Chargement des paramètres de sécurité...",
   "unlockBlockOsRebooted": "Redémarrage système détecté. Saisissez le mot de passe maître.",
   "unlockBlockAppRestarted": "Saisissez le mot de passe maître après le redémarrage de l'app.",
-
   "onboardingDefaultVaultName": "Coffre personnel",
   "onboardingSubtitle": "Hors ligne d'abord · Argon2id + AES-256-GCM",
   "onboardingIntro": "Vos mots de passe sont chiffrés localement sans serveur central. Définissez un mot de passe maître (irrécupérable en cas d'oubli).",
@@ -274,7 +264,6 @@
   "onboardingBackupPwdHint": "Saisissez le mot de passe maître de ce coffre .vpx",
   "onboardingRestoreAction": "Restaurer",
   "onboardingRestoreFailed": "Échec de restauration : {error}",
-
   "menuFile": "Fichier",
   "menuFileNewVault": "Nouveau coffre...",
   "menuFileImport": "Importer des mots de passe (CSV / JSON / TXT)...",
@@ -288,6 +277,15 @@
   "menuViewSortChinese": "Trier par caractère chinois",
   "menuViewSortUpdated": "Trier par date de modification",
   "menuViewSortCreated": "Trier par date de création",
+  "menuViewShowItemCount": "Afficher le nombre d'éléments",
+  "menuViewHideSensitive": "Masquer les données sensibles",
+  "menuViewCategories": "Catégories",
+  "menuViewTags": "Étiquettes",
+  "menuViewAuditInSidebar": "Audit dans la barre latérale",
+  "menuViewShowOldPasswords": "Afficher les anciens mots de passe",
+  "menuViewOthers": "Autres",
+  "menuViewPrevGroup": "Groupe précédent",
+  "menuViewNextGroup": "Groupe suivant",
   "menuItem": "Élément",
   "menuItemDuplicate": "Dupliquer",
   "menuItemArchive": "Archiver",
@@ -307,7 +305,6 @@
   "menuToolsBreachCheck": "Vérification des fuites (k-anonymat)",
   "menuHelp": "Aide",
   "menuHelpAbout": "À propos de VaultPass",
-
   "homeCreateVaultHint": "Nom du coffre (ex. Travail)",
   "homeAboutBody": "VaultPass v{version}\n\n• Gestionnaire de mots de passe local multiplateforme (Argon2id + AES-256-GCM · {engine})\n• Isolation multi-coffres, TOTP 2FA, {templateCount} modèles de connexion, synchro WebDAV E2EE et contrôle k-anonyme de fuites.",
   "homeAboutEngineNative": "Moteur cryptographique natif Rust",
@@ -339,7 +336,6 @@
   "homeClipboardBanner": "Presse-papiers effacé dans {seconds}s",
   "copiedWithAutoClear": "« {label} » copié (effacement dans {seconds}s)",
   "copiedWithoutAutoClear": "« {label} » copié",
-
   "dashboardBadge": "VaultPass Chiffrement Local",
   "dashboardSecurityScore": "Score de sécurité",
   "dashboardScoreExcellent": "Optimal",
@@ -368,7 +364,6 @@
   "dashboardTotpCardLabel": "Codes 2FA",
   "dashboardTotpDialogTitle": "TOTP 2FA activé",
   "dashboardTotpDialogBody": "Éléments liés à des secrets TOTP RFC 6238 ; touchez pour afficher les codes en direct.",
-
   "listEmptyTrashTitle": "Vider la corbeille ?",
   "listEmptyTrashBody": "Tous les éléments de la corbeille seront supprimés définitivement.",
   "listEmptyTrashConfirm": "Supprimer définitivement",
@@ -384,7 +379,6 @@
   "itemAttachmentCount": "{count} pièce(s) jointe(s)",
   "listCopyPasswordTooltip": "Copier le mot de passe",
   "listCopiedPasswordToast": "Mot de passe copié",
-
   "detailPreviewCopyContent": "Copier le contenu",
   "detailPreviewFailed": "Échec de l'aperçu : {error}",
   "detailExportAttTitle": "Exporter la pièce jointe « {fileName} »",
@@ -421,7 +415,6 @@
   "detailAttExportTooltip": "Déchiffrer et exporter",
   "detailAttDeleteTooltip": "Supprimer",
   "detailLastUpdated": "Mis à jour : {time}",
-
   "assistantTitle": "Assistant VaultPass",
   "assistantLockTooltip": "Verrouiller",
   "assistantExpandMainTooltip": "Agrandir la fenêtre",
@@ -438,7 +431,6 @@
   "assistantCopiedLabelTotp": "Code 2FA",
   "assistantCopiedToast": "{label} copié (effacé dans {seconds}s)",
   "assistantCopiedToastPlain": "{label} copié",
-
   "addItemTitle": "Ajouter un élément",
   "addItemSearchHint": "Rechercher dans toutes les catégories...",
   "addItemDefault": "Par défaut",
@@ -447,7 +439,6 @@
   "addItemClipboardNoteTitle": "Note du presse-papiers",
   "addItemNoMatch": "Aucun modèle ou catégorie trouvé",
   "addItemCreateDefaultLogin": "Créer une connexion par défaut",
-
   "editorNewTitle": "Nouveau : {category}",
   "editorEditTitle": "Modifier l'élément",
   "editorTitleLabel": "Titre *",
@@ -477,7 +468,6 @@
   "editorTotpSelectTitle": "Choisir le compte 2FA",
   "editorTotpAccountFallback": "Compte #{index}",
   "editorTotpFilledToast": "Configuration 2FA remplie",
-
   "fieldTypeText": "Texte",
   "fieldTypeEmail": "E-mail",
   "fieldTypePhone": "Téléphone",
@@ -486,7 +476,6 @@
   "fieldTypeTotp": "Secret TOTP",
   "fieldTypePasskey": "Clé d'accès",
   "fieldTypeNote": "Note multiligne",
-
   "fieldLabelUsername": "Nom d'utilisateur / Compte",
   "fieldLabelUsernameShort": "Nom d'utilisateur",
   "fieldLabelEmail": "E-mail",
@@ -541,7 +530,6 @@
   "fieldLabelPasskeyId": "Passkey / Clé publique",
   "fieldLabelPasskeyPrivateKey": "Clé privée / d'identification",
   "fieldLabelPasskeyRecovery": "Code de récupération",
-
   "strengthEnterPassword": "Saisissez un mot de passe",
   "strengthPrefix": "Robustesse : {level}",
   "strengthVeryWeak": "Très faible",
@@ -549,7 +537,6 @@
   "strengthFair": "Moyen",
   "strengthStrong": "Fort",
   "strengthVeryStrong": "Très fort",
-
   "templatePickerTitle": "Choisir un modèle",
   "templatePickerSearchHint": "Rechercher un site ou une URL (ex. Google, Steam)...",
   "templatePickerEmpty": "Aucun modèle trouvé",
@@ -557,7 +544,6 @@
   "templatePickerCreateNamed": "Créer une connexion personnalisée pour « {name} »",
   "templatePickerCustomTitle": "Connexion personnalisée (vide)",
   "templatePickerCustomSubtitle": "Saisir le nom et l'URL manuellement",
-
   "auditTitle": "Audit de sécurité",
   "auditGoodEmpty": "Tout est bon ! Aucun élément à risque",
   "auditScoreTitle": "Score de santé",
@@ -576,9 +562,7 @@
   "auditCardExpiringTitle": "Cartes ou pièces expirant bientôt",
   "auditCardExpiringSubtitle": "Expire sous 60 jours",
   "auditCardExpiringGroup": "Cartes et pièces expirant bientôt",
-
   "browseOpenMenuTooltip": "Ouvrir les catégories",
-
   "pwdGenTitle": "Générateur de mots de passe",
   "pwdGenRegenerate": "Régénérer",
   "pwdGenUseThis": "Utiliser",
@@ -601,13 +585,11 @@
   "pwdGenCapitalize": "Majuscule initiale",
   "pwdGenIncludeNumber": "Ajouter un chiffre aléatoire",
   "pwdGenWordlistHint": "Liste : EFF 7 776 mots (~12,9 bits/mot)",
-
   "totpScreenTitle": "Codes à usage unique (2FA)",
   "totpImportTooltip": "Scanner / Importer 2FA",
   "totpManualAddTooltip": "Ajouter manuellement avec TOTP",
   "totpEmptyHint": "Aucun élément avec TOTP.\nScannez un QR code, une capture ou collez un lien otpauth://.",
   "totpCopiedToast": "Code 2FA de {title} copié",
-
   "totpSheetTitle": "Scanner / Importer un code 2FA",
   "totpSheetCameraTitle": "Scanner avec la caméra",
   "totpSheetCameraSubtitle": "Scanner un QR 2FA ou une migration Google Authenticator",
@@ -639,13 +621,11 @@
   "totpBatchHotpSkipped": "Note : {count} élément(s) HOTP ignoré(s).",
   "totpBatchImportBtn": "Importer la sélection ({count})",
   "totpBatchImportedToast": "{count} connexion(s) 2FA importée(s)",
-
   "qrScannerTitle": "Scanner un QR 2FA",
   "qrFlashOffTooltip": "Éteindre le flash",
   "qrFlashOnTooltip": "Allumer le flash",
   "qrGalleryBtn": "Galerie",
   "qrScannerHint": "Alignez le QR code 2FA ou de migration dans le cadre",
-
   "webdavConfigTitle": "Synchro WebDAV · {name}",
   "webdavConfigInfo": "Toutes les données sont chiffrées localement en AES-256-GCM avant l'envoi vers votre serveur WebDAV.",
   "webdavPresetJianguoyun": "Préréglage Jianguoyun",
@@ -661,7 +641,6 @@
   "webdavSaveAndSyncBtn": "Enregistrer et synchroniser",
   "webdavRequireUrlAndUser": "Saisissez l'URL du serveur WebDAV et l'identifiant",
   "webdavSaveAndSyncDone": "Enregistré et synchronisé : {downloaded} reçu(s), {uploaded} envoyé(s)",
-
   "webdavRestoreTitle": "Restaurer depuis WebDAV",
   "webdavRestoreScanBtn": "Analyser les coffres distants (.vpx / incrémental)",
   "webdavRestoreScanningBtn": "Analyse...",
@@ -676,7 +655,6 @@
   "webdavRestoreActionBusy": "Restauration...",
   "webdavRestoreLinkedToast": "« {name} » restauré depuis WebDAV et lié",
   "webdavRestoreClonedToast": "Un coffre avec cet ID existe déjà ; importé en tant que « {name} »",
-
   "exportVerifyTitle": "Vérification avant export",
   "exportVerifyHeader": "Coffre : {vaultName}\nFormat : {formatLabel}",
   "exportVerifyPlaintextWarn": "Avertissement : {ext} est en texte brut sans chiffrement. Tous les mots de passe et secrets TOTP seront lisibles. Conservez-le en lieu sûr et supprimez-le après migration !",
@@ -708,5 +686,49 @@
   "totpInvalidConfigHint": "Configuration TOTP invalide ; vérifiez la clé ou scannez à nouveau le code QR",
   "totpMultiMigrationHint": "Plusieurs comptes détectés dans le QR de migration ; appuyez sur l'icône de scan à droite pour en choisir un ou importez-les en lot depuis l'écran TOTP",
   "detailTotpSecretLabel": "Configuration secrète TOTP",
-  "totpComputingPlaceholder": "Génération..."
+  "totpComputingPlaceholder": "Génération...",
+  "settingsGroupDiagnostics": "Diagnostics et commentaires",
+  "settingsDiagnosticLoggingTitle": "Activer la journalisation locale",
+  "settingsDiagnosticLoggingSubtitle": "Enregistre les erreurs et diagnostics dans des fichiers expurgés (sans mots de passe, clés ni URL)",
+  "settingsViewDiagnosticsTitle": "Afficher et exporter les journaux",
+  "settingsViewDiagnosticsSubtitle": "Consulter les journaux expurgés, exporter un fichier ou vider l'historique",
+  "settingsGithubFeedbackTitle": "Envoyer un retour sur GitHub",
+  "settingsGithubFeedbackSubtitle": "Joindre automatiquement les journaux expurgés et l'environnement sur GitHub Issues",
+  "menuHelpDiagnostics": "Afficher les journaux de diagnostic",
+  "menuHelpFeedback": "Envoyer un retour GitHub...",
+  "diagLogViewerTitle": "Journaux de diagnostic",
+  "diagLogStatusEnabled": "Journalisation activée",
+  "diagLogStatusDisabled": "Journalisation désactivée (mémoire seule)",
+  "diagLogStatsSummary": "{count} entrées · {size}",
+  "diagLogEmptyHint": "Aucun journal pour le moment. Activez la journalisation locale puis reproduisez le problème.",
+  "diagCopyLogs": "Copier les journaux",
+  "diagLogsCopiedToast": "Journaux expurgés copiés dans le presse-papiers",
+  "diagExportLogs": "Exporter les journaux",
+  "diagExportLogsDialogTitle": "Exporter les journaux de diagnostic",
+  "diagExportSuccessToast": "Journaux exportés vers {path}",
+  "diagExportFailedToast": "Échec de l'exportation des journaux : {error}",
+  "diagClearLogs": "Effacer les journaux",
+  "diagLogsClearedToast": "Journaux de diagnostic effacés",
+  "diagSubmitToGithub": "Envoyer sur GitHub",
+  "feedbackGithubTitle": "Envoyer un retour sur GitHub",
+  "feedbackTypeBug": "Signaler un bug",
+  "feedbackTypeFeature": "Suggestion",
+  "feedbackTitleLabel": "Titre (facultatif)",
+  "feedbackTitleHint": "Bref résumé du problème ou de la suggestion",
+  "feedbackDescLabel": "Description / Étapes pour reproduire",
+  "feedbackDescHint": "Décrivez le problème, les étapes de reproduction ou votre suggestion...",
+  "feedbackIncludeLogsTitle": "Importer automatiquement les journaux (expurgés)",
+  "feedbackIncludeLogsSubtitle": "Masque mots de passe, clés, TOTP, e-mails, URL et chemins utilisateur avant l'envoi",
+  "feedbackImportLogFile": "Importer un fichier journal externe...",
+  "feedbackImportLogFileDialogTitle": "Sélectionner un fichier journal",
+  "feedbackImportedFileChip": "{name} importé ({lines} lignes)",
+  "feedbackImportFailedToast": "Échec de la lecture du fichier journal : {error}",
+  "feedbackLoggingOffBanner": "La journalisation locale est désactivée et aucun journal n'est en mémoire. Activez-la avant de reproduire le bug.",
+  "feedbackEnableLoggingNow": "Activer maintenant",
+  "feedbackLogsLineCount": "{lines} lignes de journal expurgées seront jointes",
+  "feedbackNoLogsWillAttach": "Aucun journal disponible ; seules les informations d'environnement seront jointes",
+  "feedbackOpenGithubBtn": "Importer et ouvrir GitHub",
+  "feedbackOpenedToast": "Page GitHub ouverte et rapport complet copié dans le presse-papiers",
+  "feedbackOpenedTruncatedToast": "Page GitHub ouverte (journaux tronqués dans l'URL ; rapport complet copié dans le presse-papiers)",
+  "feedbackLaunchFailedToast": "Impossible d'ouvrir le navigateur. Le rapport complet a été copié dans le presse-papiers pour GitHub Issues"
 }

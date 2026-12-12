@@ -924,6 +924,33 @@ class AppLocalizationsKo extends AppLocalizations {
   String get menuViewSortCreated => '생성 시간순 정렬';
 
   @override
+  String get menuViewShowItemCount => '항목 수 표시';
+
+  @override
+  String get menuViewHideSensitive => '민감한 정보 숨기기';
+
+  @override
+  String get menuViewCategories => '카테고리';
+
+  @override
+  String get menuViewTags => '태그';
+
+  @override
+  String get menuViewAuditInSidebar => '사이드바에 감사 표시';
+
+  @override
+  String get menuViewShowOldPasswords => '오래된 비밀번호 표시';
+
+  @override
+  String get menuViewOthers => '기타';
+
+  @override
+  String get menuViewPrevGroup => '이전 그룹';
+
+  @override
+  String get menuViewNextGroup => '다음 그룹';
+
+  @override
   String get menuItem => '항목';
 
   @override
@@ -2289,4 +2316,156 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get totpComputingPlaceholder => '생성 중...';
+
+  @override
+  String get settingsGroupDiagnostics => '진단 및 피드백';
+
+  @override
+  String get settingsDiagnosticLoggingTitle => '로컬 진단 로그 사용';
+
+  @override
+  String get settingsDiagnosticLoggingSubtitle =>
+      '실행 오류와 진단 이벤트를 마스킹된 로그 파일에 기록합니다(비밀번호, 키, URL 제외)';
+
+  @override
+  String get settingsViewDiagnosticsTitle => '진단 로그 보기 및 내보내기';
+
+  @override
+  String get settingsViewDiagnosticsSubtitle =>
+      '마스킹된 실행 로그 확인, 파일 내보내기 또는 기록 지우기';
+
+  @override
+  String get settingsGithubFeedbackTitle => 'GitHub에 원클릭 피드백 제출';
+
+  @override
+  String get settingsGithubFeedbackSubtitle =>
+      '마스킹된 로그와 환경 정보를 자동으로 첨부해 GitHub Issue 페이지를 엽니다';
+
+  @override
+  String get menuHelpDiagnostics => '진단 로그 보기';
+
+  @override
+  String get menuHelpFeedback => 'GitHub 피드백 보내기...';
+
+  @override
+  String get diagLogViewerTitle => '진단 로그';
+
+  @override
+  String get diagLogStatusEnabled => '로그 기록 켜짐';
+
+  @override
+  String get diagLogStatusDisabled => '로그 기록 꺼짐(메모리 전용)';
+
+  @override
+  String diagLogStatsSummary(int count, String size) {
+    return '$count개 항목 · $size';
+  }
+
+  @override
+  String get diagLogEmptyHint =>
+      '진단 로그가 없습니다. 문제를 조사하려면 진단 로그를 켠 뒤 문제를 재현해 보세요.';
+
+  @override
+  String get diagCopyLogs => '로그 복사';
+
+  @override
+  String get diagLogsCopiedToast => '마스킹된 진단 로그를 클립보드에 복사했습니다';
+
+  @override
+  String get diagExportLogs => '로그 내보내기';
+
+  @override
+  String get diagExportLogsDialogTitle => '진단 로그 내보내기';
+
+  @override
+  String diagExportSuccessToast(String path) {
+    return '진단 로그를 $path에 내보냈습니다';
+  }
+
+  @override
+  String diagExportFailedToast(String error) {
+    return '진단 로그 내보내기 실패: $error';
+  }
+
+  @override
+  String get diagClearLogs => '로그 지우기';
+
+  @override
+  String get diagLogsClearedToast => '진단 로그를 지웠습니다';
+
+  @override
+  String get diagSubmitToGithub => 'GitHub로 제출';
+
+  @override
+  String get feedbackGithubTitle => 'GitHub 피드백 제출';
+
+  @override
+  String get feedbackTypeBug => '버그 신고';
+
+  @override
+  String get feedbackTypeFeature => '기능 제안';
+
+  @override
+  String get feedbackTitleLabel => '제목(선택 사항)';
+
+  @override
+  String get feedbackTitleHint => '문제 또는 제안을 간단히 요약하세요';
+
+  @override
+  String get feedbackDescLabel => '문제 설명 / 재현 단계';
+
+  @override
+  String get feedbackDescHint => '발생한 현상, 재현 단계 또는 개선 제안을 입력하세요...';
+
+  @override
+  String get feedbackIncludeLogsTitle => '진단 로그 자동 가져오기(마스킹됨)';
+
+  @override
+  String get feedbackIncludeLogsSubtitle =>
+      '비밀번호, 키, TOTP, 이메일, URL 및 사용자 경로를 자동으로 가린 후 첨부합니다';
+
+  @override
+  String get feedbackImportLogFile => '외부 로그 파일 가져오기...';
+
+  @override
+  String get feedbackImportLogFileDialogTitle => '가져올 로그 파일 선택';
+
+  @override
+  String feedbackImportedFileChip(String name, int lines) {
+    return '$name 가져옴($lines줄)';
+  }
+
+  @override
+  String feedbackImportFailedToast(String error) {
+    return '로그 파일 읽기 실패: $error';
+  }
+
+  @override
+  String get feedbackLoggingOffBanner =>
+      '진단 로그가 꺼져 있고 캐시된 기록이 없습니다. 문제를 재현하기 전에 켜는 것이 좋습니다.';
+
+  @override
+  String get feedbackEnableLoggingNow => '지금 켜기';
+
+  @override
+  String feedbackLogsLineCount(int lines) {
+    return '마스킹된 로그 $lines줄이 첨부됩니다';
+  }
+
+  @override
+  String get feedbackNoLogsWillAttach => '사용 가능한 로그가 없어 환경 정보만 첨부됩니다';
+
+  @override
+  String get feedbackOpenGithubBtn => '로그 가져와서 GitHub 열기';
+
+  @override
+  String get feedbackOpenedToast => 'GitHub 피드백 페이지를 열었고 전체 내용을 클립보드에 복사했습니다';
+
+  @override
+  String get feedbackOpenedTruncatedToast =>
+      'GitHub 피드백 페이지를 열었습니다(URL 길이 제한으로 일부 생략, 전체 내용은 클립보드에 복사됨)';
+
+  @override
+  String get feedbackLaunchFailedToast =>
+      '브라우저를 열 수 없습니다. 전체 피드백 내용을 클립보드에 복사했으니 GitHub Issues에 붙여넣어 제출하세요';
 }

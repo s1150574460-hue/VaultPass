@@ -214,6 +214,7 @@ class _TotpScreenState extends ConsumerState<TotpScreen> {
               ),
             )
           : ListView.builder(
+              primary: false,
               padding: const EdgeInsets.all(16),
               itemCount: totpItems.length,
               itemBuilder: (context, index) {

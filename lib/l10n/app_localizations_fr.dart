@@ -965,6 +965,33 @@ class AppLocalizationsFr extends AppLocalizations {
   String get menuViewSortCreated => 'Trier par date de création';
 
   @override
+  String get menuViewShowItemCount => 'Afficher le nombre d\'éléments';
+
+  @override
+  String get menuViewHideSensitive => 'Masquer les données sensibles';
+
+  @override
+  String get menuViewCategories => 'Catégories';
+
+  @override
+  String get menuViewTags => 'Étiquettes';
+
+  @override
+  String get menuViewAuditInSidebar => 'Audit dans la barre latérale';
+
+  @override
+  String get menuViewShowOldPasswords => 'Afficher les anciens mots de passe';
+
+  @override
+  String get menuViewOthers => 'Autres';
+
+  @override
+  String get menuViewPrevGroup => 'Groupe précédent';
+
+  @override
+  String get menuViewNextGroup => 'Groupe suivant';
+
+  @override
   String get menuItem => 'Élément';
 
   @override
@@ -2348,4 +2375,165 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get totpComputingPlaceholder => 'Génération...';
+
+  @override
+  String get settingsGroupDiagnostics => 'Diagnostics et commentaires';
+
+  @override
+  String get settingsDiagnosticLoggingTitle =>
+      'Activer la journalisation locale';
+
+  @override
+  String get settingsDiagnosticLoggingSubtitle =>
+      'Enregistre les erreurs et diagnostics dans des fichiers expurgés (sans mots de passe, clés ni URL)';
+
+  @override
+  String get settingsViewDiagnosticsTitle =>
+      'Afficher et exporter les journaux';
+
+  @override
+  String get settingsViewDiagnosticsSubtitle =>
+      'Consulter les journaux expurgés, exporter un fichier ou vider l\'historique';
+
+  @override
+  String get settingsGithubFeedbackTitle => 'Envoyer un retour sur GitHub';
+
+  @override
+  String get settingsGithubFeedbackSubtitle =>
+      'Joindre automatiquement les journaux expurgés et l\'environnement sur GitHub Issues';
+
+  @override
+  String get menuHelpDiagnostics => 'Afficher les journaux de diagnostic';
+
+  @override
+  String get menuHelpFeedback => 'Envoyer un retour GitHub...';
+
+  @override
+  String get diagLogViewerTitle => 'Journaux de diagnostic';
+
+  @override
+  String get diagLogStatusEnabled => 'Journalisation activée';
+
+  @override
+  String get diagLogStatusDisabled =>
+      'Journalisation désactivée (mémoire seule)';
+
+  @override
+  String diagLogStatsSummary(int count, String size) {
+    return '$count entrées · $size';
+  }
+
+  @override
+  String get diagLogEmptyHint =>
+      'Aucun journal pour le moment. Activez la journalisation locale puis reproduisez le problème.';
+
+  @override
+  String get diagCopyLogs => 'Copier les journaux';
+
+  @override
+  String get diagLogsCopiedToast =>
+      'Journaux expurgés copiés dans le presse-papiers';
+
+  @override
+  String get diagExportLogs => 'Exporter les journaux';
+
+  @override
+  String get diagExportLogsDialogTitle => 'Exporter les journaux de diagnostic';
+
+  @override
+  String diagExportSuccessToast(String path) {
+    return 'Journaux exportés vers $path';
+  }
+
+  @override
+  String diagExportFailedToast(String error) {
+    return 'Échec de l\'exportation des journaux : $error';
+  }
+
+  @override
+  String get diagClearLogs => 'Effacer les journaux';
+
+  @override
+  String get diagLogsClearedToast => 'Journaux de diagnostic effacés';
+
+  @override
+  String get diagSubmitToGithub => 'Envoyer sur GitHub';
+
+  @override
+  String get feedbackGithubTitle => 'Envoyer un retour sur GitHub';
+
+  @override
+  String get feedbackTypeBug => 'Signaler un bug';
+
+  @override
+  String get feedbackTypeFeature => 'Suggestion';
+
+  @override
+  String get feedbackTitleLabel => 'Titre (facultatif)';
+
+  @override
+  String get feedbackTitleHint => 'Bref résumé du problème ou de la suggestion';
+
+  @override
+  String get feedbackDescLabel => 'Description / Étapes pour reproduire';
+
+  @override
+  String get feedbackDescHint =>
+      'Décrivez le problème, les étapes de reproduction ou votre suggestion...';
+
+  @override
+  String get feedbackIncludeLogsTitle =>
+      'Importer automatiquement les journaux (expurgés)';
+
+  @override
+  String get feedbackIncludeLogsSubtitle =>
+      'Masque mots de passe, clés, TOTP, e-mails, URL et chemins utilisateur avant l\'envoi';
+
+  @override
+  String get feedbackImportLogFile => 'Importer un fichier journal externe...';
+
+  @override
+  String get feedbackImportLogFileDialogTitle =>
+      'Sélectionner un fichier journal';
+
+  @override
+  String feedbackImportedFileChip(String name, int lines) {
+    return '$name importé ($lines lignes)';
+  }
+
+  @override
+  String feedbackImportFailedToast(String error) {
+    return 'Échec de la lecture du fichier journal : $error';
+  }
+
+  @override
+  String get feedbackLoggingOffBanner =>
+      'La journalisation locale est désactivée et aucun journal n\'est en mémoire. Activez-la avant de reproduire le bug.';
+
+  @override
+  String get feedbackEnableLoggingNow => 'Activer maintenant';
+
+  @override
+  String feedbackLogsLineCount(int lines) {
+    return '$lines lignes de journal expurgées seront jointes';
+  }
+
+  @override
+  String get feedbackNoLogsWillAttach =>
+      'Aucun journal disponible ; seules les informations d\'environnement seront jointes';
+
+  @override
+  String get feedbackOpenGithubBtn => 'Importer et ouvrir GitHub';
+
+  @override
+  String get feedbackOpenedToast =>
+      'Page GitHub ouverte et rapport complet copié dans le presse-papiers';
+
+  @override
+  String get feedbackOpenedTruncatedToast =>
+      'Page GitHub ouverte (journaux tronqués dans l\'URL ; rapport complet copié dans le presse-papiers)';
+
+  @override
+  String get feedbackLaunchFailedToast =>
+      'Impossible d\'ouvrir le navigateur. Le rapport complet a été copié dans le presse-papiers pour GitHub Issues';
 }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -18,6 +19,26 @@ import 'ui/widgets/floating_assistant_view.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  final previousOnError = FlutterError.onError;
+  FlutterError.onError = (FlutterErrorDetails details) {
+    AppDiagnostics.record(
+      'flutter.error',
+      details.exceptionAsString(),
+      error: details.exception,
+      level: AppDiagnosticLevel.error,
+    );
+    previousOnError?.call(details);
+  };
+  final previousPlatformError = PlatformDispatcher.instance.onError;
+  PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+    AppDiagnostics.record(
+      'dart.error',
+      'Uncaught platform dispatcher error',
+      error: error,
+      level: AppDiagnosticLevel.error,
+    );
+    return previousPlatformError?.call(error, stack) ?? false;
+  };
   runApp(const ProviderScope(child: VaultPassApp()));
 }
 

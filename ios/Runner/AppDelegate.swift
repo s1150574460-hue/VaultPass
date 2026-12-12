@@ -12,5 +12,28 @@ import UIKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    let nativeChannel = FlutterMethodChannel(
+      name: "com.vaultpass.app/native",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    nativeChannel.setMethodCallHandler { call, result in
+      if call.method == "launchExternalUrl" {
+        guard let args = call.arguments as? [String: Any],
+              let rawUrl = (args["url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              rawUrl.count <= 4096,
+              (rawUrl.lowercased().hasPrefix("http://") || rawUrl.lowercased().hasPrefix("https://")),
+              let url = URL(string: rawUrl) else {
+          result(false)
+          return
+        }
+        DispatchQueue.main.async {
+          UIApplication.shared.open(url, options: [:]) { opened in
+            result(opened)
+          }
+        }
+      } else {
+        result(FlutterMethodNotImplemented)
+      }
+    }
   }
 }

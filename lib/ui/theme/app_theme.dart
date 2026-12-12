@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../core/platform/platform_bridge.dart';
+
 class AppTheme {
   static const Color brandBlue = Color(0xFF1F53A8);
   static const Color brandEmerald = Color(0xFF16A34A);
@@ -27,6 +29,14 @@ class AppTheme {
   static Color selectedTileBg(BuildContext context) =>
       isDark(context) ? const Color(0xFF1D2C49) : const Color(0xFFE8EFFB);
 
+  static String? get _defaultFontFamily =>
+      PlatformBridge.isWindows ? 'Microsoft YaHei UI' : null;
+
+  static List<String>? get _defaultFontFamilyFallback =>
+      PlatformBridge.isWindows
+          ? const ['Microsoft YaHei UI', 'Microsoft YaHei', 'Segoe UI']
+          : null;
+
   static final ThemeData _lightTheme = _buildLight();
   static final ThemeData _darkTheme = _buildDark();
 
@@ -41,6 +51,8 @@ class AppTheme {
     );
     return ThemeData(
       useMaterial3: true,
+      fontFamily: _defaultFontFamily,
+      fontFamilyFallback: _defaultFontFamilyFallback,
       colorScheme: scheme,
       scaffoldBackgroundColor: const Color(0xFFF6F7FA),
       dividerColor: const Color(0xFFE5E8EE),
@@ -84,6 +96,8 @@ class AppTheme {
     );
     return ThemeData(
       useMaterial3: true,
+      fontFamily: _defaultFontFamily,
+      fontFamilyFallback: _defaultFontFamilyFallback,
       colorScheme: scheme,
       scaffoldBackgroundColor: const Color(0xFF0C1018),
       dividerColor: const Color(0xFF283244),

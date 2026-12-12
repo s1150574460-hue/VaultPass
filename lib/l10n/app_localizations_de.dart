@@ -961,6 +961,33 @@ class AppLocalizationsDe extends AppLocalizations {
   String get menuViewSortCreated => 'Nach Erstellungsdatum';
 
   @override
+  String get menuViewShowItemCount => 'Elementanzahl anzeigen';
+
+  @override
+  String get menuViewHideSensitive => 'Sensible Daten ausblenden';
+
+  @override
+  String get menuViewCategories => 'Kategorien';
+
+  @override
+  String get menuViewTags => 'Tags';
+
+  @override
+  String get menuViewAuditInSidebar => 'Audit in Seitenleiste';
+
+  @override
+  String get menuViewShowOldPasswords => 'Alte Passwörter anzeigen';
+
+  @override
+  String get menuViewOthers => 'Sonstiges';
+
+  @override
+  String get menuViewPrevGroup => 'Vorherige Gruppe';
+
+  @override
+  String get menuViewNextGroup => 'Nächste Gruppe';
+
+  @override
   String get menuItem => 'Eintrag';
 
   @override
@@ -2344,4 +2371,166 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get totpComputingPlaceholder => 'Wird berechnet...';
+
+  @override
+  String get settingsGroupDiagnostics => 'Diagnose & Feedback';
+
+  @override
+  String get settingsDiagnosticLoggingTitle =>
+      'Lokale Diagnoseprotokollierung aktivieren';
+
+  @override
+  String get settingsDiagnosticLoggingSubtitle =>
+      'Speichert Laufzeitfehler und Diagnoseereignisse in bereinigten Logdateien (ohne Passwörter, Schlüssel oder URLs)';
+
+  @override
+  String get settingsViewDiagnosticsTitle =>
+      'Diagnoseprotokolle anzeigen & exportieren';
+
+  @override
+  String get settingsViewDiagnosticsSubtitle =>
+      'Bereinigte Protokolle prüfen, als Datei exportieren oder Verlauf löschen';
+
+  @override
+  String get settingsGithubFeedbackTitle => 'Feedback direkt auf GitHub senden';
+
+  @override
+  String get settingsGithubFeedbackSubtitle =>
+      'Bereinigte Protokolle und Systeminfos automatisch in ein GitHub-Issue übernehmen';
+
+  @override
+  String get menuHelpDiagnostics => 'Diagnoseprotokolle anzeigen';
+
+  @override
+  String get menuHelpFeedback => 'GitHub-Feedback senden...';
+
+  @override
+  String get diagLogViewerTitle => 'Diagnoseprotokolle';
+
+  @override
+  String get diagLogStatusEnabled => 'Protokollierung aktiviert';
+
+  @override
+  String get diagLogStatusDisabled =>
+      'Protokollierung deaktiviert (nur Speicher)';
+
+  @override
+  String diagLogStatsSummary(int count, String size) {
+    return '$count Einträge · $size';
+  }
+
+  @override
+  String get diagLogEmptyHint =>
+      'Noch keine Diagnoseprotokolle vorhanden. Aktivieren Sie die Protokollierung und reproduzieren Sie das Problem.';
+
+  @override
+  String get diagCopyLogs => 'Protokolle kopieren';
+
+  @override
+  String get diagLogsCopiedToast =>
+      'Bereinigte Diagnoseprotokolle in die Zwischenablage kopiert';
+
+  @override
+  String get diagExportLogs => 'Protokolle exportieren';
+
+  @override
+  String get diagExportLogsDialogTitle => 'Diagnoseprotokolle exportieren';
+
+  @override
+  String diagExportSuccessToast(String path) {
+    return 'Diagnoseprotokolle exportiert nach $path';
+  }
+
+  @override
+  String diagExportFailedToast(String error) {
+    return 'Export der Diagnoseprotokolle fehlgeschlagen: $error';
+  }
+
+  @override
+  String get diagClearLogs => 'Protokolle löschen';
+
+  @override
+  String get diagLogsClearedToast => 'Diagnoseprotokolle gelöscht';
+
+  @override
+  String get diagSubmitToGithub => 'An GitHub senden';
+
+  @override
+  String get feedbackGithubTitle => 'GitHub-Feedback senden';
+
+  @override
+  String get feedbackTypeBug => 'Fehlerbericht';
+
+  @override
+  String get feedbackTypeFeature => 'Funktionswunsch';
+
+  @override
+  String get feedbackTitleLabel => 'Titel (optional)';
+
+  @override
+  String get feedbackTitleHint =>
+      'Kurze Zusammenfassung des Problems oder Vorschlags';
+
+  @override
+  String get feedbackDescLabel => 'Beschreibung / Schritte zur Reproduktion';
+
+  @override
+  String get feedbackDescHint =>
+      'Beschreiben Sie das Problem, Reproduktionsschritte oder Ihren Vorschlag...';
+
+  @override
+  String get feedbackIncludeLogsTitle =>
+      'Diagnoseprotokolle automatisch anhängen (bereinigt)';
+
+  @override
+  String get feedbackIncludeLogsSubtitle =>
+      'Entfernt Passwörter, Schlüssel, TOTP, E-Mails, URLs und Benutzerpfade vor dem Anhängen';
+
+  @override
+  String get feedbackImportLogFile => 'Externe Logdatei importieren...';
+
+  @override
+  String get feedbackImportLogFileDialogTitle =>
+      'Logdatei zum Importieren auswählen';
+
+  @override
+  String feedbackImportedFileChip(String name, int lines) {
+    return '$name importiert ($lines Zeilen)';
+  }
+
+  @override
+  String feedbackImportFailedToast(String error) {
+    return 'Logdatei konnte nicht gelesen werden: $error';
+  }
+
+  @override
+  String get feedbackLoggingOffBanner =>
+      'Die lokale Protokollierung ist aus und es sind keine Logs gepuffert. Bitte vor dem Reproduzieren aktivieren.';
+
+  @override
+  String get feedbackEnableLoggingNow => 'Jetzt aktivieren';
+
+  @override
+  String feedbackLogsLineCount(int lines) {
+    return '$lines bereinigte Logzeilen werden angehängt';
+  }
+
+  @override
+  String get feedbackNoLogsWillAttach =>
+      'Keine Protokolle verfügbar; nur Umgebungsdaten werden angehängt';
+
+  @override
+  String get feedbackOpenGithubBtn => 'Importieren & GitHub öffnen';
+
+  @override
+  String get feedbackOpenedToast =>
+      'GitHub-Feedbackseite geöffnet und vollständiger Bericht in die Zwischenablage kopiert';
+
+  @override
+  String get feedbackOpenedTruncatedToast =>
+      'GitHub-Feedbackseite geöffnet (Logs in URL gekürzt; vollständiger Bericht in Zwischenablage kopiert)';
+
+  @override
+  String get feedbackLaunchFailedToast =>
+      'Browser konnte nicht geöffnet werden. Vollständiger Bericht wurde für GitHub Issues in die Zwischenablage kopiert';
 }

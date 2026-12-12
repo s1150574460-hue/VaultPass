@@ -20,6 +20,84 @@
   const reconnectBtnEl = document.getElementById('reconnectBtn');
   const unpairBtnEl = document.getElementById('unpairBtn');
 
+  let totpEntries = [];
+  let totpTimerId = null;
+  let isAutoRefreshingTotp = false;
+  let lastAutoRefreshAt = 0;
+  let renderGeneration = 0;
+
+  function formatTotpCode(code) {
+    const clean = String(code || '').trim();
+    if (clean.length === 6) {
+      return `${clean.slice(0, 3)} ${clean.slice(3)}`;
+    }
+    if (clean.length === 8) {
+      return `${clean.slice(0, 4)} ${clean.slice(4)}`;
+    }
+    return clean;
+  }
+
+  function clearTotpTimer() {
+    if (totpTimerId !== null) {
+      clearInterval(totpTimerId);
+      totpTimerId = null;
+    }
+    totpEntries = [];
+  }
+
+  function updateTotpCountdowns() {
+    if (totpEntries.length === 0) {
+      clearTotpTimer();
+      return;
+    }
+    const now = Date.now();
+    let needsRefresh = false;
+    for (const entry of totpEntries) {
+      const remMs = Math.max(0, entry.expiresAtMs - now);
+      const leftSec = Math.ceil(remMs / 1000);
+      const ratio =
+        entry.periodMs > 0
+          ? Math.min(1, Math.max(0, remMs / entry.periodMs))
+          : 0;
+      entry.timerEl.textContent = leftSec > 0 ? `${leftSec}s` : '刷新中';
+      entry.barEl.style.width = `${(ratio * 100).toFixed(1)}%`;
+      entry.boxEl.classList.toggle('is-urgent', leftSec <= 5);
+      if (now >= entry.expiresAtMs + 150) {
+        needsRefresh = true;
+      }
+    }
+    if (
+      needsRefresh &&
+      !isAutoRefreshingTotp &&
+      now - lastAutoRefreshAt >= 1000
+    ) {
+      void refreshCredentialsSilent();
+    }
+  }
+
+  async function refreshCredentialsSilent() {
+    if (isAutoRefreshingTotp) return;
+    isAutoRefreshingTotp = true;
+    lastAutoRefreshAt = Date.now();
+    const expectedGen = renderGeneration;
+    try {
+      const queryRes = await sendMessage({ type: 'QUERY_CREDENTIALS' });
+      if (expectedGen !== renderGeneration) return;
+      if (!queryRes || !queryRes.ok || !queryRes.data) {
+        clearTotpTimer();
+        return;
+      }
+      if (!queryRes.data.unlocked) {
+        setBadge('warn', '桌面端已锁定');
+      }
+      renderCredentials(queryRes.data, Date.now());
+    } catch (_) {
+      clearTotpTimer();
+    } finally {
+      isAutoRefreshingTotp = false;
+    }
+  }
+
   function sendMessage(payload) {
     if (isFirefox) {
       return api.runtime.sendMessage(payload);
@@ -74,7 +152,9 @@
     statusBadgeEl.textContent = text;
   }
 
-  function renderCredentials(data) {
+  function renderCredentials(data, receivedAtMs = Date.now()) {
+    renderGeneration++;
+    clearTotpTimer();
     credentialsListEl.innerHTML = '';
     if (!data || !data.unlocked) {
       const hint = document.createElement('div');
@@ -112,67 +192,193 @@
       meta.appendChild(user);
       card.appendChild(meta);
 
+      if (item.hasTotp && item.totp) {
+        const rawPeriod = Number(item.totpPeriod);
+        const periodSec =
+          Number.isFinite(rawPeriod) && rawPeriod > 0 ? rawPeriod : 30;
+        const periodMs = periodSec * 1000;
+        let remainingMs;
+        if (
+          typeof item.totpRemainingMs === 'number' &&
+          Number.isFinite(item.totpRemainingMs)
+        ) {
+          remainingMs = item.totpRemainingMs;
+        } else if (
+          typeof item.totpRemaining === 'number' &&
+          Number.isFinite(item.totpRemaining)
+        ) {
+          remainingMs = item.totpRemaining * 1000;
+        } else {
+          remainingMs = periodMs;
+        }
+        remainingMs = Math.min(periodMs, Math.max(0, remainingMs));
+        const expiresAtMs = receivedAtMs + remainingMs;
+
+        const totpBox = document.createElement('div');
+        totpBox.className = 'cred-totp';
+        totpBox.setAttribute('role', 'button');
+        totpBox.tabIndex = 0;
+        totpBox.title = '点击复制一次性代码';
+
+        const totpRow = document.createElement('div');
+        totpRow.className = 'cred-totp-row';
+
+        const totpMeta = document.createElement('div');
+        totpMeta.className = 'cred-totp-meta';
+
+        const totpLabel = document.createElement('span');
+        totpLabel.className = 'cred-totp-label';
+        totpLabel.textContent = '一次性代码';
+
+        const totpCodeEl = document.createElement('span');
+        totpCodeEl.className = 'cred-totp-code';
+        totpCodeEl.textContent = formatTotpCode(item.totp);
+
+        totpMeta.appendChild(totpLabel);
+        totpMeta.appendChild(totpCodeEl);
+
+        const totpTimerEl = document.createElement('span');
+        totpTimerEl.className = 'cred-totp-timer';
+        totpTimerEl.textContent = `${Math.max(1, Math.ceil(remainingMs / 1000))}s`;
+
+        totpRow.appendChild(totpMeta);
+        totpRow.appendChild(totpTimerEl);
+
+        const totpTrack = document.createElement('div');
+        totpTrack.className = 'cred-totp-track';
+        const totpBar = document.createElement('div');
+        totpBar.className = 'cred-totp-bar';
+        totpTrack.appendChild(totpBar);
+
+        totpBox.appendChild(totpRow);
+        totpBox.appendChild(totpTrack);
+
+        const totpEntry = {
+          itemId: item.id,
+          code: String(item.totp),
+          periodMs,
+          expiresAtMs,
+          boxEl: totpBox,
+          codeEl: totpCodeEl,
+          timerEl: totpTimerEl,
+          barEl: totpBar,
+        };
+        totpEntries.push(totpEntry);
+
+        const copyTotpFromBox = async () => {
+          let codeToCopy = totpEntry.code;
+          if (totpEntry.expiresAtMs - Date.now() <= 1000 || !codeToCopy) {
+            const res = await sendMessage({
+              type: 'GET_CREDENTIAL',
+              itemId: item.id,
+            });
+            if (!res.ok || !res.data || !res.data.totp) {
+              showBanner('err', res.error || '当前条目的一次性代码不可用');
+              return;
+            }
+            codeToCopy = String(res.data.totp);
+            totpEntry.code = codeToCopy;
+            totpEntry.codeEl.textContent = formatTotpCode(codeToCopy);
+            if (
+              typeof res.data.totpRemainingMs === 'number' &&
+              Number.isFinite(res.data.totpRemainingMs)
+            ) {
+              totpEntry.expiresAtMs =
+                Date.now() +
+                Math.min(
+                  totpEntry.periodMs,
+                  Math.max(0, res.data.totpRemainingMs)
+                );
+              updateTotpCountdowns();
+            }
+          }
+          const copied = await tryWriteClipboard(codeToCopy);
+          if (!copied) {
+            showBanner('err', '复制一次性代码失败，请检查浏览器剪贴板权限');
+            return;
+          }
+          showBanner('ok', `已复制一次性代码：${codeToCopy}`);
+        };
+
+        totpBox.addEventListener('click', copyTotpFromBox);
+        totpBox.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            void copyTotpFromBox();
+          }
+        });
+
+        card.appendChild(totpBox);
+      }
+
       const actions = document.createElement('div');
       actions.className = 'cred-actions';
 
-      const fillBtn = document.createElement('button');
-      fillBtn.className = 'btn btn-primary';
-      fillBtn.textContent = '一键填充';
-      fillBtn.addEventListener('click', async () => {
-        const res = await sendMessage({
-          type: 'FILL_ACTIVE_TAB',
-          itemId: item.id,
-        });
-        if (!res.ok) {
-          showBanner('err', res.error || '填充失败');
-          return;
-        }
-        if (res.totp) {
-          const copied = await tryWriteClipboard(res.totp);
-          if (copied) {
+      const hasPassword = item.hasPassword !== false;
+      const canFill = hasPassword || Boolean(item.username);
+
+      if (canFill) {
+        const fillBtn = document.createElement('button');
+        fillBtn.className = 'btn btn-primary';
+        fillBtn.textContent = '一键填充';
+        fillBtn.addEventListener('click', async () => {
+          const res = await sendMessage({
+            type: 'FILL_ACTIVE_TAB',
+            itemId: item.id,
+          });
+          if (!res.ok) {
+            showBanner('err', res.error || '填充失败');
+            return;
+          }
+          if (res.totp) {
+            const copied = await tryWriteClipboard(res.totp);
+            if (copied) {
+              showBanner(
+                'ok',
+                res.hadPasswordField
+                  ? '已填充凭据，并同步复制 2FA 验证码'
+                  : '已填充账号/邮箱/手机号，并复制 2FA（下一步再点填充密码）'
+              );
+            } else {
+              showBanner(
+                'err',
+                '已填充凭据，但 2FA 验证码复制到剪贴板失败（请检查剪贴板权限）'
+              );
+            }
+          } else {
             showBanner(
               'ok',
               res.hadPasswordField
-                ? '已填充凭据，并同步复制 2FA 验证码'
-                : '已填充账号/邮箱/手机号，并复制 2FA（下一步再点填充密码）'
-            );
-          } else {
-            showBanner(
-              'err',
-              '已填充凭据，但 2FA 验证码复制到剪贴板失败（请检查剪贴板权限）'
+                ? '已自动填充到当前网页'
+                : '已填充账号/邮箱/手机号（输入下一步出现密码框后可再点一次填充）'
             );
           }
-        } else {
-          showBanner(
-            'ok',
-            res.hadPasswordField
-              ? '已自动填充到当前网页'
-              : '已填充账号/邮箱/手机号（输入下一步出现密码框后可再点一次填充）'
-          );
-        }
-      });
-      actions.appendChild(fillBtn);
-
-      const copyPwdBtn = document.createElement('button');
-      copyPwdBtn.className = 'btn btn-secondary';
-      copyPwdBtn.textContent = '复制密码';
-      copyPwdBtn.addEventListener('click', async () => {
-        const res = await sendMessage({
-          type: 'GET_CREDENTIAL',
-          itemId: item.id,
         });
-        if (!res.ok || !res.data) {
-          showBanner('err', res.error || '读取密码失败');
-          return;
-        }
-        const copied = await tryWriteClipboard(res.data.password || '');
-        if (!copied) {
-          showBanner('err', '复制密码失败，请检查浏览器剪贴板权限');
-          return;
-        }
-        showBanner('ok', '已复制密码到剪贴板');
-      });
-      actions.appendChild(copyPwdBtn);
+        actions.appendChild(fillBtn);
+      }
+
+      if (hasPassword) {
+        const copyPwdBtn = document.createElement('button');
+        copyPwdBtn.className = 'btn btn-secondary';
+        copyPwdBtn.textContent = '复制密码';
+        copyPwdBtn.addEventListener('click', async () => {
+          const res = await sendMessage({
+            type: 'GET_CREDENTIAL',
+            itemId: item.id,
+          });
+          if (!res.ok || !res.data) {
+            showBanner('err', res.error || '读取密码失败');
+            return;
+          }
+          const copied = await tryWriteClipboard(res.data.password || '');
+          if (!copied) {
+            showBanner('err', '复制密码失败，请检查浏览器剪贴板权限');
+            return;
+          }
+          showBanner('ok', '已复制密码到剪贴板');
+        });
+        actions.appendChild(copyPwdBtn);
+      }
 
       if (item.hasTotp) {
         const copyTotpBtn = document.createElement('button');
@@ -187,18 +393,43 @@
             showBanner('err', res.error || '当前条目的 2FA 不可用');
             return;
           }
-          const copied = await tryWriteClipboard(res.data.totp);
+          const freshCode = String(res.data.totp);
+          const matchingEntry = totpEntries.find((e) => e.itemId === item.id);
+          if (matchingEntry) {
+            matchingEntry.code = freshCode;
+            matchingEntry.codeEl.textContent = formatTotpCode(freshCode);
+            if (
+              typeof res.data.totpRemainingMs === 'number' &&
+              Number.isFinite(res.data.totpRemainingMs)
+            ) {
+              matchingEntry.expiresAtMs =
+                Date.now() +
+                Math.min(
+                  matchingEntry.periodMs,
+                  Math.max(0, res.data.totpRemainingMs)
+                );
+              updateTotpCountdowns();
+            }
+          }
+          const copied = await tryWriteClipboard(freshCode);
           if (!copied) {
             showBanner('err', '复制 2FA 验证码失败，请检查浏览器剪贴板权限');
             return;
           }
-          showBanner('ok', `已复制 2FA：${res.data.totp}`);
+          showBanner('ok', `已复制 2FA：${freshCode}`);
         });
         actions.appendChild(copyTotpBtn);
       }
 
-      card.appendChild(actions);
+      if (actions.childElementCount > 0) {
+        card.appendChild(actions);
+      }
       credentialsListEl.appendChild(card);
+    }
+
+    if (totpEntries.length > 0) {
+      updateTotpCountdowns();
+      totpTimerId = setInterval(updateTotpCountdowns, 250);
     }
   }
 
@@ -220,6 +451,7 @@
 
   async function refreshAll() {
     showBanner(null, '');
+    clearTotpTimer();
     const state = await sendMessage({ type: 'GET_STATUS' });
 
     unpairBtnEl.classList.toggle('hidden', !state.paired);
@@ -246,7 +478,7 @@
       generatorSectionEl.classList.remove('hidden');
       const queryRes = await sendMessage({ type: 'QUERY_CREDENTIALS' });
       if (queryRes.ok) {
-        renderCredentials(queryRes.data);
+        renderCredentials(queryRes.data, Date.now());
       } else {
         showBanner('err', queryRes.error || '查询凭据失败');
       }
@@ -310,6 +542,11 @@
       showBanner('err', '已生成 20 位密码，但复制到剪贴板失败，请手动复制上方密码');
     }
   });
+
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('unload', clearTotpTimer);
+    window.addEventListener('pagehide', clearTotpTimer);
+  }
 
   loadActiveSiteHost().then(refreshAll);
 })();

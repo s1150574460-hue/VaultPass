@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/models/item_preset_templates.dart';
 import '../../core/models/login_templates.dart';
 import '../../core/models/vault_models.dart';
 import '../../core/security/password_generator.dart';
@@ -159,7 +160,99 @@ class LoginTemplateAvatar extends StatelessWidget {
   }
 }
 
-/// Resolves either a branded website template icon or the category icon.
+/// Solid rounded-square avatar rendered for non-login preset templates.
+class PresetTemplateAvatar extends StatelessWidget {
+  const PresetTemplateAvatar({
+    super.key,
+    required this.template,
+    this.size = 42,
+  });
+
+  final ItemPresetTemplate template;
+  final double size;
+
+  IconData? _iconFromKey(String? key) {
+    return switch (key) {
+      'umbrella' => Icons.beach_access_rounded,
+      'pie_chart' => Icons.pie_chart_rounded,
+      'wallet' => Icons.account_balance_wallet_rounded,
+      'stock' => Icons.show_chart_rounded,
+      'loan' => Icons.paid_rounded,
+      'bank' => Icons.account_balance_rounded,
+      'finance_other' => Icons.monetization_on_rounded,
+      'outdoor' => Icons.explore_rounded,
+      'disc' => Icons.album_rounded,
+      'driver' => Icons.directions_car_rounded,
+      'license_other' => Icons.badge_rounded,
+      'flight' => Icons.flight_rounded,
+      'passport' => Icons.public_rounded,
+      'visa' => Icons.verified_rounded,
+      'flight_takeoff' => Icons.flight_takeoff_rounded,
+      'hotel' => Icons.hotel_rounded,
+      'location' => Icons.place_rounded,
+      'ftp' => Icons.folder_shared_rounded,
+      'isp' => Icons.cloud_sync_rounded,
+      'im' => Icons.sms_rounded,
+      'database' => Icons.storage_rounded,
+      'wifi' => Icons.wifi_rounded,
+      'server' => Icons.dns_rounded,
+      'mail' => Icons.mail_rounded,
+      'hosting' => Icons.language_rounded,
+      'desktop' => Icons.computer_rounded,
+      'shield' => Icons.shield_rounded,
+      'school' => Icons.school_rounded,
+      'itic' => Icons.co_present_rounded,
+      'membership' => Icons.card_membership_rounded,
+      'library' => Icons.menu_book_rounded,
+      'address' => Icons.contact_mail_rounded,
+      'prescription' => Icons.local_hospital_rounded,
+      'reward' => Icons.card_giftcard_rounded,
+      'barcode' => Icons.qr_code_2_rounded,
+      'smartphone' => Icons.smartphone_rounded,
+      'misc_other' => Icons.extension_rounded,
+      _ => null,
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = Color(template.brandColor);
+    final fg = Color(template.foregroundColor);
+    final iconData = _iconFromKey(template.iconKey);
+    final label = template.badgeText ??
+        (template.name.isNotEmpty ? template.name.characters.first : '?');
+
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(size * 0.24),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.14),
+          width: 1,
+        ),
+      ),
+      child: iconData != null
+          ? Icon(iconData, color: fg, size: size * 0.56)
+          : Text(
+              label,
+              maxLines: 1,
+              style: TextStyle(
+                color: fg,
+                fontWeight: FontWeight.w800,
+                fontSize: label.length > 2
+                    ? size * 0.30
+                    : (label.length == 2 ? size * 0.36 : size * 0.42),
+                height: 1,
+              ),
+            ),
+    );
+  }
+}
+
+/// Resolves either a branded website template icon, a preset template icon, or the category icon.
 class ItemAvatar extends StatelessWidget {
   const ItemAvatar({
     super.key,
@@ -175,6 +268,10 @@ class ItemAvatar extends StatelessWidget {
     final tpl = LoginTemplates.byId(item.iconName);
     if (tpl != null) {
       return LoginTemplateAvatar(template: tpl, size: size);
+    }
+    final preset = ItemPresetTemplates.byId(item.iconName);
+    if (preset != null) {
+      return PresetTemplateAvatar(template: preset, size: size);
     }
     if (item.category == ItemCategory.login) {
       return Container(

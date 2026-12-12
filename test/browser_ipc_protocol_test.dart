@@ -7,6 +7,7 @@ import 'package:vaultpass/core/crypto/vault_crypto.dart';
 import 'package:vaultpass/core/ipc/browser_extension_registrar.dart';
 import 'package:vaultpass/core/ipc/browser_ipc_protocol.dart';
 import 'package:vaultpass/core/models/vault_models.dart';
+import 'package:vaultpass/core/totp/totp_service.dart';
 
 class _TestIpcClient {
   _TestIpcClient({
@@ -336,8 +337,20 @@ void main() {
       expect(qReply['ok'], isTrue);
       final list = (qReply['data'] as Map<String, dynamic>)['items'] as List;
       expect(list.length, 1);
-      expect((list.first as Map)['id'], 'gh-1');
-      expect((list.first as Map).containsKey('password'), isFalse);
+      final ghSummary = list.first as Map<String, dynamic>;
+      final expectedGhTotp = await TotpService.generateCode(
+        TotpConfig.parse('JBSWY3DPEHPK3PXP')!,
+        now: now,
+      );
+      expect(ghSummary['id'], 'gh-1');
+      expect(ghSummary.containsKey('password'), isFalse);
+      expect(ghSummary['hasPassword'], isTrue);
+      expect(ghSummary['hasTotp'], isTrue);
+      expect(ghSummary['totp'], expectedGhTotp);
+      expect(ghSummary['totpPeriod'], 30);
+      expect(ghSummary['totpRemaining'], 30);
+      expect(ghSummary['totpRemainingMs'], 30000);
+      expect(jsonEncode(ghSummary).contains('JBSWY3DPEHPK3PXP'), isFalse);
 
       // Substring trick (`evilgoogle.com`) must NOT match `google.com`
       await server.handleIncomingMessage(
@@ -663,6 +676,252 @@ void main() {
         updatedAt: now,
       );
       expect(phonePriorityItem.preferredAutofillAccount, '13900139000');
+    });
+
+    test('query_credentials and get_credential expose live TOTP countdown metadata and TOTP-only items without leaking secrets',
+        () async {
+      final sent = <Map<String, dynamic>>[];
+      var pairedStorage = <PairedBrowserClient>[];
+      PendingBrowserPairing? pending;
+      final now = DateTime.utc(2026, 12, 1, 15, 0, 12, 500);
+
+      final loginWithTotp = VaultItem(
+        id: 'item-totp',
+        vaultId: 'v1',
+        category: ItemCategory.login,
+        title: 'GitLab',
+        fields: const [
+          ItemField(
+            id: 'username',
+            label: '用户名',
+            value: 'alice@example.com',
+            type: FieldType.email,
+          ),
+          ItemField(
+            id: 'password',
+            label: '密码',
+            value: 'GlSecret#2026',
+            type: FieldType.password,
+            isSensitive: true,
+          ),
+          ItemField(
+            id: 'url',
+            label: '网址',
+            value: 'https://gitlab.example.com/users/sign_in',
+            type: FieldType.url,
+          ),
+          ItemField(
+            id: 'totp',
+            label: '一次性代码',
+            value: 'otpauth://totp/GitLab:alice?secret=JBSWY3DPEHPK3PXP&issuer=GitLab&digits=6&period=30',
+            type: FieldType.totp,
+            isSensitive: true,
+          ),
+        ],
+        createdAt: now,
+        updatedAt: now,
+      );
+
+      final loginWithoutTotp = VaultItem(
+        id: 'item-no-totp',
+        vaultId: 'v1',
+        category: ItemCategory.login,
+        title: 'Docs',
+        fields: const [
+          ItemField(
+            id: 'username',
+            label: '用户名',
+            value: 'reader',
+            type: FieldType.text,
+          ),
+          ItemField(
+            id: 'password',
+            label: '密码',
+            value: 'DocsSecret#1',
+            type: FieldType.password,
+            isSensitive: true,
+          ),
+          ItemField(
+            id: 'url',
+            label: '网址',
+            value: 'https://docs.sample.org',
+            type: FieldType.url,
+          ),
+        ],
+        createdAt: now,
+        updatedAt: now,
+      );
+
+      final totpOnlyItem = VaultItem(
+        id: 'item-totp-only',
+        vaultId: 'v1',
+        category: ItemCategory.login,
+        title: 'VPN Token',
+        fields: const [
+          ItemField(
+            id: 'url',
+            label: '网址',
+            value: 'https://vpn.corp.net/auth',
+            type: FieldType.url,
+          ),
+          ItemField(
+            id: 'totp',
+            label: '一次性代码',
+            value: 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',
+            type: FieldType.totp,
+            isSensitive: true,
+          ),
+        ],
+        createdAt: now,
+        updatedAt: now,
+      );
+
+      final server = BrowserIpcServer(
+        sendRaw: (_, raw) async =>
+            sent.add(jsonDecode(raw) as Map<String, dynamic>),
+        loadPairedClients: () async => pairedStorage,
+        savePairedClients: (list) async => pairedStorage = list,
+        isVaultUnlocked: () => true,
+        getActiveItems: () => [loginWithTotp, loginWithoutTotp, totpOnlyItem],
+        onPendingPairingChanged: (p) => pending = p,
+        onPairedClientsChanged: (_) {},
+        onSaveCredentialRequested: ({
+          required String url,
+          required String title,
+          required String username,
+          required String password,
+        }) {},
+        nowProvider: () => now,
+      );
+      await server.init();
+
+      final client = _TestIpcClient(
+        clientId: 'ext-totp-display',
+        clientName: 'Chrome',
+        origin: 'chrome-extension://abcdefghijklmnopabcdefghijklmnop',
+      );
+      await server.handleIncomingMessage(1, jsonEncode(await client.buildHello()));
+      final pairReq = sent.last;
+      await server.handleIncomingMessage(
+        1,
+        jsonEncode(
+          await client.buildPairConfirm(
+            serverPubB64: pairReq['serverPubKey'] as String,
+            serverNonceB64: pairReq['serverNonce'] as String,
+            code: pending!.pairingCode,
+          ),
+        ),
+      );
+
+      // 1. Login item with TOTP at mid-window (12.5s elapsed -> 18s / 17500ms left)
+      await server.handleIncomingMessage(
+        1,
+        jsonEncode(
+          await client.buildEncryptedRpc('t1', 'query_credentials', {
+            'url': 'https://gitlab.example.com/login',
+          }),
+        ),
+      );
+      final qWithTotp = await client.decryptServerEnvelope(sent.last);
+      final itemsWithTotp =
+          (qWithTotp['data'] as Map<String, dynamic>)['items'] as List;
+      expect(itemsWithTotp.length, 1);
+      final summaryWithTotp = itemsWithTotp.first as Map<String, dynamic>;
+      final expectedTotp1 = await TotpService.generateCode(
+        TotpConfig.parse(loginWithTotp.primaryTotp!)!,
+        now: now,
+      );
+      expect(summaryWithTotp['hasPassword'], isTrue);
+      expect(summaryWithTotp['hasTotp'], isTrue);
+      expect(summaryWithTotp['totp'], expectedTotp1);
+      expect(summaryWithTotp['totpPeriod'], 30);
+      expect(summaryWithTotp['totpRemaining'], 18);
+      expect(summaryWithTotp['totpRemainingMs'], 17500);
+      expect(summaryWithTotp.containsKey('password'), isFalse);
+      expect(jsonEncode(summaryWithTotp).contains('JBSWY3DPEHPK3PXP'), isFalse);
+
+      await server.handleIncomingMessage(
+        1,
+        jsonEncode(
+          await client.buildEncryptedRpc('t1b', 'get_credential', {
+            'itemId': 'item-totp',
+            'url': 'https://gitlab.example.com/login',
+          }),
+        ),
+      );
+      final credWithTotp = await client.decryptServerEnvelope(sent.last);
+      final credData = credWithTotp['data'] as Map<String, dynamic>;
+      expect(credData['password'], 'GlSecret#2026');
+      expect(credData['totp'], expectedTotp1);
+      expect(credData['totpPeriod'], 30);
+      expect(credData['totpRemaining'], 18);
+      expect(credData['totpRemainingMs'], 17500);
+
+      // 2. Login item WITHOUT TOTP omits TOTP countdown fields
+      await server.handleIncomingMessage(
+        1,
+        jsonEncode(
+          await client.buildEncryptedRpc('t2', 'query_credentials', {
+            'url': 'https://docs.sample.org',
+          }),
+        ),
+      );
+      final qNoTotp = await client.decryptServerEnvelope(sent.last);
+      final itemsNoTotp =
+          (qNoTotp['data'] as Map<String, dynamic>)['items'] as List;
+      expect(itemsNoTotp.length, 1);
+      final summaryNoTotp = itemsNoTotp.first as Map<String, dynamic>;
+      expect(summaryNoTotp['hasPassword'], isTrue);
+      expect(summaryNoTotp['hasTotp'], isFalse);
+      expect(summaryNoTotp.containsKey('totp'), isFalse);
+      expect(summaryNoTotp.containsKey('totpPeriod'), isFalse);
+      expect(summaryNoTotp.containsKey('totpRemaining'), isFalse);
+      expect(summaryNoTotp.containsKey('totpRemainingMs'), isFalse);
+
+      // 3. TOTP-only item (no password) matches its URL and returns live TOTP
+      await server.handleIncomingMessage(
+        1,
+        jsonEncode(
+          await client.buildEncryptedRpc('t3', 'query_credentials', {
+            'url': 'https://vpn.corp.net',
+          }),
+        ),
+      );
+      final qTotpOnly = await client.decryptServerEnvelope(sent.last);
+      final itemsTotpOnly =
+          (qTotpOnly['data'] as Map<String, dynamic>)['items'] as List;
+      expect(itemsTotpOnly.length, 1);
+      final summaryTotpOnly = itemsTotpOnly.first as Map<String, dynamic>;
+      final expectedTotpOnly = await TotpService.generateCode(
+        TotpConfig.parse(totpOnlyItem.primaryTotp!)!,
+        now: now,
+      );
+      expect(summaryTotpOnly['id'], 'item-totp-only');
+      expect(summaryTotpOnly['hasPassword'], isFalse);
+      expect(summaryTotpOnly['hasTotp'], isTrue);
+      expect(summaryTotpOnly['totp'], expectedTotpOnly);
+      expect(summaryTotpOnly['totpPeriod'], 30);
+      expect(summaryTotpOnly['totpRemaining'], 18);
+      expect(summaryTotpOnly['totpRemainingMs'], 17500);
+      expect(
+        jsonEncode(summaryTotpOnly).contains('GEZDGNBVGY3TQOJQ'),
+        isFalse,
+      );
+
+      // Non-matching URL returns empty
+      await server.handleIncomingMessage(
+        1,
+        jsonEncode(
+          await client.buildEncryptedRpc('t4', 'query_credentials', {
+            'url': 'https://unrelated.org',
+          }),
+        ),
+      );
+      final qUnrelated = await client.decryptServerEnvelope(sent.last);
+      expect(
+        ((qUnrelated['data'] as Map<String, dynamic>)['items'] as List),
+        isEmpty,
+      );
     });
   });
 }

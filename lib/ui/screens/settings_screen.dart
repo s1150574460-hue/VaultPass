@@ -10,6 +10,7 @@ import '../../core/storage/vault_repository.dart';
 import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
 import '../theme/app_theme.dart';
+import '../widgets/diagnostic_log_dialog.dart';
 import '../widgets/english_ime_guard.dart';
 import '../widgets/import_export_dialogs.dart';
 import '../widgets/sidebar_nav.dart';
@@ -1233,6 +1234,34 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   'v${AppInfo.version} · Argon2id + AES-256-GCM · SQLCipher (FTS5)\n'
                   '${VaultCrypto.isNativeCryptoActive ? l10n.settingsAboutEngineNative : l10n.settingsAboutEngineDart}',
             ),
+            _buildSubGroupHeader(context, l10n.settingsGroupDiagnostics),
+            _SettingsSwitchCard(
+              title: l10n.settingsDiagnosticLoggingTitle,
+              subtitle: l10n.settingsDiagnosticLoggingSubtitle,
+              value: settings.diagnosticLoggingEnabled,
+              onChanged: settingsNotifier.setDiagnosticLoggingEnabled,
+            ),
+            _SettingsActionCard(
+              leading: const Icon(Icons.article_outlined),
+              title: l10n.settingsViewDiagnosticsTitle,
+              subtitle: l10n.settingsViewDiagnosticsSubtitle,
+              trailing: Icon(
+                Icons.chevron_right_rounded,
+                color: colorScheme.onSurfaceVariant,
+              ),
+              onTap: () => showDiagnosticLogViewerDialog(context, ref),
+            ),
+            _SettingsActionCard(
+              leading: const Icon(Icons.bug_report_outlined),
+              title: l10n.settingsGithubFeedbackTitle,
+              subtitle: l10n.settingsGithubFeedbackSubtitle,
+              trailing: Icon(
+                Icons.open_in_new_rounded,
+                size: 18,
+                color: colorScheme.onSurfaceVariant,
+              ),
+              onTap: () => showGitHubFeedbackDialog(context, ref),
+            ),
           ];
       }
     }
@@ -2014,6 +2043,39 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     'v${AppInfo.version} · Argon2id + AES-256-GCM · SQLCipher (FTS5)\n'
                     '${VaultCrypto.isNativeCryptoActive ? l10n.settingsAboutEngineNative : l10n.settingsAboutEngineDart}',
                   ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          Text(
+            l10n.settingsGroupDiagnostics,
+            style: Theme.of(context).textTheme.labelLarge,
+          ),
+          const SizedBox(height: 6),
+          Card(
+            child: Column(
+              children: [
+                SwitchListTile(
+                  secondary: const Icon(Icons.receipt_long_outlined),
+                  title: Text(l10n.settingsDiagnosticLoggingTitle),
+                  subtitle: Text(l10n.settingsDiagnosticLoggingSubtitle),
+                  value: settings.diagnosticLoggingEnabled,
+                  onChanged: settingsNotifier.setDiagnosticLoggingEnabled,
+                ),
+                ListTile(
+                  leading: const Icon(Icons.article_outlined),
+                  title: Text(l10n.settingsViewDiagnosticsTitle),
+                  subtitle: Text(l10n.settingsViewDiagnosticsSubtitle),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => showDiagnosticLogViewerDialog(context, ref),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.bug_report_outlined),
+                  title: Text(l10n.settingsGithubFeedbackTitle),
+                  subtitle: Text(l10n.settingsGithubFeedbackSubtitle),
+                  trailing: const Icon(Icons.open_in_new_rounded, size: 18),
+                  onTap: () => showGitHubFeedbackDialog(context, ref),
                 ),
               ],
             ),

@@ -17,19 +17,16 @@
   "actionAll": "전체",
   "actionPopular": "인기",
   "actionClear": "비우기",
-
   "trayShowMainWindow": "VaultPass 메인 창 열기",
   "trayFloatingAssistant": "플로팅 빠른 도우미 (Ctrl+Alt+V)",
   "trayLockNow": "지금 보관함 잠그기",
   "trayExitApp": "VaultPass 종료",
-
   "browserPairingTitle": "브라우저 확장 프로그램 보안 페어링",
   "browserPairingClient": "클라이언트: {clientName}",
   "browserPairingOrigin": "출처: {origin}",
   "browserPairingInstruction": "브라우저 확장 프로그램 팝업에 아래 6자리 동적 페어링 코드를 입력하여 X25519 키 교환을 완료하세요:",
   "browserPairingAttempts": "남은 시도 횟수: {attempts} (2분간 유효)",
   "browserPairingReject": "거부 / 페어링 취소",
-
   "settingsTitle": "설정",
   "settingsTitleSync": "설정 및 동기화",
   "settingsCloseTooltip": "설정 닫기",
@@ -170,7 +167,6 @@
   "settingsAboutTitle": "VaultPass 크로스 플랫폼 비밀번호 관리자",
   "settingsAboutEngineNative": "Rust 네이티브 암호화 엔진 (mlock + zxcvbn)",
   "settingsAboutEngineDart": "Dart 호환 암호화 엔진",
-
   "categoryLogin": "로그인",
   "categoryCreditCard": "신용카드",
   "categoryIdentity": "신원 정보",
@@ -183,7 +179,6 @@
   "categoryWifi": "Wi-Fi",
   "categoryMisc": "기타",
   "categoryPasskey": "패스키",
-
   "auditStrongLabel": "매우 안전",
   "auditStrongDesc": "중복이나 노후화 위험이 없는 강력한 비밀번호",
   "auditBreachedLabel": "유출됨",
@@ -198,17 +193,14 @@
   "auditMissing2faDesc": "일회용 인증 코드가 연결되지 않은 로그인",
   "auditExpiringLabel": "만료 임박",
   "auditExpiringDesc": "60일 이내 만료되거나 만료된 카드 및 신분증",
-
   "sortTitle": "제목",
   "sortChineseFirstChar": "중국어 첫 글자",
   "sortUpdatedAt": "수정 시간",
   "sortCreatedAt": "생성 시간",
-
   "browseAllItems": "모든 항목",
   "browseFavorites": "즐겨찾기",
   "browseCategory": "카테고리",
   "browseAudit": "보안 감사",
-
   "sidebarOther": "기타",
   "sidebarTotp": "일회용 코드",
   "sidebarAttachments": "첨부 파일",
@@ -236,7 +228,6 @@
   "sidebarUnlockWithBiometric": "생체 인식으로 해제",
   "sidebarUnlocking": "잠금 해제 중...",
   "sidebarUnlock": "잠금 해제",
-
   "labelPinCode": "PIN 코드",
   "labelMasterPassword": "마스터 비밀번호",
   "tooltipShowContent": "표시",
@@ -252,7 +243,6 @@
   "unlockBlockLoadingSettings": "보안 설정 불러오는 중...",
   "unlockBlockOsRebooted": "시스템 재부팅이 감지되었습니다. 마스터 비밀번호를 입력해 잠금 해제하세요",
   "unlockBlockAppRestarted": "앱 재시작 후 보안을 위해 마스터 비밀번호를 입력하세요",
-
   "onboardingDefaultVaultName": "개인 보관함",
   "onboardingSubtitle": "오프라인 우선 · Argon2id + AES-256-GCM",
   "onboardingIntro": "모든 비밀번호는 중앙 서버 없이 로컬에 암호화 저장됩니다. 마스터 비밀번호를 설정하세요(분실 시 복구 불가).",
@@ -274,7 +264,6 @@
   "onboardingBackupPwdHint": "이 .vpx 보관함의 마스터 비밀번호 입력",
   "onboardingRestoreAction": "복원",
   "onboardingRestoreFailed": "복원 실패: {error}",
-
   "menuFile": "파일",
   "menuFileNewVault": "새 보관함...",
   "menuFileImport": "비밀번호 가져오기 (CSV / JSON / TXT)...",
@@ -288,6 +277,15 @@
   "menuViewSortChinese": "중국어 첫 글자순 정렬",
   "menuViewSortUpdated": "수정 시간순 정렬",
   "menuViewSortCreated": "생성 시간순 정렬",
+  "menuViewShowItemCount": "항목 수 표시",
+  "menuViewHideSensitive": "민감한 정보 숨기기",
+  "menuViewCategories": "카테고리",
+  "menuViewTags": "태그",
+  "menuViewAuditInSidebar": "사이드바에 감사 표시",
+  "menuViewShowOldPasswords": "오래된 비밀번호 표시",
+  "menuViewOthers": "기타",
+  "menuViewPrevGroup": "이전 그룹",
+  "menuViewNextGroup": "다음 그룹",
   "menuItem": "항목",
   "menuItemDuplicate": "복제",
   "menuItemArchive": "보관",
@@ -307,7 +305,6 @@
   "menuToolsBreachCheck": "온라인 유출 검사 (k-익명)",
   "menuHelp": "도움말",
   "menuHelpAbout": "VaultPass 정보",
-
   "homeCreateVaultHint": "보관함 이름 (예: 회사)",
   "homeAboutBody": "VaultPass v{version}\n\n• 오프라인 우선 크로스 플랫폼 비밀번호 관리자 (Argon2id + AES-256-GCM · {engine})\n• 다중 보관함 격리, TOTP 2FA, {templateCount}개 로그인 템플릿, WebDAV 종단간 암호화 동기화 및 k-익명 유출 검사 지원.",
   "homeAboutEngineNative": "Rust 네이티브 암호화 엔진",
@@ -339,7 +336,6 @@
   "homeClipboardBanner": "클립보드의 민감한 데이터가 {seconds}초 후 자동 삭제됩니다",
   "copiedWithAutoClear": "「{label}」 복사됨 ({seconds}초 후 자동 삭제)",
   "copiedWithoutAutoClear": "「{label}」 복사됨",
-
   "dashboardBadge": "VaultPass 오프라인 암호화 버전",
   "dashboardSecurityScore": "보안 점수",
   "dashboardScoreExcellent": "우수",
@@ -368,7 +364,6 @@
   "dashboardTotpCardLabel": "동적 인증 코드",
   "dashboardTotpDialogTitle": "TOTP 2FA 지원",
   "dashboardTotpDialogBody": "RFC 6238 TOTP 시크릿이 연결된 항목입니다. 눌러서 실시간 6/8자리 일회용 코드를 확인하세요.",
-
   "listEmptyTrashTitle": "휴지통을 비우시겠습니까?",
   "listEmptyTrashBody": "휴지통의 모든 항목이 영구적으로 삭제되며 복구할 수 없습니다.",
   "listEmptyTrashConfirm": "영구 삭제",
@@ -384,7 +379,6 @@
   "itemAttachmentCount": "첨부 파일 {count}개",
   "listCopyPasswordTooltip": "비밀번호 복사",
   "listCopiedPasswordToast": "비밀번호가 클립보드에 복사되었습니다",
-
   "detailPreviewCopyContent": "내용 복사",
   "detailPreviewFailed": "첨부 파일 미리보기 실패: {error}",
   "detailExportAttTitle": "암호화 첨부 파일「{fileName}」내보내기",
@@ -421,7 +415,6 @@
   "detailAttExportTooltip": "복호화 및 내보내기",
   "detailAttDeleteTooltip": "첨부 파일 삭제",
   "detailLastUpdated": "마지막 업데이트: {time}",
-
   "assistantTitle": "VaultPass 도우미",
   "assistantLockTooltip": "보관함 잠그기",
   "assistantExpandMainTooltip": "메인 창 펼치기",
@@ -438,7 +431,6 @@
   "assistantCopiedLabelTotp": "인증 코드",
   "assistantCopiedToast": "{label} 복사됨 ({seconds}초 후 삭제)",
   "assistantCopiedToastPlain": "{label} 복사됨",
-
   "addItemTitle": "항목 추가",
   "addItemSearchHint": "모든 카테고리에서 검색...",
   "addItemDefault": "기본",
@@ -447,7 +439,6 @@
   "addItemClipboardNoteTitle": "클립보드 메모",
   "addItemNoMatch": "일치하는 템플릿 또는 카테고리가 없습니다",
   "addItemCreateDefaultLogin": "기본 로그인 만들기",
-
   "editorNewTitle": "새 {category}",
   "editorEditTitle": "항목 편집",
   "editorTitleLabel": "항목 제목 *",
@@ -477,7 +468,6 @@
   "editorTotpSelectTitle": "채울 2FA 계정 선택",
   "editorTotpAccountFallback": "계정 #{index}",
   "editorTotpFilledToast": "2FA 설정이 채워졌습니다",
-
   "fieldTypeText": "텍스트",
   "fieldTypeEmail": "이메일",
   "fieldTypePhone": "휴대폰 번호",
@@ -486,7 +476,6 @@
   "fieldTypeTotp": "TOTP 키",
   "fieldTypePasskey": "패스키",
   "fieldTypeNote": "여러 줄 메모",
-
   "fieldLabelUsername": "사용자 이름 / 계정",
   "fieldLabelUsernameShort": "사용자 이름",
   "fieldLabelEmail": "이메일",
@@ -541,7 +530,6 @@
   "fieldLabelPasskeyId": "패스키 / 공개 키",
   "fieldLabelPasskeyPrivateKey": "개인 키 / 자격 증명 키",
   "fieldLabelPasskeyRecovery": "복구 코드",
-
   "strengthEnterPassword": "비밀번호를 입력하세요",
   "strengthPrefix": "비밀번호 강도: {level}",
   "strengthVeryWeak": "매우 약함",
@@ -549,7 +537,6 @@
   "strengthFair": "보통",
   "strengthStrong": "강함",
   "strengthVeryStrong": "매우 강함",
-
   "templatePickerTitle": "로그인 템플릿 선택",
   "templatePickerSearchHint": "사이트 이름 또는 URL 검색 (예: Google, Steam)...",
   "templatePickerEmpty": "일치하는 로그인 템플릿이 없습니다",
@@ -557,7 +544,6 @@
   "templatePickerCreateNamed": "「{name}」(으)로 사용자 지정 로그인 만들기",
   "templatePickerCustomTitle": "사용자 지정 로그인 (빈 템플릿)",
   "templatePickerCustomSubtitle": "사이트 이름과 URL 직접 입력",
-
   "auditTitle": "보안 감사",
   "auditGoodEmpty": "양호합니다! 해당 위험 항목이 없습니다",
   "auditScoreTitle": "비밀번호 보안 점수",
@@ -576,9 +562,7 @@
   "auditCardExpiringTitle": "만료 임박 또는 만료된 카드/신분증",
   "auditCardExpiringSubtitle": "60일 이내 만료",
   "auditCardExpiringGroup": "만료 임박 카드/신분증",
-
   "browseOpenMenuTooltip": "카테고리 메뉴 열기",
-
   "pwdGenTitle": "강력한 비밀번호 생성기",
   "pwdGenRegenerate": "다시 생성",
   "pwdGenUseThis": "이 비밀번호 사용",
@@ -601,13 +585,11 @@
   "pwdGenCapitalize": "첫 글자 대문자",
   "pwdGenIncludeNumber": "무작위 숫자 추가",
   "pwdGenWordlistHint": "단어 목록: EFF 7,776 단어 표준 목록 (단어당 약 12.9 bits)",
-
   "totpScreenTitle": "동적 인증 코드 (2FA)",
   "totpImportTooltip": "스캔 / 이미지로 2FA 가져오기",
   "totpManualAddTooltip": "TOTP 포함 로그인 수동 추가",
   "totpEmptyHint": "TOTP가 설정된 항목이 없습니다.\nQR 코드 스캔, 스크린샷 인식 또는 otpauth:// 링크 붙여넣기로 가져올 수 있습니다.",
   "totpCopiedToast": "{title} 인증 코드를 복사했습니다",
-
   "totpSheetTitle": "2FA 인증 코드 스캔 / 가져오기",
   "totpSheetCameraTitle": "카메라 실시간 스캔",
   "totpSheetCameraSubtitle": "웹 2FA QR 코드 또는 Google Authenticator 내보내기 코드 스캔",
@@ -639,13 +621,11 @@
   "totpBatchHotpSkipped": "참고: 카운터 방식 HOTP 항목 {count}개는 자동 건너뛰었습니다.",
   "totpBatchImportBtn": "선택 항목 가져오기 ({count})",
   "totpBatchImportedToast": "{count}개의 2FA 로그인 항목을 가져왔습니다",
-
   "qrScannerTitle": "2FA QR 코드 스캔",
   "qrFlashOffTooltip": "플래시 끄기",
   "qrFlashOnTooltip": "플래시 켜기",
   "qrGalleryBtn": "앨범에서",
   "qrScannerHint": "2FA QR 코드 또는 Google Authenticator 이전 QR 코드를 맞추세요",
-
   "webdavConfigTitle": "WebDAV 클라우드 동기화 · {name}",
   "webdavConfigInfo": "모든 데이터는 로컬에서 AES-256-GCM으로 암호화된 후 WebDAV 서버에 업로드됩니다.",
   "webdavPresetJianguoyun": "Jianguoyun 프리셋",
@@ -661,7 +641,6 @@
   "webdavSaveAndSyncBtn": "저장 후 지금 동기화",
   "webdavRequireUrlAndUser": "WebDAV 서버 주소와 사용자 이름을 입력하세요",
   "webdavSaveAndSyncDone": "저장 및 동기화 완료: 다운로드 {downloaded}개, 업로드 {uploaded}개",
-
   "webdavRestoreTitle": "WebDAV에서 보관함 복원",
   "webdavRestoreScanBtn": "원격 보관함 스캔 (.vpx / 증분 디렉터리)",
   "webdavRestoreScanningBtn": "스캔 중...",
@@ -676,7 +655,6 @@
   "webdavRestoreActionBusy": "복원 중...",
   "webdavRestoreLinkedToast": "WebDAV에서 「{name}」을(를) 복원하고 동기화 ID를 연결했습니다",
   "webdavRestoreClonedToast": "로컬에 동일 ID 보관함이 있어 새 사본 「{name}」(으)로 가져왔습니다",
-
   "exportVerifyTitle": "내보내기 2차 인증",
   "exportVerifyHeader": "보관함: {vaultName}\n내보내기 형식: {formatLabel}",
   "exportVerifyPlaintextWarn": "보안 경고: {ext}는 암호화되지 않은 일반 텍스트 형식입니다. 모든 비밀번호와 TOTP 키를 그대로 읽을 수 있으므로 안전하게 보관하고 이전 후 완전히 삭제하세요!",
@@ -708,5 +686,49 @@
   "totpInvalidConfigHint": "유효한 TOTP 설정으로 해석할 수 없습니다. 키를 확인하거나 다시 스캔하세요",
   "totpMultiMigrationHint": "다중 계정 마이그레이션 QR 코드가 감지되었습니다. 오른쪽 스캔 아이콘을 눌러 하나를 선택하거나 인증 코드 화면에서 일괄 가져오기를 진행하세요",
   "detailTotpSecretLabel": "TOTP 시크릿 설정",
-  "totpComputingPlaceholder": "생성 중..."
+  "totpComputingPlaceholder": "생성 중...",
+  "settingsGroupDiagnostics": "진단 및 피드백",
+  "settingsDiagnosticLoggingTitle": "로컬 진단 로그 사용",
+  "settingsDiagnosticLoggingSubtitle": "실행 오류와 진단 이벤트를 마스킹된 로그 파일에 기록합니다(비밀번호, 키, URL 제외)",
+  "settingsViewDiagnosticsTitle": "진단 로그 보기 및 내보내기",
+  "settingsViewDiagnosticsSubtitle": "마스킹된 실행 로그 확인, 파일 내보내기 또는 기록 지우기",
+  "settingsGithubFeedbackTitle": "GitHub에 원클릭 피드백 제출",
+  "settingsGithubFeedbackSubtitle": "마스킹된 로그와 환경 정보를 자동으로 첨부해 GitHub Issue 페이지를 엽니다",
+  "menuHelpDiagnostics": "진단 로그 보기",
+  "menuHelpFeedback": "GitHub 피드백 보내기...",
+  "diagLogViewerTitle": "진단 로그",
+  "diagLogStatusEnabled": "로그 기록 켜짐",
+  "diagLogStatusDisabled": "로그 기록 꺼짐(메모리 전용)",
+  "diagLogStatsSummary": "{count}개 항목 · {size}",
+  "diagLogEmptyHint": "진단 로그가 없습니다. 문제를 조사하려면 진단 로그를 켠 뒤 문제를 재현해 보세요.",
+  "diagCopyLogs": "로그 복사",
+  "diagLogsCopiedToast": "마스킹된 진단 로그를 클립보드에 복사했습니다",
+  "diagExportLogs": "로그 내보내기",
+  "diagExportLogsDialogTitle": "진단 로그 내보내기",
+  "diagExportSuccessToast": "진단 로그를 {path}에 내보냈습니다",
+  "diagExportFailedToast": "진단 로그 내보내기 실패: {error}",
+  "diagClearLogs": "로그 지우기",
+  "diagLogsClearedToast": "진단 로그를 지웠습니다",
+  "diagSubmitToGithub": "GitHub로 제출",
+  "feedbackGithubTitle": "GitHub 피드백 제출",
+  "feedbackTypeBug": "버그 신고",
+  "feedbackTypeFeature": "기능 제안",
+  "feedbackTitleLabel": "제목(선택 사항)",
+  "feedbackTitleHint": "문제 또는 제안을 간단히 요약하세요",
+  "feedbackDescLabel": "문제 설명 / 재현 단계",
+  "feedbackDescHint": "발생한 현상, 재현 단계 또는 개선 제안을 입력하세요...",
+  "feedbackIncludeLogsTitle": "진단 로그 자동 가져오기(마스킹됨)",
+  "feedbackIncludeLogsSubtitle": "비밀번호, 키, TOTP, 이메일, URL 및 사용자 경로를 자동으로 가린 후 첨부합니다",
+  "feedbackImportLogFile": "외부 로그 파일 가져오기...",
+  "feedbackImportLogFileDialogTitle": "가져올 로그 파일 선택",
+  "feedbackImportedFileChip": "{name} 가져옴({lines}줄)",
+  "feedbackImportFailedToast": "로그 파일 읽기 실패: {error}",
+  "feedbackLoggingOffBanner": "진단 로그가 꺼져 있고 캐시된 기록이 없습니다. 문제를 재현하기 전에 켜는 것이 좋습니다.",
+  "feedbackEnableLoggingNow": "지금 켜기",
+  "feedbackLogsLineCount": "마스킹된 로그 {lines}줄이 첨부됩니다",
+  "feedbackNoLogsWillAttach": "사용 가능한 로그가 없어 환경 정보만 첨부됩니다",
+  "feedbackOpenGithubBtn": "로그 가져와서 GitHub 열기",
+  "feedbackOpenedToast": "GitHub 피드백 페이지를 열었고 전체 내용을 클립보드에 복사했습니다",
+  "feedbackOpenedTruncatedToast": "GitHub 피드백 페이지를 열었습니다(URL 길이 제한으로 일부 생략, 전체 내용은 클립보드에 복사됨)",
+  "feedbackLaunchFailedToast": "브라우저를 열 수 없습니다. 전체 피드백 내용을 클립보드에 복사했으니 GitHub Issues에 붙여넣어 제출하세요"
 }

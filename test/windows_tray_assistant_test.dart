@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -63,6 +65,7 @@ void main() {
 
   group('Phase 2D Windows tray, hotkey & floating assistant', () {
     test('PlatformBridge sends tray/hotkey/assistant calls and dispatches callbacks',
+        skip: !Platform.isWindows ? 'Windows-only PlatformBridge test' : null,
         () async {
       const channel = MethodChannel('com.vaultpass.app/windows_native');
       final recordedCalls = <(String, Object?)>[];

@@ -17,19 +17,16 @@
   "actionAll": "All",
   "actionPopular": "Popular",
   "actionClear": "Clear",
-
   "trayShowMainWindow": "Open VaultPass Main Window",
   "trayFloatingAssistant": "Floating Assistant (Ctrl+Alt+V)",
   "trayLockNow": "Lock Vault Now",
   "trayExitApp": "Quit VaultPass",
-
   "browserPairingTitle": "Browser Extension Security Pairing",
   "browserPairingClient": "Client: {clientName}",
   "browserPairingOrigin": "Origin: {origin}",
   "browserPairingInstruction": "Enter the following 6-digit pairing code in the browser extension popup to complete the X25519 key exchange:",
   "browserPairingAttempts": "Remaining attempts: {attempts} (valid for 2 minutes)",
   "browserPairingReject": "Reject / Cancel Pairing",
-
   "settingsTitle": "Settings",
   "settingsTitleSync": "Settings & Sync",
   "settingsCloseTooltip": "Close Settings",
@@ -170,7 +167,6 @@
   "settingsAboutTitle": "VaultPass Cross-Platform Password Manager",
   "settingsAboutEngineNative": "Rust Native Crypto Engine (mlock + zxcvbn)",
   "settingsAboutEngineDart": "Dart Compatible Crypto Engine",
-
   "categoryLogin": "Login",
   "categoryCreditCard": "Credit Card",
   "categoryIdentity": "Identity",
@@ -183,7 +179,6 @@
   "categoryWifi": "Wi-Fi",
   "categoryMisc": "Misc",
   "categoryPasskey": "Passkey",
-
   "auditStrongLabel": "Strong",
   "auditStrongDesc": "High-entropy passwords with no reuse or age risk",
   "auditBreachedLabel": "Compromised",
@@ -198,17 +193,14 @@
   "auditMissing2faDesc": "Login items without TOTP two-factor authentication",
   "auditExpiringLabel": "Expiring",
   "auditExpiringDesc": "Cards or IDs expired or expiring within 60 days",
-
   "sortTitle": "Title",
   "sortChineseFirstChar": "Chinese First Char",
   "sortUpdatedAt": "Updated Time",
   "sortCreatedAt": "Created Time",
-
   "browseAllItems": "All Items",
   "browseFavorites": "Favorites",
   "browseCategory": "Category",
   "browseAudit": "Security Audit",
-
   "sidebarOther": "Other",
   "sidebarTotp": "One-Time Codes",
   "sidebarAttachments": "Attachments",
@@ -236,7 +228,6 @@
   "sidebarUnlockWithBiometric": "Biometric Unlock",
   "sidebarUnlocking": "Unlocking...",
   "sidebarUnlock": "Unlock",
-
   "labelPinCode": "PIN",
   "labelMasterPassword": "Master Password",
   "tooltipShowContent": "Show",
@@ -252,7 +243,6 @@
   "unlockBlockLoadingSettings": "Loading security settings...",
   "unlockBlockOsRebooted": "OS reboot detected. Enter your master password to unlock.",
   "unlockBlockAppRestarted": "Enter your master password to unlock after restarting the app.",
-
   "onboardingDefaultVaultName": "Personal Vault",
   "onboardingSubtitle": "Offline-First · Argon2id + AES-256-GCM",
   "onboardingIntro": "All your passwords are encrypted locally with no central server. Set a master password — lost master passwords cannot be recovered.",
@@ -274,7 +264,6 @@
   "onboardingBackupPwdHint": "Enter the master password for this .vpx vault",
   "onboardingRestoreAction": "Restore",
   "onboardingRestoreFailed": "Restore failed: {error}",
-
   "menuFile": "File",
   "menuFileNewVault": "New Vault...",
   "menuFileImport": "Import Passwords (CSV / JSON / TXT)...",
@@ -288,6 +277,15 @@
   "menuViewSortChinese": "Sort by Chinese First Char",
   "menuViewSortUpdated": "Sort by Updated Time",
   "menuViewSortCreated": "Sort by Created Time",
+  "menuViewShowItemCount": "Show Item Count",
+  "menuViewHideSensitive": "Hide Sensitive",
+  "menuViewCategories": "Categories",
+  "menuViewTags": "Tags",
+  "menuViewAuditInSidebar": "Audit in Sidebar",
+  "menuViewShowOldPasswords": "Show Old Passwords",
+  "menuViewOthers": "Others",
+  "menuViewPrevGroup": "Previous Group",
+  "menuViewNextGroup": "Next Group",
   "menuItem": "Item",
   "menuItemDuplicate": "Duplicate",
   "menuItemArchive": "Archive",
@@ -307,7 +305,6 @@
   "menuToolsBreachCheck": "Online Breach Check (k-Anonymity)",
   "menuHelp": "Help",
   "menuHelpAbout": "About VaultPass",
-
   "homeCreateVaultHint": "Vault name (e.g. Work)",
   "homeAboutBody": "VaultPass v{version}\n\n• Offline-first cross-platform password manager (Argon2id + AES-256-GCM · {engine})\n• Multi-vault isolation, TOTP 2FA, {templateCount} login templates, E2EE WebDAV sync, and k-anonymity breach checks.",
   "homeAboutEngineNative": "Rust Native Crypto Engine",
@@ -339,7 +336,6 @@
   "homeClipboardBanner": "Clipboard secret will clear in {seconds}s",
   "copiedWithAutoClear": "Copied \"{label}\" (clears in {seconds}s)",
   "copiedWithoutAutoClear": "Copied \"{label}\"",
-
   "dashboardBadge": "VaultPass Offline Encrypted",
   "dashboardSecurityScore": "Security Score",
   "dashboardScoreExcellent": "Great",
@@ -368,7 +364,6 @@
   "dashboardTotpCardLabel": "2FA Codes",
   "dashboardTotpDialogTitle": "TOTP 2FA Enabled",
   "dashboardTotpDialogBody": "Items bound with RFC 6238 TOTP secrets; tap to view live 6/8-digit one-time codes.",
-
   "listEmptyTrashTitle": "Empty Trash?",
   "listEmptyTrashBody": "All items in Trash will be permanently deleted and cannot be recovered.",
   "listEmptyTrashConfirm": "Delete Forever",
@@ -384,7 +379,6 @@
   "itemAttachmentCount": "{count} attachment(s)",
   "listCopyPasswordTooltip": "Copy Password",
   "listCopiedPasswordToast": "Password copied to clipboard",
-
   "detailPreviewCopyContent": "Copy Content",
   "detailPreviewFailed": "Failed to preview attachment: {error}",
   "detailExportAttTitle": "Export Encrypted Attachment \"{fileName}\"",
@@ -421,7 +415,6 @@
   "detailAttExportTooltip": "Decrypt & Export",
   "detailAttDeleteTooltip": "Delete Attachment",
   "detailLastUpdated": "Last updated: {time}",
-
   "assistantTitle": "VaultPass Assistant",
   "assistantLockTooltip": "Lock Vault",
   "assistantExpandMainTooltip": "Expand Main Window",
@@ -438,7 +431,6 @@
   "assistantCopiedLabelTotp": "2FA Code",
   "assistantCopiedToast": "Copied {label} (clears in {seconds}s)",
   "assistantCopiedToastPlain": "Copied {label}",
-
   "addItemTitle": "Add Item",
   "addItemSearchHint": "Search across all categories...",
   "addItemDefault": "Default",
@@ -447,7 +439,6 @@
   "addItemClipboardNoteTitle": "Clipboard Note",
   "addItemNoMatch": "No matching template or category found",
   "addItemCreateDefaultLogin": "Create Default Login",
-
   "editorNewTitle": "New {category}",
   "editorEditTitle": "Edit Item",
   "editorTitleLabel": "Title *",
@@ -477,7 +468,6 @@
   "editorTotpSelectTitle": "Select 2FA Account for This Item",
   "editorTotpAccountFallback": "Account #{index}",
   "editorTotpFilledToast": "2FA configuration filled",
-
   "fieldTypeText": "Text",
   "fieldTypeEmail": "Email",
   "fieldTypePhone": "Phone",
@@ -486,7 +476,6 @@
   "fieldTypeTotp": "TOTP Secret",
   "fieldTypePasskey": "Passkey",
   "fieldTypeNote": "Multiline Note",
-
   "fieldLabelUsername": "Username / Account",
   "fieldLabelUsernameShort": "Username",
   "fieldLabelEmail": "Email",
@@ -541,7 +530,6 @@
   "fieldLabelPasskeyId": "Passkey / Public Key",
   "fieldLabelPasskeyPrivateKey": "Private / Credential Key",
   "fieldLabelPasskeyRecovery": "Recovery Code",
-
   "strengthEnterPassword": "Enter a password",
   "strengthPrefix": "Strength: {level}",
   "strengthVeryWeak": "Very Weak",
@@ -549,7 +537,6 @@
   "strengthFair": "Fair",
   "strengthStrong": "Strong",
   "strengthVeryStrong": "Very Strong",
-
   "templatePickerTitle": "Choose Login Template",
   "templatePickerSearchHint": "Search website name or URL (e.g. Google, Steam)...",
   "templatePickerEmpty": "No matching login template found",
@@ -557,7 +544,6 @@
   "templatePickerCreateNamed": "Create custom login for \"{name}\"",
   "templatePickerCustomTitle": "Custom Login (Blank)",
   "templatePickerCustomSubtitle": "Enter website name and URL manually",
-
   "auditTitle": "Security Audit",
   "auditGoodEmpty": "All good! No risky items in this category.",
   "auditScoreTitle": "Password Health Score",
@@ -576,9 +562,7 @@
   "auditCardExpiringTitle": "Expiring or Expired Cards / IDs",
   "auditCardExpiringSubtitle": "Expiring within 60 days",
   "auditCardExpiringGroup": "Expiring Cards & IDs",
-
   "browseOpenMenuTooltip": "Open Categories",
-
   "pwdGenTitle": "Password Generator",
   "pwdGenRegenerate": "Regenerate",
   "pwdGenUseThis": "Use Password",
@@ -601,13 +585,11 @@
   "pwdGenCapitalize": "Capitalize Words",
   "pwdGenIncludeNumber": "Append Random Number",
   "pwdGenWordlistHint": "Wordlist: EFF 7,776-word standard list (~12.9 bits/word)",
-
   "totpScreenTitle": "One-Time Codes (2FA)",
   "totpImportTooltip": "Scan / Import 2FA",
   "totpManualAddTooltip": "Manually Add Login with TOTP",
   "totpEmptyHint": "No items with TOTP configured yet.\nScan a QR code, recognize a screenshot, or paste otpauth:// / Google Authenticator links.",
   "totpCopiedToast": "Copied {title} 2FA code",
-
   "totpSheetTitle": "Scan / Import 2FA Code",
   "totpSheetCameraTitle": "Scan with Camera",
   "totpSheetCameraSubtitle": "Scan a web 2FA QR code or Google Authenticator export",
@@ -639,13 +621,11 @@
   "totpBatchHotpSkipped": "Note: Skipped {count} counter-based HOTP item(s).",
   "totpBatchImportBtn": "Import Selected ({count})",
   "totpBatchImportedToast": "Imported {count} 2FA login item(s)",
-
   "qrScannerTitle": "Scan 2FA QR Code",
   "qrFlashOffTooltip": "Turn Off Flash",
   "qrFlashOnTooltip": "Turn On Flash",
   "qrGalleryBtn": "From Gallery",
   "qrScannerHint": "Align with a 2FA QR code or Google Authenticator migration QR code",
-
   "webdavConfigTitle": "WebDAV Sync · {name}",
   "webdavConfigInfo": "All data is encrypted locally with AES-256-GCM before uploading to your WebDAV server (supports Jianguoyun, Synology NAS, Nextcloud, etc.).",
   "webdavPresetJianguoyun": "Jianguoyun Preset",
@@ -661,7 +641,6 @@
   "webdavSaveAndSyncBtn": "Save & Sync Now",
   "webdavRequireUrlAndUser": "Please enter WebDAV server URL and username",
   "webdavSaveAndSyncDone": "Saved & synced: downloaded {downloaded}, uploaded {uploaded}",
-
   "webdavRestoreTitle": "Restore Vault from WebDAV",
   "webdavRestoreScanBtn": "Scan Remote Vaults (.vpx / incremental dirs)",
   "webdavRestoreScanningBtn": "Scanning...",
@@ -676,7 +655,6 @@
   "webdavRestoreActionBusy": "Restoring...",
   "webdavRestoreLinkedToast": "Restored \"{name}\" from WebDAV and linked sync ID",
   "webdavRestoreClonedToast": "A vault with the same ID already exists locally; imported as \"{name}\"",
-
   "exportVerifyTitle": "Verify Identity to Export",
   "exportVerifyHeader": "Vault: {vaultName}\nFormat: {formatLabel}",
   "exportVerifyPlaintextWarn": "Security Warning: {ext} is plaintext with no encryption. All exported passwords and TOTP secrets are readable. Store securely and delete after migration!",
@@ -708,5 +686,49 @@
   "totpInvalidConfigHint": "Invalid TOTP configuration; check secret or rescan QR code",
   "totpMultiMigrationHint": "Multiple accounts detected in migration QR; tap the scan icon to pick one or use the TOTP screen for batch import",
   "detailTotpSecretLabel": "TOTP Secret Configuration",
-  "totpComputingPlaceholder": "Generating..."
+  "totpComputingPlaceholder": "Generating...",
+  "settingsGroupDiagnostics": "Diagnostics & Feedback",
+  "settingsDiagnosticLoggingTitle": "Enable local diagnostic logging",
+  "settingsDiagnosticLoggingSubtitle": "Record runtime errors and diagnostic events to redacted log files (never stores passwords, keys, or URLs)",
+  "settingsViewDiagnosticsTitle": "View & export diagnostic logs",
+  "settingsViewDiagnosticsSubtitle": "Inspect redacted runtime logs, export log files, or clear history",
+  "settingsGithubFeedbackTitle": "Submit feedback on GitHub",
+  "settingsGithubFeedbackSubtitle": "Auto-attach redacted logs and environment info to a new GitHub Issue",
+  "menuHelpDiagnostics": "View Diagnostic Logs",
+  "menuHelpFeedback": "Submit GitHub Feedback...",
+  "diagLogViewerTitle": "Diagnostic Logs",
+  "diagLogStatusEnabled": "Logging Enabled",
+  "diagLogStatusDisabled": "Logging Disabled (memory only)",
+  "diagLogStatsSummary": "{count} entries · {size}",
+  "diagLogEmptyHint": "No diagnostic logs yet. Enable local diagnostic logging and reproduce the issue if troubleshooting.",
+  "diagCopyLogs": "Copy Logs",
+  "diagLogsCopiedToast": "Redacted diagnostic logs copied to clipboard",
+  "diagExportLogs": "Export Logs",
+  "diagExportLogsDialogTitle": "Export Diagnostic Logs",
+  "diagExportSuccessToast": "Diagnostic logs exported to {path}",
+  "diagExportFailedToast": "Failed to export diagnostic logs: {error}",
+  "diagClearLogs": "Clear Logs",
+  "diagLogsClearedToast": "Diagnostic logs cleared",
+  "diagSubmitToGithub": "Submit to GitHub",
+  "feedbackGithubTitle": "Submit GitHub Feedback",
+  "feedbackTypeBug": "Bug Report",
+  "feedbackTypeFeature": "Feature Request",
+  "feedbackTitleLabel": "Title (optional)",
+  "feedbackTitleHint": "Brief summary of the issue or suggestion",
+  "feedbackDescLabel": "Description / Steps to reproduce",
+  "feedbackDescHint": "Describe what happened, steps to reproduce, or your suggestion...",
+  "feedbackIncludeLogsTitle": "Auto-import diagnostic logs (redacted)",
+  "feedbackIncludeLogsSubtitle": "Automatically redacts passwords, keys, TOTP, emails, URLs, and user paths before attaching",
+  "feedbackImportLogFile": "Import External Log File...",
+  "feedbackImportLogFileDialogTitle": "Select a log file to import",
+  "feedbackImportedFileChip": "Imported {name} ({lines} lines)",
+  "feedbackImportFailedToast": "Failed to read log file: {error}",
+  "feedbackLoggingOffBanner": "Local diagnostic logging is off and no logs are buffered. Enable logging before reproducing issues.",
+  "feedbackEnableLoggingNow": "Enable Now",
+  "feedbackLogsLineCount": "{lines} redacted log lines will be attached",
+  "feedbackNoLogsWillAttach": "No logs available; only environment info will be attached",
+  "feedbackOpenGithubBtn": "Import Logs & Open GitHub",
+  "feedbackOpenedToast": "Opened GitHub feedback page and copied the full report to clipboard",
+  "feedbackOpenedTruncatedToast": "Opened GitHub feedback page (logs truncated in URL; full report copied to clipboard for easy paste)",
+  "feedbackLaunchFailedToast": "Could not open browser. Full feedback report copied to clipboard — paste it on GitHub Issues"
 }

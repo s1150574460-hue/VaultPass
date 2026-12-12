@@ -202,6 +202,73 @@ Future<bool> showUnlockVaultDialog(
   }
 }
 
+/// Returns the ordered list of sidebar filters currently visible according to [settings].
+List<BrowseFilter> visibleSidebarGroups(
+  VaultSessionState session,
+  AppSettingsState settings,
+) {
+  final groups = <BrowseFilter>[
+    const BrowseFilter(kind: BrowseFilterKind.all),
+    const BrowseFilter(kind: BrowseFilterKind.favorites),
+  ];
+  if (settings.showSidebarCategories) {
+    for (final cat
+        in ItemCategory.values.where((c) => c != ItemCategory.passkey)) {
+      groups.add(
+        BrowseFilter(kind: BrowseFilterKind.category, category: cat),
+      );
+    }
+  }
+  if (settings.showSidebarTags) {
+    for (final tag in session.allTags) {
+      groups.add(BrowseFilter(kind: BrowseFilterKind.tag, tag: tag));
+    }
+  }
+  if (settings.showSidebarAudit) {
+    groups.addAll([
+      const BrowseFilter(
+        kind: BrowseFilterKind.audit,
+        auditType: AuditFilterType.strong,
+      ),
+      const BrowseFilter(
+        kind: BrowseFilterKind.audit,
+        auditType: AuditFilterType.breached,
+      ),
+      const BrowseFilter(
+        kind: BrowseFilterKind.audit,
+        auditType: AuditFilterType.weak,
+      ),
+      const BrowseFilter(
+        kind: BrowseFilterKind.audit,
+        auditType: AuditFilterType.similar,
+      ),
+      if (settings.showOldPasswords)
+        const BrowseFilter(
+          kind: BrowseFilterKind.audit,
+          auditType: AuditFilterType.old,
+        ),
+      const BrowseFilter(
+        kind: BrowseFilterKind.audit,
+        auditType: AuditFilterType.missing2fa,
+      ),
+      const BrowseFilter(
+        kind: BrowseFilterKind.audit,
+        auditType: AuditFilterType.expiring,
+      ),
+    ]);
+  }
+  if (settings.showSidebarOthers) {
+    groups.addAll(const [
+      BrowseFilter(kind: BrowseFilterKind.passkey),
+      BrowseFilter(kind: BrowseFilterKind.totp),
+      BrowseFilter(kind: BrowseFilterKind.attachments),
+      BrowseFilter(kind: BrowseFilterKind.archived),
+      BrowseFilter(kind: BrowseFilterKind.trash),
+    ]);
+  }
+  return groups;
+}
+
 /// Enpass-style left navigation sidebar shared by Desktop 3-pane layout and Mobile Drawer.
 class SidebarNav extends ConsumerWidget {
   const SidebarNav({
@@ -230,6 +297,25 @@ class SidebarNav extends ConsumerWidget {
           s.filter,
           s.breachCountsByItemId,
           s.breachCheckedAt,
+        ),
+      ),
+    );
+    final (
+      showItemCount,
+      showCategories,
+      showTags,
+      showAudit,
+      showOldPasswords,
+      showOthers,
+    ) = ref.watch(
+      settingsProvider.select(
+        (s) => (
+          s.showItemCount,
+          s.showSidebarCategories,
+          s.showSidebarTags,
+          s.showSidebarAudit,
+          s.showOldPasswords,
+          s.showSidebarOthers,
         ),
       ),
     );
@@ -387,16 +473,17 @@ class SidebarNav extends ConsumerWidget {
           ),
           Expanded(
             child: ListView(
+              primary: false,
               padding: const EdgeInsets.fromLTRB(8, 4, 8, 16),
               children: [
                 _NavRow(
                   icon: Icons.home_rounded,
                   iconColor: AppTheme.brandBlue,
                   label: l10n.sidebarHome,
-                  count: session.activeItems.length,
+                  count: showItemCount ? session.activeItems.length : null,
                   selected: isHomeSelected &&
                       session.filter.kind == BrowseFilterKind.all,
-                  showCountPill: true,
+                  showCountPill: showItemCount,
                   onTap: () {
                     notifier.setFilter(
                       const BrowseFilter(kind: BrowseFilterKind.all),
@@ -408,206 +495,219 @@ class SidebarNav extends ConsumerWidget {
                   icon: Icons.star_rounded,
                   iconColor: const Color(0xFFF59E0B),
                   label: l10n.browseFavorites,
-                  count: session.favoritesCount,
+                  count: showItemCount ? session.favoritesCount : null,
                   selected: session.filter.kind == BrowseFilterKind.favorites,
                   onTap: () => onSelectFilter(
                     const BrowseFilter(kind: BrowseFilterKind.favorites),
                   ),
                 ),
-                _SectionHeader(l10n.sidebarCategories),
-                ...ItemCategory.values
-                    .where((cat) => cat != ItemCategory.passkey)
-                    .map(
-                      (cat) => _NavRow(
-                        icon: iconForCategory(cat),
-                        iconColor: colorForCategory(cat),
-                        label: cat.localizedLabel(l10n),
-                        count: session.countForCategory(cat),
-                        selected:
-                            session.filter.kind == BrowseFilterKind.category &&
-                                session.filter.category == cat,
-                        onTap: () => onSelectFilter(
-                          BrowseFilter(
-                            kind: BrowseFilterKind.category,
-                            category: cat,
+                if (showCategories) ...[
+                  _SectionHeader(l10n.sidebarCategories),
+                  ...ItemCategory.values
+                      .where((cat) => cat != ItemCategory.passkey)
+                      .map(
+                        (cat) => _NavRow(
+                          icon: iconForCategory(cat),
+                          iconColor: colorForCategory(cat),
+                          label: cat.localizedLabel(l10n),
+                          count:
+                              showItemCount ? session.countForCategory(cat) : null,
+                          selected:
+                              session.filter.kind == BrowseFilterKind.category &&
+                                  session.filter.category == cat,
+                          onTap: () => onSelectFilter(
+                            BrowseFilter(
+                              kind: BrowseFilterKind.category,
+                              category: cat,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                _SectionHeader(l10n.sidebarTags),
-                if (tags.isEmpty)
-                  Padding(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    child: Text(
-                      l10n.sidebarNoTags,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: Theme.of(context).colorScheme.outline,
-                            fontSize: 12,
-                          ),
-                    ),
-                  )
-                else
-                  ...tags.map(
-                    (tag) => _NavRow(
-                      icon: Icons.label_rounded,
-                      iconColor: const Color(0xFFF59E0B),
-                      label: tag,
-                      selected: session.filter.kind == BrowseFilterKind.tag &&
-                          session.filter.tag == tag,
-                      onTap: () => onSelectFilter(
-                        BrowseFilter(kind: BrowseFilterKind.tag, tag: tag),
+                ],
+                if (showTags) ...[
+                  _SectionHeader(l10n.sidebarTags),
+                  if (tags.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                      child: Text(
+                        l10n.sidebarNoTags,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: Theme.of(context).colorScheme.outline,
+                              fontSize: 12,
+                            ),
+                      ),
+                    )
+                  else
+                    ...tags.map(
+                      (tag) => _NavRow(
+                        icon: Icons.label_rounded,
+                        iconColor: const Color(0xFFF59E0B),
+                        label: tag,
+                        selected: session.filter.kind == BrowseFilterKind.tag &&
+                            session.filter.tag == tag,
+                        onTap: () => onSelectFilter(
+                          BrowseFilter(kind: BrowseFilterKind.tag, tag: tag),
+                        ),
                       ),
                     ),
-                  ),
-                _SectionHeader(l10n.sidebarAudit),
-                _NavRow(
-                  icon: Icons.mark_chat_read_rounded,
-                  iconColor: const Color(0xFF16A34A),
-                  label: AuditFilterType.strong.localizedLabel(l10n),
-                  count: report.strongItems.length,
-                  selected: _isAuditSelected(session, AuditFilterType.strong),
-                  onTap: () => onSelectFilter(
-                    const BrowseFilter(
-                      kind: BrowseFilterKind.audit,
-                      auditType: AuditFilterType.strong,
-                    ),
-                  ),
-                ),
-                _NavRow(
-                  icon: Icons.warning_amber_rounded,
-                  iconColor: const Color(0xFFDC2626),
-                  label: AuditFilterType.breached.localizedLabel(l10n),
-                  count: session.breachedItems.length,
-                  selected: _isAuditSelected(session, AuditFilterType.breached),
-                  onTap: () {
-                    if (session.breachCheckedAt == null) {
-                      notifier.checkBreachesOnline();
-                    }
-                    onSelectFilter(
+                ],
+                if (showAudit) ...[
+                  _SectionHeader(l10n.sidebarAudit),
+                  _NavRow(
+                    icon: Icons.mark_chat_read_rounded,
+                    iconColor: const Color(0xFF16A34A),
+                    label: AuditFilterType.strong.localizedLabel(l10n),
+                    count: showItemCount ? report.strongItems.length : null,
+                    selected: _isAuditSelected(session, AuditFilterType.strong),
+                    onTap: () => onSelectFilter(
                       const BrowseFilter(
                         kind: BrowseFilterKind.audit,
-                        auditType: AuditFilterType.breached,
+                        auditType: AuditFilterType.strong,
                       ),
-                    );
-                  },
-                ),
-                _NavRow(
-                  icon: Icons.lock_open_rounded,
-                  iconColor: const Color(0xFFF97316),
-                  label: AuditFilterType.weak.localizedLabel(l10n),
-                  count: report.weakItems.length,
-                  selected: _isAuditSelected(session, AuditFilterType.weak),
-                  onTap: () => onSelectFilter(
-                    const BrowseFilter(
-                      kind: BrowseFilterKind.audit,
-                      auditType: AuditFilterType.weak,
                     ),
                   ),
-                ),
-                _NavRow(
-                  icon: Icons.vpn_key_rounded,
-                  iconColor: const Color(0xFFD97706),
-                  label: AuditFilterType.similar.localizedLabel(l10n),
-                  count: report.similarItems.length,
-                  selected: _isAuditSelected(session, AuditFilterType.similar),
-                  onTap: () => onSelectFilter(
-                    const BrowseFilter(
-                      kind: BrowseFilterKind.audit,
-                      auditType: AuditFilterType.similar,
+                  _NavRow(
+                    icon: Icons.warning_amber_rounded,
+                    iconColor: const Color(0xFFDC2626),
+                    label: AuditFilterType.breached.localizedLabel(l10n),
+                    count: showItemCount ? session.breachedItems.length : null,
+                    selected: _isAuditSelected(session, AuditFilterType.breached),
+                    onTap: () {
+                      if (session.breachCheckedAt == null) {
+                        notifier.checkBreachesOnline();
+                      }
+                      onSelectFilter(
+                        const BrowseFilter(
+                          kind: BrowseFilterKind.audit,
+                          auditType: AuditFilterType.breached,
+                        ),
+                      );
+                    },
+                  ),
+                  _NavRow(
+                    icon: Icons.lock_open_rounded,
+                    iconColor: const Color(0xFFF97316),
+                    label: AuditFilterType.weak.localizedLabel(l10n),
+                    count: showItemCount ? report.weakItems.length : null,
+                    selected: _isAuditSelected(session, AuditFilterType.weak),
+                    onTap: () => onSelectFilter(
+                      const BrowseFilter(
+                        kind: BrowseFilterKind.audit,
+                        auditType: AuditFilterType.weak,
+                      ),
                     ),
                   ),
-                ),
-                _NavRow(
-                  icon: Icons.history_rounded,
-                  iconColor: const Color(0xFF0284C7),
-                  label: AuditFilterType.old.localizedLabel(l10n),
-                  count: report.oldItems.length,
-                  selected: _isAuditSelected(session, AuditFilterType.old),
-                  onTap: () => onSelectFilter(
-                    const BrowseFilter(
-                      kind: BrowseFilterKind.audit,
-                      auditType: AuditFilterType.old,
+                  _NavRow(
+                    icon: Icons.vpn_key_rounded,
+                    iconColor: const Color(0xFFD97706),
+                    label: AuditFilterType.similar.localizedLabel(l10n),
+                    count: showItemCount ? report.similarItems.length : null,
+                    selected: _isAuditSelected(session, AuditFilterType.similar),
+                    onTap: () => onSelectFilter(
+                      const BrowseFilter(
+                        kind: BrowseFilterKind.audit,
+                        auditType: AuditFilterType.similar,
+                      ),
                     ),
                   ),
-                ),
-                _NavRow(
-                  icon: Icons.phonelink_lock_rounded,
-                  iconColor: const Color(0xFF2563EB),
-                  label: AuditFilterType.missing2fa.localizedLabel(l10n),
-                  count: report.missing2faItems.length,
-                  selected:
-                      _isAuditSelected(session, AuditFilterType.missing2fa),
-                  onTap: () => onSelectFilter(
-                    const BrowseFilter(
-                      kind: BrowseFilterKind.audit,
-                      auditType: AuditFilterType.missing2fa,
+                  if (showOldPasswords)
+                    _NavRow(
+                      icon: Icons.history_rounded,
+                      iconColor: const Color(0xFF0284C7),
+                      label: AuditFilterType.old.localizedLabel(l10n),
+                      count: showItemCount ? report.oldItems.length : null,
+                      selected: _isAuditSelected(session, AuditFilterType.old),
+                      onTap: () => onSelectFilter(
+                        const BrowseFilter(
+                          kind: BrowseFilterKind.audit,
+                          auditType: AuditFilterType.old,
+                        ),
+                      ),
+                    ),
+                  _NavRow(
+                    icon: Icons.phonelink_lock_rounded,
+                    iconColor: const Color(0xFF2563EB),
+                    label: AuditFilterType.missing2fa.localizedLabel(l10n),
+                    count: showItemCount ? report.missing2faItems.length : null,
+                    selected:
+                        _isAuditSelected(session, AuditFilterType.missing2fa),
+                    onTap: () => onSelectFilter(
+                      const BrowseFilter(
+                        kind: BrowseFilterKind.audit,
+                        auditType: AuditFilterType.missing2fa,
+                      ),
                     ),
                   ),
-                ),
-                _NavRow(
-                  icon: Icons.credit_card_off_rounded,
-                  iconColor: const Color(0xFF7C3AED),
-                  label: AuditFilterType.expiring.localizedLabel(l10n),
-                  count: report.expiringCards.length,
-                  selected: _isAuditSelected(session, AuditFilterType.expiring),
-                  onTap: () => onSelectFilter(
-                    const BrowseFilter(
-                      kind: BrowseFilterKind.audit,
-                      auditType: AuditFilterType.expiring,
+                  _NavRow(
+                    icon: Icons.credit_card_off_rounded,
+                    iconColor: const Color(0xFF7C3AED),
+                    label: AuditFilterType.expiring.localizedLabel(l10n),
+                    count: showItemCount ? report.expiringCards.length : null,
+                    selected: _isAuditSelected(session, AuditFilterType.expiring),
+                    onTap: () => onSelectFilter(
+                      const BrowseFilter(
+                        kind: BrowseFilterKind.audit,
+                        auditType: AuditFilterType.expiring,
+                      ),
                     ),
                   ),
-                ),
-                _SectionHeader(l10n.sidebarOther),
-                _NavRow(
-                  icon: Icons.manage_accounts_rounded,
-                  iconColor: const Color(0xFF0284C7),
-                  label: ItemCategory.passkey.localizedLabel(l10n),
-                  count: session.passkeyItems.length,
-                  selected: session.filter.kind == BrowseFilterKind.passkey,
-                  onTap: () => onSelectFilter(
-                    const BrowseFilter(kind: BrowseFilterKind.passkey),
+                ],
+                if (showOthers) ...[
+                  _SectionHeader(l10n.sidebarOther),
+                  _NavRow(
+                    icon: Icons.manage_accounts_rounded,
+                    iconColor: const Color(0xFF0284C7),
+                    label: ItemCategory.passkey.localizedLabel(l10n),
+                    count: showItemCount ? session.passkeyItems.length : null,
+                    selected: session.filter.kind == BrowseFilterKind.passkey,
+                    onTap: () => onSelectFilter(
+                      const BrowseFilter(kind: BrowseFilterKind.passkey),
+                    ),
                   ),
-                ),
-                _NavRow(
-                  icon: Icons.av_timer_rounded,
-                  iconColor: const Color(0xFF0284C7),
-                  label: l10n.sidebarTotp,
-                  count: session.totpItems.length,
-                  selected: session.filter.kind == BrowseFilterKind.totp,
-                  onTap: onOpenTotp,
-                ),
-                _NavRow(
-                  icon: Icons.attach_file_rounded,
-                  iconColor: const Color(0xFF0284C7),
-                  label: l10n.sidebarAttachments,
-                  count: attachmentCount,
-                  showCountPill: attachmentCount > 0,
-                  selected: session.filter.kind == BrowseFilterKind.attachments,
-                  onTap: () => onSelectFilter(
-                    const BrowseFilter(kind: BrowseFilterKind.attachments),
+                  _NavRow(
+                    icon: Icons.av_timer_rounded,
+                    iconColor: const Color(0xFF0284C7),
+                    label: l10n.sidebarTotp,
+                    count: showItemCount ? session.totpItems.length : null,
+                    selected: session.filter.kind == BrowseFilterKind.totp,
+                    onTap: onOpenTotp,
                   ),
-                ),
-                _NavRow(
-                  icon: Icons.archive_rounded,
-                  iconColor: const Color(0xFFD97706),
-                  label: l10n.sidebarArchived,
-                  count: session.archivedCount,
-                  selected: session.filter.kind == BrowseFilterKind.archived,
-                  onTap: () => onSelectFilter(
-                    const BrowseFilter(kind: BrowseFilterKind.archived),
+                  _NavRow(
+                    icon: Icons.attach_file_rounded,
+                    iconColor: const Color(0xFF0284C7),
+                    label: l10n.sidebarAttachments,
+                    count: showItemCount ? attachmentCount : null,
+                    showCountPill: showItemCount && attachmentCount > 0,
+                    selected:
+                        session.filter.kind == BrowseFilterKind.attachments,
+                    onTap: () => onSelectFilter(
+                      const BrowseFilter(kind: BrowseFilterKind.attachments),
+                    ),
                   ),
-                ),
-                _NavRow(
-                  icon: Icons.delete_outline_rounded,
-                  iconColor: const Color(0xFFEF4444),
-                  label: l10n.sidebarTrash,
-                  count: session.trashCount,
-                  selected: session.filter.kind == BrowseFilterKind.trash,
-                  onTap: () => onSelectFilter(
-                    const BrowseFilter(kind: BrowseFilterKind.trash),
+                  _NavRow(
+                    icon: Icons.archive_rounded,
+                    iconColor: const Color(0xFFD97706),
+                    label: l10n.sidebarArchived,
+                    count: showItemCount ? session.archivedCount : null,
+                    selected: session.filter.kind == BrowseFilterKind.archived,
+                    onTap: () => onSelectFilter(
+                      const BrowseFilter(kind: BrowseFilterKind.archived),
+                    ),
                   ),
-                ),
+                  _NavRow(
+                    icon: Icons.delete_outline_rounded,
+                    iconColor: const Color(0xFFEF4444),
+                    label: l10n.sidebarTrash,
+                    count: showItemCount ? session.trashCount : null,
+                    selected: session.filter.kind == BrowseFilterKind.trash,
+                    onTap: () => onSelectFilter(
+                      const BrowseFilter(kind: BrowseFilterKind.trash),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),

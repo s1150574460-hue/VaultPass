@@ -70,5 +70,17 @@ void main() {
       expect(AppDiagnostics.entries, isEmpty);
       expect(AppDiagnostics.exportText(), 'VaultPass Diagnostics: (empty)');
     });
+
+    test('redacts JSON-quoted secrets and forward-slash Windows user paths', () {
+      const sample =
+          '{"password":"JsonSecret99","private_key":"priv_abc_123"} '
+          'file=C:/Users/alice/VaultPass/vault.db';
+      final redacted = AppDiagnostics.redactSecrets(sample);
+      expect(redacted, isNot(contains('JsonSecret99')));
+      expect(redacted, isNot(contains('priv_abc_123')));
+      expect(redacted, isNot(contains('Users/alice')));
+      expect(redacted, contains('[REDACTED_SECRET]'));
+      expect(redacted, contains('C:/Users/[REDACTED_USER]/VaultPass/vault.db'));
+    });
   });
 }

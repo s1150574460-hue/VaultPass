@@ -17,19 +17,16 @@
   "actionAll": "全部",
   "actionPopular": "熱門",
   "actionClear": "清空",
-
   "trayShowMainWindow": "開啟 VaultPass 主視窗",
   "trayFloatingAssistant": "懸浮快捷助手 (Ctrl+Alt+V)",
   "trayLockNow": "立即鎖定保險庫",
   "trayExitApp": "結束 VaultPass",
-
   "browserPairingTitle": "瀏覽器擴充功能安全配對請求",
   "browserPairingClient": "用戶端：{clientName}",
   "browserPairingOrigin": "來源：{origin}",
   "browserPairingInstruction": "請在瀏覽器擴充功能彈窗中輸入以下 6 位動態配對碼，完成 X25519 金鑰交換：",
   "browserPairingAttempts": "剩餘可嘗試次數：{attempts}（2 分鐘內有效）",
   "browserPairingReject": "拒絕 / 取消配對",
-
   "settingsTitle": "設定",
   "settingsTitleSync": "設定與同步",
   "settingsCloseTooltip": "關閉設定",
@@ -170,7 +167,6 @@
   "settingsAboutTitle": "VaultPass 跨平台密碼管理器",
   "settingsAboutEngineNative": "Rust 原生加密引擎 (mlock + zxcvbn)",
   "settingsAboutEngineDart": "Dart 相容加密引擎",
-
   "categoryLogin": "登入",
   "categoryCreditCard": "信用卡",
   "categoryIdentity": "身分",
@@ -183,7 +179,6 @@
   "categoryWifi": "Wi-Fi",
   "categoryMisc": "雜項",
   "categoryPasskey": "金鑰",
-
   "auditStrongLabel": "非常好",
   "auditStrongDesc": "高強度且無重複與老化風險的密碼",
   "auditBreachedLabel": "已外洩",
@@ -198,17 +193,14 @@
   "auditMissing2faDesc": "尚未綁定動態驗證碼的登入項目",
   "auditExpiringLabel": "已過期",
   "auditExpiringDesc": "60 天內到期或已過期的銀行卡與證件",
-
   "sortTitle": "標題",
   "sortChineseFirstChar": "中文首字",
   "sortUpdatedAt": "更新時間",
   "sortCreatedAt": "建立時間",
-
   "browseAllItems": "全部項目",
   "browseFavorites": "我的最愛",
   "browseCategory": "類別",
   "browseAudit": "安全稽核",
-
   "sidebarOther": "其他",
   "sidebarTotp": "一次性代碼",
   "sidebarAttachments": "附件",
@@ -236,7 +228,6 @@
   "sidebarUnlockWithBiometric": "生物辨識解鎖",
   "sidebarUnlocking": "解鎖中...",
   "sidebarUnlock": "解鎖",
-
   "labelPinCode": "PIN 碼",
   "labelMasterPassword": "主密碼",
   "tooltipShowContent": "顯示內容",
@@ -252,7 +243,6 @@
   "unlockBlockLoadingSettings": "正在載入安全設定...",
   "unlockBlockOsRebooted": "偵測到系統已重新啟動，為保障安全請先輸入主密碼解鎖",
   "unlockBlockAppRestarted": "應用重新啟動後，為保障安全請先輸入主密碼解鎖",
-
   "onboardingDefaultVaultName": "個人保險庫",
   "onboardingSubtitle": "離線優先 · Argon2id + AES-256-GCM",
   "onboardingIntro": "你的所有密碼均在本機加密儲存，不依賴中心伺服器。請設定主密碼——忘記主密碼將無法還原資料。",
@@ -274,7 +264,6 @@
   "onboardingBackupPwdHint": "輸入該 .vpx 保險庫的主密碼",
   "onboardingRestoreAction": "還原",
   "onboardingRestoreFailed": "還原失敗: {error}",
-
   "menuFile": "檔案",
   "menuFileNewVault": "新增保險庫...",
   "menuFileImport": "匯入密碼檔案 (CSV / JSON / TXT)...",
@@ -288,6 +277,15 @@
   "menuViewSortChinese": "依中文首字排序",
   "menuViewSortUpdated": "依更新時間排序",
   "menuViewSortCreated": "依建立時間排序",
+  "menuViewShowItemCount": "顯示項目計數",
+  "menuViewHideSensitive": "隱藏敏感",
+  "menuViewCategories": "類別",
+  "menuViewTags": "標籤",
+  "menuViewAuditInSidebar": "在側欄稽核",
+  "menuViewShowOldPasswords": "顯示舊密碼",
+  "menuViewOthers": "其他",
+  "menuViewPrevGroup": "上一組",
+  "menuViewNextGroup": "下一組",
   "menuItem": "項目",
   "menuItemDuplicate": "複製",
   "menuItemArchive": "封存",
@@ -307,7 +305,6 @@
   "menuToolsBreachCheck": "連線外洩偵測 (k-匿名)",
   "menuHelp": "說明",
   "menuHelpAbout": "關於 VaultPass",
-
   "homeCreateVaultHint": "保險庫名稱（如：工作）",
   "homeAboutBody": "VaultPass v{version}\n\n• 離線優先跨平台密碼管理器（Argon2id + AES-256-GCM · {engine}）\n• 支援多保險庫隔離、TOTP 2FA、{templateCount} 套熱門登入範本、WebDAV 端對端加密同步與 k-匿名外洩偵測。",
   "homeAboutEngineNative": "Rust 原生加密引擎",
@@ -339,7 +336,6 @@
   "homeClipboardBanner": "剪貼簿敏感資料將於 {seconds} 秒後自動清空",
   "copiedWithAutoClear": "已複製「{label}」（{seconds} 秒後自動清除）",
   "copiedWithoutAutoClear": "已複製「{label}」",
-
   "dashboardBadge": "VaultPass 離線加密版",
   "dashboardSecurityScore": "安全分數",
   "dashboardScoreExcellent": "優",
@@ -368,7 +364,6 @@
   "dashboardTotpCardLabel": "動態驗證碼",
   "dashboardTotpDialogTitle": "支援 TOTP 2FA",
   "dashboardTotpDialogBody": "已綁定 RFC 6238 動態驗證碼金鑰，可點擊檢視即時 6/8 位一次性密碼。",
-
   "listEmptyTrashTitle": "確認清空已丟棄項目？",
   "listEmptyTrashBody": "清空後，已丟棄清單中的所有項目將被永久刪除且無法復原。",
   "listEmptyTrashConfirm": "永久刪除",
@@ -384,7 +379,6 @@
   "itemAttachmentCount": "{count} 個附件",
   "listCopyPasswordTooltip": "複製密碼",
   "listCopiedPasswordToast": "已複製密碼到剪貼簿",
-
   "detailPreviewCopyContent": "複製內容",
   "detailPreviewFailed": "附件解密預覽失敗: {error}",
   "detailExportAttTitle": "匯出加密附件「{fileName}」",
@@ -421,7 +415,6 @@
   "detailAttExportTooltip": "解密匯出",
   "detailAttDeleteTooltip": "刪除附件",
   "detailLastUpdated": "最後更新：{time}",
-
   "assistantTitle": "VaultPass 助手",
   "assistantLockTooltip": "鎖定保險庫",
   "assistantExpandMainTooltip": "展開主視窗",
@@ -438,7 +431,6 @@
   "assistantCopiedLabelTotp": "驗證碼",
   "assistantCopiedToast": "已複製{label}（{seconds} 秒後清除）",
   "assistantCopiedToastPlain": "已複製{label}",
-
   "addItemTitle": "新增項目",
   "addItemSearchHint": "在所有類別中搜尋...",
   "addItemDefault": "預設",
@@ -447,7 +439,6 @@
   "addItemClipboardNoteTitle": "剪貼簿備註",
   "addItemNoMatch": "未找到符合的範本或類別",
   "addItemCreateDefaultLogin": "建立預設登入",
-
   "editorNewTitle": "新增{category}",
   "editorEditTitle": "編輯項目",
   "editorTitleLabel": "項目標題 *",
@@ -477,7 +468,6 @@
   "editorTotpSelectTitle": "選擇要填入目前項目的 2FA 帳號",
   "editorTotpAccountFallback": "帳號 #{index}",
   "editorTotpFilledToast": "已填入 2FA 動態驗證碼設定",
-
   "fieldTypeText": "文字",
   "fieldTypeEmail": "電子郵件",
   "fieldTypePhone": "手機號碼",
@@ -486,7 +476,6 @@
   "fieldTypeTotp": "TOTP 金鑰",
   "fieldTypePasskey": "金鑰 / Passkey",
   "fieldTypeNote": "多行備忘",
-
   "fieldLabelUsername": "使用者名稱 / 帳號",
   "fieldLabelUsernameShort": "使用者名稱",
   "fieldLabelEmail": "電子郵件",
@@ -541,7 +530,6 @@
   "fieldLabelPasskeyId": "通行金鑰 / 公鑰",
   "fieldLabelPasskeyPrivateKey": "私鑰 / 憑證金鑰",
   "fieldLabelPasskeyRecovery": "復原碼",
-
   "strengthEnterPassword": "請輸入密碼",
   "strengthPrefix": "密碼強度：{level}",
   "strengthVeryWeak": "極弱",
@@ -549,7 +537,6 @@
   "strengthFair": "一般",
   "strengthStrong": "強",
   "strengthVeryStrong": "極強",
-
   "templatePickerTitle": "選擇登入範本",
   "templatePickerSearchHint": "搜尋網站名稱、拼音或網址（如 Google、Steam）...",
   "templatePickerEmpty": "未找到符合的登入範本",
@@ -557,7 +544,6 @@
   "templatePickerCreateNamed": "使用「{name}」新增自訂登入",
   "templatePickerCustomTitle": "自訂登入（空白範本）",
   "templatePickerCustomSubtitle": "手動輸入網站名稱與網址",
-
   "auditTitle": "安全稽核",
   "auditGoodEmpty": "狀態良好，無此類風險項目",
   "auditScoreTitle": "密碼健康度評分",
@@ -576,9 +562,7 @@
   "auditCardExpiringTitle": "即將過期或已過期證件/銀行卡",
   "auditCardExpiringSubtitle": "60 天內到期",
   "auditCardExpiringGroup": "即將過期的卡證",
-
   "browseOpenMenuTooltip": "開啟分類選單",
-
   "pwdGenTitle": "強密碼產生器",
   "pwdGenRegenerate": "重新產生",
   "pwdGenUseThis": "使用此密碼",
@@ -601,13 +585,11 @@
   "pwdGenCapitalize": "首字母大寫",
   "pwdGenIncludeNumber": "附加隨機數字",
   "pwdGenWordlistHint": "詞表：EFF 7,776 詞標準詞庫（約 12.9 bits/詞）",
-
   "totpScreenTitle": "動態驗證碼 (2FA)",
   "totpImportTooltip": "掃碼 / 識圖匯入 2FA",
   "totpManualAddTooltip": "手動新增帶 TOTP 的登入項",
   "totpEmptyHint": "暫無設定 TOTP 的項目。\n可直接掃描 QR Code、辨識截圖或貼上 otpauth:// 與 Google Authenticator 遷移連結匯入。",
   "totpCopiedToast": "已複製 {title} 驗證碼",
-
   "totpSheetTitle": "掃碼 / 匯入 2FA 動態驗證碼",
   "totpSheetCameraTitle": "攝影機即時掃碼",
   "totpSheetCameraSubtitle": "掃描網頁 2FA QR Code 或 Google Authenticator 遷移碼",
@@ -639,13 +621,11 @@
   "totpBatchHotpSkipped": "註：已自動略過 {count} 個僅支援計數器的 HOTP 項目。",
   "totpBatchImportBtn": "匯入選中項目 ({count})",
   "totpBatchImportedToast": "成功批次匯入 {count} 個 2FA 登入項目",
-
   "qrScannerTitle": "掃描 2FA QR Code",
   "qrFlashOffTooltip": "關閉閃光燈",
   "qrFlashOnTooltip": "開啟閃光燈",
   "qrGalleryBtn": "相簿識圖",
   "qrScannerHint": "對準 2FA QR Code 或 Google Authenticator 遷移 QR Code",
-
   "webdavConfigTitle": "WebDAV 雲端同步 · {name}",
   "webdavConfigInfo": "所有資料在本機使用 AES-256-GCM 加密後才上傳至你的 WebDAV 伺服器（支援堅果雲、Synology NAS、Nextcloud 等）。",
   "webdavPresetJianguoyun": "堅果雲預設",
@@ -661,7 +641,6 @@
   "webdavSaveAndSyncBtn": "儲存並立即同步",
   "webdavRequireUrlAndUser": "請填寫 WebDAV 伺服器位址與使用者名稱",
   "webdavSaveAndSyncDone": "已儲存並同步：拉取 {downloaded} 項，上傳 {uploaded} 項",
-
   "webdavRestoreTitle": "從 WebDAV 還原保險庫",
   "webdavRestoreScanBtn": "掃描遠端保險庫 (.vpx / 增量目錄)",
   "webdavRestoreScanningBtn": "正在掃描...",
@@ -676,7 +655,6 @@
   "webdavRestoreActionBusy": "正在還原...",
   "webdavRestoreLinkedToast": "已從 WebDAV 還原「{name}」並關聯原同步 ID",
   "webdavRestoreClonedToast": "偵測到本機已存在同 ID 保險庫，已作為新副本「{name}」匯入",
-
   "exportVerifyTitle": "匯出二次驗證",
   "exportVerifyHeader": "保險庫：{vaultName}\n匯出格式：{formatLabel}",
   "exportVerifyPlaintextWarn": "安全警告：{ext} 為明文格式，不包含任何加密保護，匯出的所有密碼與 TOTP 金鑰均可直接讀取。請妥善保管並在遷移完成後徹底刪除！",
@@ -708,5 +686,49 @@
   "totpInvalidConfigHint": "無法解析為有效的 TOTP 設定，請檢查金鑰或重新掃碼",
   "totpMultiMigrationHint": "偵測到多帳號遷移 QR Code，請點擊右側掃碼按鈕選擇單一帳號或前往動態驗證碼頁批次匯入",
   "detailTotpSecretLabel": "TOTP 金鑰設定",
-  "totpComputingPlaceholder": "計算中..."
+  "totpComputingPlaceholder": "計算中...",
+  "settingsGroupDiagnostics": "診斷與意見回饋",
+  "settingsDiagnosticLoggingTitle": "啟用本機診斷記錄",
+  "settingsDiagnosticLoggingSubtitle": "將執行錯誤與診斷事件寫入去識別化記錄檔（不含密碼、金鑰或網址）",
+  "settingsViewDiagnosticsTitle": "檢視與匯出診斷記錄",
+  "settingsViewDiagnosticsSubtitle": "檢查已去識別化的執行記錄、匯出記錄檔或清除記錄",
+  "settingsGithubFeedbackTitle": "一鍵提交 GitHub 問題回饋",
+  "settingsGithubFeedbackSubtitle": "自動匯入去識別化記錄與環境資訊，直達 GitHub Issue 頁面",
+  "menuHelpDiagnostics": "檢視診斷記錄",
+  "menuHelpFeedback": "提交 GitHub 回饋...",
+  "diagLogViewerTitle": "診斷記錄",
+  "diagLogStatusEnabled": "記錄功能已開啟",
+  "diagLogStatusDisabled": "記錄功能已關閉（僅記憶體快取）",
+  "diagLogStatsSummary": "{count} 筆記錄 · {size}",
+  "diagLogEmptyHint": "尚無診斷記錄。若要排查問題，請先開啟本機診斷記錄並重現問題。",
+  "diagCopyLogs": "複製記錄",
+  "diagLogsCopiedToast": "去識別化診斷記錄已複製到剪貼簿",
+  "diagExportLogs": "匯出記錄",
+  "diagExportLogsDialogTitle": "匯出診斷記錄",
+  "diagExportSuccessToast": "診斷記錄已匯出至 {path}",
+  "diagExportFailedToast": "匯出診斷記錄失敗：{error}",
+  "diagClearLogs": "清除記錄",
+  "diagLogsClearedToast": "已清除診斷記錄",
+  "diagSubmitToGithub": "提交到 GitHub 回饋",
+  "feedbackGithubTitle": "提交 GitHub 問題回饋",
+  "feedbackTypeBug": "Bug 回報",
+  "feedbackTypeFeature": "功能建議",
+  "feedbackTitleLabel": "回饋標題（選填）",
+  "feedbackTitleHint": "簡要說明遇到的問題或建議",
+  "feedbackDescLabel": "問題說明 / 重現步驟",
+  "feedbackDescHint": "請描述問題現象、重現步驟或改進建議...",
+  "feedbackIncludeLogsTitle": "自動匯入診斷記錄（已去識別化）",
+  "feedbackIncludeLogsSubtitle": "自動移除密碼、金鑰、TOTP、電子郵件、網址與使用者目錄後附帶於回饋內容",
+  "feedbackImportLogFile": "匯入外部記錄檔...",
+  "feedbackImportLogFileDialogTitle": "選擇要匯入的記錄檔",
+  "feedbackImportedFileChip": "已匯入 {name}（{lines} 行）",
+  "feedbackImportFailedToast": "讀取記錄檔失敗：{error}",
+  "feedbackLoggingOffBanner": "目前未開啟本機診斷記錄且無快取記錄，建議先開啟後再重現問題。",
+  "feedbackEnableLoggingNow": "立即開啟",
+  "feedbackLogsLineCount": "目前將附帶 {lines} 行去識別化記錄",
+  "feedbackNoLogsWillAttach": "目前無可用記錄，將僅附帶環境資訊",
+  "feedbackOpenGithubBtn": "一鍵匯入並開啟 GitHub",
+  "feedbackOpenedToast": "已開啟 GitHub 回饋頁面，完整內容亦已複製到剪貼簿",
+  "feedbackOpenedTruncatedToast": "已開啟 GitHub 回饋頁面（記錄較長已於 URL 中截斷，完整內容已複製到剪貼簿可直接貼上）",
+  "feedbackLaunchFailedToast": "無法開啟瀏覽器，完整回饋內容已複製到剪貼簿，請手動前往 GitHub Issues 貼上提交"
 }
