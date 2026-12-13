@@ -60,19 +60,26 @@ rm -rf "$DIST_DIR"
 mkdir -p "$DIST_DIR"
 
 if [[ "${BUILD_APK:-true}" == "true" ]]; then
-  echo "=== Building Android Release APK ==="
-  flutter build apk --release
-  APK_SRC="$REPO_ROOT/build/app/outputs/flutter-apk/app-release.apk"
-  if [[ ! -f "$APK_SRC" ]]; then
-    echo "Missing built APK at $APK_SRC" >&2
+  echo "=== Building Android Release APKs (split-per-abi, compressed jniLibs) ==="
+  VP_COMPRESS_NATIVE_LIBS=true flutter build apk --release \
+    --split-per-abi \
+    --split-debug-info="$WORK_DIR/symbols-android"
+  ARM64_APK="$REPO_ROOT/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
+  ARMV7_APK="$REPO_ROOT/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk"
+  if [[ ! -f "$ARM64_APK" ]]; then
+    echo "Missing built arm64-v8a APK at $ARM64_APK" >&2
     exit 1
   fi
-  cp -f "$APK_SRC" "$DIST_DIR/VaultPass-${APP_VERSION}-release.apk"
+  cp -f "$ARM64_APK" "$DIST_DIR/VaultPass-${APP_VERSION}-arm64-v8a-release.apk"
+  if [[ -f "$ARMV7_APK" ]]; then
+    cp -f "$ARMV7_APK" "$DIST_DIR/VaultPass-${APP_VERSION}-armeabi-v7a-release.apk"
+  fi
 fi
 
 if [[ "${BUILD_AAB:-false}" == "true" ]]; then
   echo "=== Building Android Release AAB ==="
-  flutter build appbundle --release
+  VP_COMPRESS_NATIVE_LIBS=false flutter build appbundle --release \
+    --split-debug-info="$WORK_DIR/symbols-android"
   AAB_SRC="$REPO_ROOT/build/app/outputs/bundle/release/app-release.aab"
   if [[ ! -f "$AAB_SRC" ]]; then
     echo "Missing built AAB at $AAB_SRC" >&2

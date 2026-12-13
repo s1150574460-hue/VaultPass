@@ -25,13 +25,16 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
     onKeyEvent: _handleSearchKeyEvent,
   );
   final ScrollController _scrollCtrl = ScrollController();
-  int _selectedIndex = 0;
+  final ValueNotifier<int> _selectedIndexNotifier = ValueNotifier<int>(0);
+  final ValueNotifier<({String? itemId, String? code})> _liveTotpNotifier =
+      ValueNotifier<({String? itemId, String? code})>(
+    const (itemId: null, code: null),
+  );
   Timer? _totpTimer;
-  String? _selectedTotpCode;
-  String? _selectedTotpItemId;
   String? _cachedTotpRaw;
   TotpConfig? _cachedTotpConfig;
   int _cachedTotpCounter = -1;
+  int _totpGeneration = 0;
   List<VaultItem>? _cachedFilteredSource;
   List<VaultItem> _cachedVisibleItems = const [];
 
@@ -49,7 +52,10 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
 
   @override
   void dispose() {
+    _totpGeneration++;
     _totpTimer?.cancel();
+    _selectedIndexNotifier.dispose();
+    _liveTotpNotifier.dispose();
     _scrollCtrl.dispose();
     _searchCtrl.dispose();
     _searchFocus.dispose();
@@ -81,25 +87,25 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
   }
 
   Future<void> _refreshSelectedTotp() async {
-    final visible = ref.read(appWindowVisibleProvider);
+    final visible = ref.read(appWindowVisibleProvider) &&
+        (!mounted || TickerMode.of(context));
     final filtered = ref.read(
       vaultSessionProvider.select((s) => s.filteredItems),
     );
     final items = _visibleItems(filtered);
     if (items.isEmpty) {
+      _totpGeneration++;
       _cachedTotpRaw = null;
       _cachedTotpConfig = null;
       _cachedTotpCounter = -1;
       _syncTotpTimer(false);
-      if (mounted && _selectedTotpCode != null) {
-        setState(() {
-          _selectedTotpCode = null;
-          _selectedTotpItemId = null;
-        });
+      if (_liveTotpNotifier.value.code != null ||
+          _liveTotpNotifier.value.itemId != null) {
+        _liveTotpNotifier.value = const (itemId: null, code: null);
       }
       return;
     }
-    final clampedIdx = _selectedIndex.clamp(0, items.length - 1);
+    final clampedIdx = _selectedIndexNotifier.value.clamp(0, items.length - 1);
     final selected = items[clampedIdx];
     final raw = selected.primaryTotp;
     final TotpConfig? cfg;
@@ -111,15 +117,13 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
       cfg = TotpConfig.parse(raw);
     }
     if (cfg == null) {
+      _totpGeneration++;
       _cachedTotpRaw = null;
       _cachedTotpConfig = null;
       _cachedTotpCounter = -1;
       _syncTotpTimer(false);
-      if (mounted && _selectedTotpCode != null) {
-        setState(() {
-          _selectedTotpCode = null;
-          _selectedTotpItemId = selected.id;
-        });
+      if (_liveTotpNotifier.value.code != null) {
+        _liveTotpNotifier.value = (itemId: selected.id, code: null);
       }
       return;
     }
@@ -129,22 +133,22 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
 
     final nowUtc = DateTime.now().toUtc();
     final counter = (nowUtc.millisecondsSinceEpoch ~/ 1000) ~/ cfg.period;
-    if (_selectedTotpItemId == selected.id &&
+    final prev = _liveTotpNotifier.value;
+    if (prev.itemId == selected.id &&
         _cachedTotpRaw == raw &&
         _cachedTotpCounter == counter &&
-        _selectedTotpCode != null) {
+        prev.code != null) {
       return;
     }
+    final gen = ++_totpGeneration;
     final code = await TotpService.generateCode(cfg, now: nowUtc);
-    if (!mounted) return;
+    if (!mounted || gen != _totpGeneration) return;
     _cachedTotpRaw = raw;
     _cachedTotpConfig = cfg;
     _cachedTotpCounter = counter;
-    if (_selectedTotpCode != code || _selectedTotpItemId != selected.id) {
-      setState(() {
-        _selectedTotpCode = code;
-        _selectedTotpItemId = selected.id;
-      });
+    if (_liveTotpNotifier.value.code != code ||
+        _liveTotpNotifier.value.itemId != selected.id) {
+      _liveTotpNotifier.value = (itemId: selected.id, code: code);
     }
   }
 
@@ -203,7 +207,7 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
     if (key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.numpadEnter) {
       if (items.isNotEmpty) {
-        final it = items[_selectedIndex.clamp(0, items.length - 1)];
+        final it = items[_selectedIndexNotifier.value.clamp(0, items.length - 1)];
         final pwd = it.primaryPassword;
         if (pwd != null && pwd.isNotEmpty) {
           _copyField(l10n.assistantCopiedLabelPassword, pwd);
@@ -219,7 +223,7 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
     if (HardwareKeyboard.instance.isControlPressed &&
         key == LogicalKeyboardKey.keyU) {
       if (items.isNotEmpty) {
-        final it = items[_selectedIndex.clamp(0, items.length - 1)];
+        final it = items[_selectedIndexNotifier.value.clamp(0, items.length - 1)];
         final user = it.preferredAutofillAccount;
         if (user != null && user.isNotEmpty) {
           _copyField(l10n.assistantCopiedLabelAccount, user);
@@ -230,7 +234,9 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
     if (HardwareKeyboard.instance.isControlPressed &&
         key == LogicalKeyboardKey.keyT) {
       if (items.isNotEmpty) {
-        _copyItemTotp(items[_selectedIndex.clamp(0, items.length - 1)]);
+        _copyItemTotp(
+          items[_selectedIndexNotifier.value.clamp(0, items.length - 1)],
+        );
       }
       return KeyEventResult.handled;
     }
@@ -239,10 +245,8 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
 
   void _moveSelection(int delta, int count) {
     if (count <= 0) return;
-    final nextIdx = (_selectedIndex + delta).clamp(0, count - 1);
-    setState(() {
-      _selectedIndex = nextIdx;
-    });
+    final nextIdx = (_selectedIndexNotifier.value + delta).clamp(0, count - 1);
+    _selectedIndexNotifier.value = nextIdx;
     if (_scrollCtrl.hasClients) {
       const cardHeight = 66.0;
       final top = nextIdx * cardHeight;
@@ -272,13 +276,15 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
     final filteredItems = ref.watch(
       vaultSessionProvider.select((s) => s.filteredItems),
     );
+    final totpItemIds = ref.watch(
+      vaultSessionProvider.select((s) => s.totpItemIds),
+    );
     final searchQuery = ref.watch(
       vaultSessionProvider.select((s) => s.searchQuery),
     );
     final l10n = context.l10n;
     final notifier = ref.read(vaultSessionProvider.notifier);
     final items = _visibleItems(filteredItems);
-    final safeIdx = items.isEmpty ? 0 : _selectedIndex.clamp(0, items.length - 1);
     final cs = Theme.of(context).colorScheme;
 
     return CallbackShortcuts(
@@ -291,7 +297,8 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
             _moveSelection(-1, items.length),
         const SingleActivator(LogicalKeyboardKey.enter): () {
           if (items.isEmpty) return;
-          final it = items[safeIdx];
+          final it =
+              items[_selectedIndexNotifier.value.clamp(0, items.length - 1)];
           final pwd = it.primaryPassword;
           if (pwd != null && pwd.isNotEmpty) {
             _copyField(l10n.assistantCopiedLabelPassword, pwd);
@@ -304,14 +311,18 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
         },
         const SingleActivator(LogicalKeyboardKey.keyU, control: true): () {
           if (items.isEmpty) return;
-          final user = items[safeIdx].preferredAutofillAccount;
+          final user =
+              items[_selectedIndexNotifier.value.clamp(0, items.length - 1)]
+                  .preferredAutofillAccount;
           if (user != null && user.isNotEmpty) {
             _copyField(l10n.assistantCopiedLabelAccount, user);
           }
         },
         const SingleActivator(LogicalKeyboardKey.keyT, control: true): () {
           if (items.isEmpty) return;
-          _copyItemTotp(items[safeIdx]);
+          _copyItemTotp(
+            items[_selectedIndexNotifier.value.clamp(0, items.length - 1)],
+          );
         },
       },
       child: Scaffold(
@@ -399,14 +410,16 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
                             icon: const Icon(Icons.clear_rounded, size: 18),
                             onPressed: () {
                               _searchCtrl.clear();
+                              _selectedIndexNotifier.value = 0;
                               notifier.setSearchQuery('');
-                              setState(() => _selectedIndex = 0);
+                              _refreshSelectedTotp();
                             },
                           ),
                   ),
                   onChanged: (v) {
+                    _selectedIndexNotifier.value = 0;
                     notifier.setSearchQuery(v);
-                    setState(() => _selectedIndex = 0);
+                    _refreshSelectedTotp();
                   },
                 ),
               ),
@@ -424,118 +437,155 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
                         controller: _scrollCtrl,
                         padding: const EdgeInsets.symmetric(horizontal: 8),
                         itemCount: items.length,
+                        itemExtent: 66.0,
                         itemBuilder: (ctx, idx) {
                           final item = items[idx];
-                          final isSelected = idx == safeIdx;
                           final username = item.preferredAutofillAccount;
                           final password = item.primaryPassword;
-                          final hasTotp = item.primaryTotp != null &&
-                              TotpConfig.parse(item.primaryTotp!) != null;
-                          final liveCode = (_selectedTotpItemId == item.id &&
-                                  _selectedTotpCode != null)
-                              ? TotpService.formatCode(_selectedTotpCode!)
-                              : null;
+                          final hasTotp = totpItemIds.contains(item.id);
 
-                          return Card(
-                            elevation: 0,
-                            margin: const EdgeInsets.only(bottom: 6),
-                            color: isSelected
-                                ? cs.primaryContainer.withValues(alpha: 0.42)
-                                : cs.surfaceContainerLowest,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
-                              side: BorderSide(
+                          return ValueListenableBuilder<int>(
+                            valueListenable: _selectedIndexNotifier,
+                            builder: (ctx, rawSelectedIdx, _) {
+                              final safeIdx =
+                                  rawSelectedIdx.clamp(0, items.length - 1);
+                              final isSelected = idx == safeIdx;
+                              return Card(
+                                elevation: 0,
+                                margin: const EdgeInsets.only(bottom: 6),
                                 color: isSelected
-                                    ? cs.primary.withValues(alpha: 0.7)
-                                    : cs.outlineVariant.withValues(alpha: 0.35),
-                              ),
-                            ),
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(10),
-                              onTap: () {
-                                setState(() => _selectedIndex = idx);
-                                _refreshSelectedTotp();
-                              },
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 8,
+                                    ? cs.primaryContainer
+                                        .withValues(alpha: 0.42)
+                                    : cs.surfaceContainerLowest,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                  side: BorderSide(
+                                    color: isSelected
+                                        ? cs.primary.withValues(alpha: 0.7)
+                                        : cs.outlineVariant
+                                            .withValues(alpha: 0.35),
+                                  ),
                                 ),
-                                child: Row(
-                                  children: [
-                                    ItemAvatar(item: item, size: 34),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            item.title,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              fontWeight: FontWeight.w600,
-                                              fontSize: 13.5,
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(10),
+                                  onTap: () {
+                                    _selectedIndexNotifier.value = idx;
+                                    _refreshSelectedTotp();
+                                  },
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 8,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        ItemAvatar(item: item, size: 34),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
+                                            children: [
+                                              Text(
+                                                item.title,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.w600,
+                                                  fontSize: 13.5,
+                                                ),
+                                              ),
+                                              ValueListenableBuilder<
+                                                  ({
+                                                    String? itemId,
+                                                    String? code
+                                                  })>(
+                                                valueListenable:
+                                                    _liveTotpNotifier,
+                                                builder: (ctx, live, _) {
+                                                  final liveCode =
+                                                      (live.itemId == item.id &&
+                                                              live.code != null)
+                                                          ? TotpService
+                                                              .formatCode(
+                                                                live.code!,
+                                                              )
+                                                          : null;
+                                                  return Text(
+                                                    liveCode != null
+                                                        ? '${item.localizedDerivedSubtitle(l10n)} · $liveCode'
+                                                        : item
+                                                            .localizedDerivedSubtitle(
+                                                            l10n,
+                                                          ),
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: Theme.of(ctx)
+                                                        .textTheme
+                                                        .bodySmall
+                                                        ?.copyWith(
+                                                          fontSize: 11.5,
+                                                        ),
+                                                  );
+                                                },
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        if (username != null &&
+                                            username.isNotEmpty)
+                                          IconButton(
+                                            tooltip: l10n
+                                                .assistantCopyAccountTooltip,
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            icon: const Icon(
+                                              Icons.person_outline_rounded,
+                                              size: 18,
+                                            ),
+                                            onPressed: () => _copyField(
+                                              l10n.assistantCopiedLabelAccount,
+                                              username,
                                             ),
                                           ),
-                                          Text(
-                                            liveCode != null
-                                                ? '${item.localizedDerivedSubtitle(l10n)} · $liveCode'
-                                                : item.localizedDerivedSubtitle(
-                                                    l10n,
-                                                  ),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: Theme.of(ctx)
-                                                .textTheme
-                                                .bodySmall
-                                                ?.copyWith(fontSize: 11.5),
+                                        if (password != null &&
+                                            password.isNotEmpty)
+                                          IconButton(
+                                            tooltip: l10n
+                                                .assistantCopyPasswordTooltip,
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            icon: const Icon(
+                                              Icons.key_rounded,
+                                              size: 18,
+                                            ),
+                                            onPressed: () => _copyField(
+                                              l10n.assistantCopiedLabelPassword,
+                                              password,
+                                            ),
                                           ),
-                                        ],
-                                      ),
+                                        if (hasTotp)
+                                          IconButton(
+                                            tooltip:
+                                                l10n.assistantCopyTotpTooltip,
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            icon: const Icon(
+                                              Icons.timer_outlined,
+                                              size: 18,
+                                            ),
+                                            onPressed: () =>
+                                                _copyItemTotp(item),
+                                          ),
+                                      ],
                                     ),
-                                    if (username != null && username.isNotEmpty)
-                                      IconButton(
-                                        tooltip: l10n.assistantCopyAccountTooltip,
-                                        visualDensity: VisualDensity.compact,
-                                        icon: const Icon(
-                                          Icons.person_outline_rounded,
-                                          size: 18,
-                                        ),
-                                        onPressed: () => _copyField(
-                                          l10n.assistantCopiedLabelAccount,
-                                          username,
-                                        ),
-                                      ),
-                                    if (password != null && password.isNotEmpty)
-                                      IconButton(
-                                        tooltip:
-                                            l10n.assistantCopyPasswordTooltip,
-                                        visualDensity: VisualDensity.compact,
-                                        icon: const Icon(
-                                          Icons.key_rounded,
-                                          size: 18,
-                                        ),
-                                        onPressed: () => _copyField(
-                                          l10n.assistantCopiedLabelPassword,
-                                          password,
-                                        ),
-                                      ),
-                                    if (hasTotp)
-                                      IconButton(
-                                        tooltip: l10n.assistantCopyTotpTooltip,
-                                        visualDensity: VisualDensity.compact,
-                                        icon: const Icon(
-                                          Icons.timer_outlined,
-                                          size: 18,
-                                        ),
-                                        onPressed: () => _copyItemTotp(item),
-                                      ),
-                                  ],
+                                  ),
                                 ),
-                              ),
-                            ),
+                              );
+                            },
                           );
                         },
                       ),

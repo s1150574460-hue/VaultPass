@@ -17,6 +17,7 @@ import '../../state/app_providers.dart';
 import '../theme/app_theme.dart';
 import '../widgets/category_icon.dart';
 import '../widgets/dashboard_pane.dart';
+import '../widgets/desktop_menu_bar.dart';
 import '../widgets/diagnostic_log_dialog.dart';
 import '../widgets/english_ime_guard.dart';
 import '../widgets/import_export_dialogs.dart';
@@ -76,6 +77,8 @@ class _DesktopEditorDraft {
   final String? initialNote;
 }
 
+enum _DesktopTopMenu { file, view, item, tools, help }
+
 enum _DesktopViewMenuAction {
   showItemCount,
   hideSensitive,
@@ -119,6 +122,11 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   bool _revealSelectedPasswords = false;
   _DesktopEditorDraft? _desktopEditorDraft;
   int _editorRevision = 0;
+  final MenuController _topMenuGroupController = MenuController();
+  final Map<_DesktopTopMenu, MenuController> _topMenuControllers = {
+    for (final menu in _DesktopTopMenu.values) menu: MenuController(),
+  };
+  _DesktopTopMenu? _openTopMenu;
 
   @override
   void initState() {
@@ -126,6 +134,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     _revealSelectedPasswords = !ref.read(settingsProvider).hideSensitive;
     HardwareKeyboard.instance.addHandler(_onHardwareKey);
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       final pendingSave = ref.read(vaultSessionProvider).pendingAutofillSave;
       if (pendingSave != null) {
         _handlePendingAutofillSave(pendingSave);
@@ -257,71 +266,27 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   }
 
   Future<void> _showCreateVaultDialog() async {
-    final nameCtrl = TextEditingController();
-    final pwdCtrl = TextEditingController();
-    try {
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (ctx) {
-          final l10n = ctx.l10n;
-          return AlertDialog(
-            title: Text(l10n.settingsCreateVaultTitle),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: nameCtrl,
-                  decoration: InputDecoration(labelText: l10n.homeCreateVaultHint),
-                ),
-                const SizedBox(height: 12),
-                EnglishImeGuard(
-                  child: TextField(
-                    controller: pwdCtrl,
-                    obscureText: true,
-                    decoration:
-                        InputDecoration(labelText: l10n.settingsMasterPwdMin8),
-                  ),
-                ),
-              ],
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: Text(l10n.actionCancel),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child: Text(l10n.actionCreate),
-              ),
-            ],
+    final result = await showDialog<({String name, String password})>(
+      context: context,
+      builder: (_) => const _CreateVaultDialog(),
+    );
+    if (!mounted || result == null) return;
+    if (result.password.length >= 8) {
+      final err = await ref
+          .read(vaultSessionProvider.notifier)
+          .createAdditionalVault(
+            name: result.name,
+            masterPassword: result.password,
           );
-        },
-      );
-      if (ok == true) {
-        final name = nameCtrl.text;
-        final pwd = pwdCtrl.text;
-        if (pwd.length >= 8) {
-          final err = await ref
-              .read(vaultSessionProvider.notifier)
-              .createAdditionalVault(
-                name: name,
-                masterPassword: pwd,
-              );
-          if (err != null && mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(err)),
-            );
-          }
-        } else if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(context.l10n.settingsMasterPwdMin8Error)),
-          );
-        }
+      if (err != null && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(err)),
+        );
       }
-    } finally {
-      pwdCtrl.clear();
-      nameCtrl.dispose();
-      pwdCtrl.dispose();
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.l10n.settingsMasterPwdMin8Error)),
+      );
     }
   }
 
@@ -399,6 +364,26 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     if (alt || meta) return false;
 
     final key = event.logicalKey;
+    if (_openTopMenu != null && _topMenuGroupController.isOpen) {
+      if (!isKeyDown) return false;
+      if (key == LogicalKeyboardKey.escape) {
+        _topMenuGroupController.close();
+        return true;
+      }
+      if (!ctrl &&
+          !shift &&
+          (key == LogicalKeyboardKey.arrowLeft ||
+              key == LogicalKeyboardKey.arrowRight)) {
+        const menus = _DesktopTopMenu.values;
+        final curIdx = menus.indexOf(_openTopMenu!);
+        final delta = key == LogicalKeyboardKey.arrowRight ? 1 : -1;
+        final nextMenu = menus[(curIdx + delta + menus.length) % menus.length];
+        _topMenuControllers[nextMenu]?.open();
+        return true;
+      }
+      return false;
+    }
+
     final primaryCtx = FocusManager.instance.primaryFocus?.context;
     final isEditingText = primaryCtx != null &&
         (primaryCtx.widget is EditableText ||
@@ -704,7 +689,21 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     }
   }
 
-  PopupMenuItem<T> _buildShortcutMenuItem<T>(
+  void _handleTopMenuOpen(_DesktopTopMenu menu) {
+    if (!mounted) return;
+    if (_openTopMenu != menu) {
+      setState(() => _openTopMenu = menu);
+    }
+  }
+
+  void _handleTopMenuClose(_DesktopTopMenu menu) {
+    if (!mounted) return;
+    if (_openTopMenu == menu) {
+      setState(() => _openTopMenu = null);
+    }
+  }
+
+  DesktopMenuItem<T> _buildShortcutMenuItem<T>(
     BuildContext context, {
     required T value,
     required String label,
@@ -719,7 +718,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         ? theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.85)
         : theme.colorScheme.onSurface.withValues(alpha: 0.32);
 
-    return PopupMenuItem<T>(
+    return DesktopMenuItem<T>(
       value: value,
       enabled: enabled,
       height: 38,
@@ -749,14 +748,14 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     );
   }
 
-  PopupMenuItem<T> _buildCheckMenuItem<T>(
+  DesktopMenuItem<T> _buildCheckMenuItem<T>(
     BuildContext context, {
     required T value,
     required String label,
     required bool checked,
   }) {
     final theme = Theme.of(context);
-    return PopupMenuItem<T>(
+    return DesktopMenuItem<T>(
       value: value,
       height: 38,
       child: Row(
@@ -825,39 +824,19 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       },
     );
 
-    final selectedItemId = ref.watch(
-      vaultSessionProvider.select((s) => s.selectedItemId),
-    );
-    final selectedItem = ref.watch(
-      vaultSessionProvider.select((s) => s.itemById(s.selectedItemId)),
-    );
-    final unlockedVaults = ref.watch(
-      vaultSessionProvider.select((s) => s.unlockedVaults),
-    );
-    final otherUnlockedVaults = selectedItem == null
-        ? const <UnlockedVault>[]
-        : unlockedVaults.values
-            .where((v) => v.summary.id != selectedItem.vaultId)
-            .toList(growable: false);
-    final activeVault = ref.watch(
-      vaultSessionProvider.select((s) => s.activeUnlockedVault),
-    );
     final notifier = ref.read(vaultSessionProvider.notifier);
     final isDesktop = MediaQuery.sizeOf(context).width >= 960;
+    if (!isDesktop && _openTopMenu != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _openTopMenu != null) {
+          setState(() => _openTopMenu = null);
+        }
+      });
+    }
 
-    return Listener(
-      onPointerDown: (_) => notifier.recordUserActivity(),
-      child: isDesktop
-          ? _buildDesktopLayout(
-              context,
-              selectedItemId: selectedItemId,
-              selectedItem: selectedItem,
-              otherUnlockedVaults: otherUnlockedVaults,
-              activeVault: activeVault,
-              notifier: notifier,
-            )
-          : _buildMobileLayout(context, notifier),
-    );
+    return isDesktop
+        ? _buildDesktopLayout(context, notifier: notifier)
+        : _buildMobileLayout(context, notifier);
   }
 
   void _openDesktopTotp(VaultSessionNotifier notifier) {
@@ -871,34 +850,11 @@ class _HomeShellState extends ConsumerState<HomeShell> {
 
   Widget _buildDesktopLayout(
     BuildContext context, {
-    required String? selectedItemId,
-    required VaultItem? selectedItem,
-    required List<UnlockedVault> otherUnlockedVaults,
-    required UnlockedVault? activeVault,
     required VaultSessionNotifier notifier,
   }) {
     final l10n = context.l10n;
-    final settingsNotifier = ref.read(settingsProvider.notifier);
-    final (
-      showItemCount,
-      hideSensitive,
-      showCategories,
-      showTags,
-      showAudit,
-      showOldPasswords,
-      showOthers,
-    ) = ref.watch(
-      settingsProvider.select(
-        (s) => (
-          s.showItemCount,
-          s.hideSensitive,
-          s.showSidebarCategories,
-          s.showSidebarTags,
-          s.showSidebarAudit,
-          s.showOldPasswords,
-          s.showSidebarOthers,
-        ),
-      ),
+    final selectedItemId = ref.watch(
+      vaultSessionProvider.select((s) => s.selectedItemId),
     );
 
     Widget rightPane;
@@ -964,379 +920,452 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       );
     }
 
-    final itemActive = selectedItem != null && !selectedItem.isDeleted;
-    final copyableUsername = selectedItem?.copyableUsername;
-    final copyableEmail = selectedItem?.primaryEmail;
-    final copyablePassword = selectedItem?.primaryPassword;
-    final copyableUrl = selectedItem?.primaryUrl;
-    final parsedTotp = selectedItem == null ? null : _parseTotp(selectedItem);
-
     return Scaffold(
       body: Column(
         children: [
           const _ClipboardBanner(),
           // Enpass-style Desktop Top Menu & Action Bar
-          Container(
-            height: 50,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            decoration: BoxDecoration(
-              color: AppTheme.topBarBg(context),
-              border: Border(
-                bottom: BorderSide(color: AppTheme.borderColor(context)),
+          RawMenuAnchorGroup(
+            controller: _topMenuGroupController,
+            child: Container(
+              height: 50,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              decoration: BoxDecoration(
+                color: AppTheme.topBarBg(context),
+                border: Border(
+                  bottom: BorderSide(color: AppTheme.borderColor(context)),
+                ),
               ),
-            ),
-            child: Row(
-              children: [
-                _TopMenuButton<String>(
-                  label: l10n.menuFile,
-                  onSelected: (v) {
-                    if (v == 'new_vault') {
-                      _showCreateVaultDialog();
-                    } else if (v == 'import_file') {
-                      showImportPasswordFileFlow(context, ref);
-                    } else if (v == 'export_vault' && activeVault != null) {
-                      showExportVaultFlow(context, ref, activeVault);
-                    } else if (v == 'lock') {
-                      notifier.lockAll();
-                    }
-                  },
-                  items: [
-                    PopupMenuItem(
-                      value: 'new_vault',
-                      child: Text(l10n.menuFileNewVault),
-                    ),
-                    PopupMenuItem(
-                      value: 'import_file',
-                      child: Text(l10n.menuFileImport),
-                    ),
-                    if (activeVault != null)
-                      PopupMenuItem(
-                        value: 'export_vault',
-                        child: Text(l10n.menuFileExport),
-                      ),
-                    const PopupMenuDivider(),
-                    PopupMenuItem(
-                      value: 'lock',
-                      child: Text(l10n.menuFileLockNow),
-                    ),
-                  ],
-                ),
-                _TopMenuButton<_DesktopViewMenuAction>(
-                  label: l10n.menuView,
-                  constraints: const BoxConstraints(minWidth: 230),
-                  onSelected: (action) {
-                    switch (action) {
-                      case _DesktopViewMenuAction.showItemCount:
-                        settingsNotifier.setShowItemCount(!showItemCount);
-                      case _DesktopViewMenuAction.hideSensitive:
-                        settingsNotifier.setHideSensitive(!hideSensitive);
-                      case _DesktopViewMenuAction.showCategories:
-                        settingsNotifier
-                            .setShowSidebarCategories(!showCategories);
-                      case _DesktopViewMenuAction.showTags:
-                        settingsNotifier.setShowSidebarTags(!showTags);
-                      case _DesktopViewMenuAction.showAudit:
-                        settingsNotifier.setShowSidebarAudit(!showAudit);
-                      case _DesktopViewMenuAction.showOldPasswords:
-                        settingsNotifier.setShowOldPasswords(!showOldPasswords);
-                      case _DesktopViewMenuAction.showOthers:
-                        settingsNotifier.setShowSidebarOthers(!showOthers);
-                      case _DesktopViewMenuAction.previousGroup:
-                        _stepSidebarGroup(-1);
-                      case _DesktopViewMenuAction.nextGroup:
-                        _stepSidebarGroup(1);
-                    }
-                  },
-                  items: [
-                    _buildCheckMenuItem(
-                      context,
-                      value: _DesktopViewMenuAction.showItemCount,
-                      label: l10n.menuViewShowItemCount,
-                      checked: showItemCount,
-                    ),
-                    _buildCheckMenuItem(
-                      context,
-                      value: _DesktopViewMenuAction.hideSensitive,
-                      label: l10n.menuViewHideSensitive,
-                      checked: hideSensitive,
-                    ),
-                    const PopupMenuDivider(height: 12),
-                    _buildCheckMenuItem(
-                      context,
-                      value: _DesktopViewMenuAction.showCategories,
-                      label: l10n.menuViewCategories,
-                      checked: showCategories,
-                    ),
-                    _buildCheckMenuItem(
-                      context,
-                      value: _DesktopViewMenuAction.showTags,
-                      label: l10n.menuViewTags,
-                      checked: showTags,
-                    ),
-                    _buildCheckMenuItem(
-                      context,
-                      value: _DesktopViewMenuAction.showAudit,
-                      label: l10n.menuViewAuditInSidebar,
-                      checked: showAudit,
-                    ),
-                    _buildCheckMenuItem(
-                      context,
-                      value: _DesktopViewMenuAction.showOldPasswords,
-                      label: l10n.menuViewShowOldPasswords,
-                      checked: showOldPasswords,
-                    ),
-                    _buildCheckMenuItem(
-                      context,
-                      value: _DesktopViewMenuAction.showOthers,
-                      label: l10n.menuViewOthers,
-                      checked: showOthers,
-                    ),
-                    const PopupMenuDivider(height: 12),
-                    _buildShortcutMenuItem(
-                      context,
-                      value: _DesktopViewMenuAction.previousGroup,
-                      label: l10n.menuViewPrevGroup,
-                      shortcut: 'Ctrl+up',
-                    ),
-                    _buildShortcutMenuItem(
-                      context,
-                      value: _DesktopViewMenuAction.nextGroup,
-                      label: l10n.menuViewNextGroup,
-                      shortcut: 'Ctrl+down',
-                    ),
-                  ],
-                ),
-                _TopMenuButton<_DesktopItemMenuAction>(
-                  label: l10n.menuItem,
-                  constraints: const BoxConstraints(minWidth: 260),
-                  onSelected: (action) {
-                    if (selectedItem == null) return;
-                    _handleDesktopItemAction(action, selectedItem);
-                  },
-                  items: [
-                    _buildShortcutMenuItem(
-                      context,
-                      value: _DesktopItemMenuAction.duplicate,
-                      label: l10n.menuItemDuplicate,
-                      shortcut: 'Ctrl+D',
-                      enabled: itemActive,
-                    ),
-                    _buildShortcutMenuItem(
-                      context,
-                      value: _DesktopItemMenuAction.archive,
-                      label: selectedItem?.isArchived == true
-                          ? l10n.menuItemUnarchive
-                          : l10n.menuItemArchive,
-                      shortcut: 'Shift+Backspace',
-                      enabled: itemActive,
-                    ),
-                    _buildShortcutMenuItem(
-                      context,
-                      value: _DesktopItemMenuAction.trash,
-                      label: l10n.menuItemTrash,
-                      shortcut: 'Backspace',
-                      enabled: itemActive,
-                    ),
-                    const PopupMenuDivider(height: 12),
-                    _buildShortcutMenuItem(
-                      context,
-                      value: _DesktopItemMenuAction.copyUsername,
-                      label: l10n.menuItemCopyUsername,
-                      shortcut: 'Shift+Ctrl+U',
-                      enabled: copyableUsername != null,
-                    ),
-                    _buildShortcutMenuItem(
-                      context,
-                      value: _DesktopItemMenuAction.copyEmail,
-                      label: l10n.menuItemCopyEmail,
-                      shortcut: 'Shift+Ctrl+E',
-                      enabled: copyableEmail != null,
-                    ),
-                    _buildShortcutMenuItem(
-                      context,
-                      value: _DesktopItemMenuAction.copyPassword,
-                      label: l10n.menuItemCopyPassword,
-                      shortcut: 'Shift+Ctrl+P',
-                      enabled: copyablePassword != null,
-                    ),
-                    _buildShortcutMenuItem(
-                      context,
-                      value: _DesktopItemMenuAction.togglePassword,
-                      label: _revealSelectedPasswords
-                          ? l10n.menuItemHidePassword
-                          : l10n.menuItemShowPassword,
-                      shortcut: 'Shift+Ctrl+H',
-                      enabled: copyablePassword != null,
-                    ),
-                    _buildShortcutMenuItem(
-                      context,
-                      value: _DesktopItemMenuAction.copyUrl,
-                      label: l10n.menuItemCopyUrl,
-                      shortcut: 'Shift+Ctrl+R',
-                      enabled: copyableUrl != null,
-                    ),
-                    _buildShortcutMenuItem(
-                      context,
-                      value: _DesktopItemMenuAction.copyOtp,
-                      label: l10n.menuItemCopyOtp,
-                      shortcut: 'Shift+Ctrl+T',
-                      enabled: parsedTotp != null,
-                    ),
-                    _buildShortcutMenuItem(
-                      context,
-                      value: _DesktopItemMenuAction.launchUrl,
-                      label: l10n.menuItemLaunchUrl,
-                      shortcut: 'Shift+Ctrl+L',
-                      enabled: copyableUrl != null,
-                    ),
-                    const PopupMenuDivider(height: 12),
-                    _buildShortcutMenuItem(
-                      context,
-                      value: _DesktopItemMenuAction.changeCategory,
-                      label: l10n.menuItemChangeCategory,
-                      enabled: itemActive,
-                    ),
-                    _buildShortcutMenuItem(
-                      context,
-                      value: _DesktopItemMenuAction.addToVault,
-                      label: l10n.menuItemAddToVault,
-                      enabled: itemActive && otherUnlockedVaults.isNotEmpty,
-                    ),
-                  ],
-                ),
-                _TopMenuButton<String>(
-                  label: l10n.menuTools,
-                  onSelected: (v) {
-                    if (v == 'gen') {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => const PasswordGeneratorScreen(),
-                        ),
-                      );
-                    } else if (v == 'totp') {
-                      _openDesktopTotp(notifier);
-                    } else if (v == 'breach') {
-                      notifier.checkBreachesOnline();
-                      notifier.selectItem(null);
-                      setState(() => _desktopView = _DesktopRightView.home);
-                    } else if (v == 'webdav' && activeVault != null) {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => WebDavConfigScreen(vault: activeVault),
-                        ),
-                      );
-                    }
-                  },
-                  items: [
-                    PopupMenuItem(
-                      value: 'gen',
-                      child: Text(l10n.settingsPasswordGeneratorTitle),
-                    ),
-                    PopupMenuItem(
-                      value: 'totp',
-                      child: Text(l10n.totpScreenTitle),
-                    ),
-                    PopupMenuItem(
-                      value: 'breach',
-                      child: Text(l10n.menuToolsBreachCheck),
-                    ),
-                    if (activeVault != null)
-                      PopupMenuItem(
-                        value: 'webdav',
-                        child: Text(l10n.settingsWebDavConfig),
-                      ),
-                  ],
-                ),
-                _TopMenuButton<String>(
-                  label: l10n.menuHelp,
-                  onSelected: (v) {
-                    if (v == 'diagnostics') {
-                      showDiagnosticLogViewerDialog(context, ref);
-                    } else if (v == 'feedback') {
-                      showGitHubFeedbackDialog(context, ref);
-                    } else if (v == 'about') {
-                      _showAboutDialog();
-                    }
-                  },
-                  items: [
-                    PopupMenuItem(
-                      value: 'diagnostics',
-                      child: Text(l10n.menuHelpDiagnostics),
-                    ),
-                    PopupMenuItem(
-                      value: 'feedback',
-                      child: Text(l10n.menuHelpFeedback),
-                    ),
-                    const PopupMenuDivider(height: 12),
-                    PopupMenuItem(
-                      value: 'about',
-                      child: Text(l10n.menuHelpAbout),
-                    ),
-                  ],
-                ),
-                const Spacer(),
-                FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: AppTheme.brandBlue,
-                    foregroundColor: Colors.white,
+              child: Row(
+                children: [
+                  DesktopMenuButton<String>(
+                    label: l10n.menuFile,
+                    groupController: _topMenuGroupController,
+                    controller: _topMenuControllers[_DesktopTopMenu.file]!,
                     textStyle: _kTopBarTextStyle,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 10,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                  ),
-                  onPressed: () => showNewItemCategoryPicker(
-                    context,
-                    onSelected: (selection) {
-                      setState(() {
-                        _editorRevision++;
-                        _desktopEditorDraft =
-                            _DesktopEditorDraft.fromSelection(selection);
-                        _desktopView = _DesktopRightView.home;
-                      });
+                    onOpen: () => _handleTopMenuOpen(_DesktopTopMenu.file),
+                    onClose: () => _handleTopMenuClose(_DesktopTopMenu.file),
+                    onSelected: (v) {
+                      if (v == 'new_vault') {
+                        _showCreateVaultDialog();
+                      } else if (v == 'import_file') {
+                        showImportPasswordFileFlow(context, ref);
+                      } else if (v == 'export_vault') {
+                        final activeVault =
+                            ref.read(vaultSessionProvider).activeUnlockedVault;
+                        if (activeVault != null) {
+                          showExportVaultFlow(context, ref, activeVault);
+                        }
+                      } else if (v == 'lock') {
+                        notifier.lockAll();
+                      }
+                    },
+                    itemBuilder: (_) {
+                      final activeVault =
+                          ref.read(vaultSessionProvider).activeUnlockedVault;
+                      return [
+                        DesktopMenuItem(
+                          value: 'new_vault',
+                          child: Text(l10n.menuFileNewVault),
+                        ),
+                        DesktopMenuItem(
+                          value: 'import_file',
+                          child: Text(l10n.menuFileImport),
+                        ),
+                        if (activeVault != null)
+                          DesktopMenuItem(
+                            value: 'export_vault',
+                            child: Text(l10n.menuFileExport),
+                          ),
+                        const DesktopMenuDivider(),
+                        DesktopMenuItem(
+                          value: 'lock',
+                          child: Text(l10n.menuFileLockNow),
+                        ),
+                      ];
                     },
                   ),
-                  icon: const Icon(Icons.add_rounded, size: 18),
-                  label: Text(l10n.actionNewItem),
-                ),
-                const SizedBox(width: 10),
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
+                  DesktopMenuButton<_DesktopViewMenuAction>(
+                    label: l10n.menuView,
+                    groupController: _topMenuGroupController,
+                    controller: _topMenuControllers[_DesktopTopMenu.view]!,
+                    constraints: const BoxConstraints(minWidth: 230),
                     textStyle: _kTopBarTextStyle,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
+                    onOpen: () => _handleTopMenuOpen(_DesktopTopMenu.view),
+                    onClose: () => _handleTopMenuClose(_DesktopTopMenu.view),
+                    onSelected: (action) {
+                      final settings = ref.read(settingsProvider);
+                      final settingsNotifier =
+                          ref.read(settingsProvider.notifier);
+                      switch (action) {
+                        case _DesktopViewMenuAction.showItemCount:
+                          settingsNotifier
+                              .setShowItemCount(!settings.showItemCount);
+                        case _DesktopViewMenuAction.hideSensitive:
+                          settingsNotifier
+                              .setHideSensitive(!settings.hideSensitive);
+                        case _DesktopViewMenuAction.showCategories:
+                          settingsNotifier.setShowSidebarCategories(
+                            !settings.showSidebarCategories,
+                          );
+                        case _DesktopViewMenuAction.showTags:
+                          settingsNotifier
+                              .setShowSidebarTags(!settings.showSidebarTags);
+                        case _DesktopViewMenuAction.showAudit:
+                          settingsNotifier
+                              .setShowSidebarAudit(!settings.showSidebarAudit);
+                        case _DesktopViewMenuAction.showOldPasswords:
+                          settingsNotifier
+                              .setShowOldPasswords(!settings.showOldPasswords);
+                        case _DesktopViewMenuAction.showOthers:
+                          settingsNotifier
+                              .setShowSidebarOthers(!settings.showSidebarOthers);
+                        case _DesktopViewMenuAction.previousGroup:
+                          _stepSidebarGroup(-1);
+                        case _DesktopViewMenuAction.nextGroup:
+                          _stepSidebarGroup(1);
+                      }
+                    },
+                    itemBuilder: (menuContext) {
+                      final settings = ref.read(settingsProvider);
+                      return [
+                        _buildCheckMenuItem(
+                          menuContext,
+                          value: _DesktopViewMenuAction.showItemCount,
+                          label: l10n.menuViewShowItemCount,
+                          checked: settings.showItemCount,
+                        ),
+                        _buildCheckMenuItem(
+                          menuContext,
+                          value: _DesktopViewMenuAction.hideSensitive,
+                          label: l10n.menuViewHideSensitive,
+                          checked: settings.hideSensitive,
+                        ),
+                        const DesktopMenuDivider(height: 12),
+                        _buildCheckMenuItem(
+                          menuContext,
+                          value: _DesktopViewMenuAction.showCategories,
+                          label: l10n.menuViewCategories,
+                          checked: settings.showSidebarCategories,
+                        ),
+                        _buildCheckMenuItem(
+                          menuContext,
+                          value: _DesktopViewMenuAction.showTags,
+                          label: l10n.menuViewTags,
+                          checked: settings.showSidebarTags,
+                        ),
+                        _buildCheckMenuItem(
+                          menuContext,
+                          value: _DesktopViewMenuAction.showAudit,
+                          label: l10n.menuViewAuditInSidebar,
+                          checked: settings.showSidebarAudit,
+                        ),
+                        _buildCheckMenuItem(
+                          menuContext,
+                          value: _DesktopViewMenuAction.showOldPasswords,
+                          label: l10n.menuViewShowOldPasswords,
+                          checked: settings.showOldPasswords,
+                        ),
+                        _buildCheckMenuItem(
+                          menuContext,
+                          value: _DesktopViewMenuAction.showOthers,
+                          label: l10n.menuViewOthers,
+                          checked: settings.showSidebarOthers,
+                        ),
+                        const DesktopMenuDivider(height: 12),
+                        _buildShortcutMenuItem(
+                          menuContext,
+                          value: _DesktopViewMenuAction.previousGroup,
+                          label: l10n.menuViewPrevGroup,
+                          shortcut: 'Ctrl+up',
+                        ),
+                        _buildShortcutMenuItem(
+                          menuContext,
+                          value: _DesktopViewMenuAction.nextGroup,
+                          label: l10n.menuViewNextGroup,
+                          shortcut: 'Ctrl+down',
+                        ),
+                      ];
+                    },
                   ),
-                  onPressed: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => const PasswordGeneratorScreen(),
-                    ),
+                  DesktopMenuButton<_DesktopItemMenuAction>(
+                    label: l10n.menuItem,
+                    groupController: _topMenuGroupController,
+                    controller: _topMenuControllers[_DesktopTopMenu.item]!,
+                    constraints: const BoxConstraints(minWidth: 260),
+                    textStyle: _kTopBarTextStyle,
+                    onOpen: () => _handleTopMenuOpen(_DesktopTopMenu.item),
+                    onClose: () => _handleTopMenuClose(_DesktopTopMenu.item),
+                    onSelected: (action) {
+                      final session = ref.read(vaultSessionProvider);
+                      final item = session.itemById(session.selectedItemId);
+                      if (item == null) return;
+                      _handleDesktopItemAction(action, item);
+                    },
+                    itemBuilder: (menuContext) {
+                      final session = ref.read(vaultSessionProvider);
+                      final selectedItem =
+                          session.itemById(session.selectedItemId);
+                      final itemActive =
+                          selectedItem != null && !selectedItem.isDeleted;
+                      final copyableUsername = selectedItem?.copyableUsername;
+                      final copyableEmail = selectedItem?.primaryEmail;
+                      final copyablePassword = selectedItem?.primaryPassword;
+                      final copyableUrl = selectedItem?.primaryUrl;
+                      final parsedTotp = selectedItem == null
+                          ? null
+                          : _parseTotp(selectedItem);
+                      final hasOtherVaults = selectedItem != null &&
+                          session.unlockedVaults.values
+                              .any((v) => v.summary.id != selectedItem.vaultId);
+                      return [
+                        _buildShortcutMenuItem(
+                          menuContext,
+                          value: _DesktopItemMenuAction.duplicate,
+                          label: l10n.menuItemDuplicate,
+                          shortcut: 'Ctrl+D',
+                          enabled: itemActive,
+                        ),
+                        _buildShortcutMenuItem(
+                          menuContext,
+                          value: _DesktopItemMenuAction.archive,
+                          label: selectedItem?.isArchived == true
+                              ? l10n.menuItemUnarchive
+                              : l10n.menuItemArchive,
+                          shortcut: 'Shift+Backspace',
+                          enabled: itemActive,
+                        ),
+                        _buildShortcutMenuItem(
+                          menuContext,
+                          value: _DesktopItemMenuAction.trash,
+                          label: l10n.menuItemTrash,
+                          shortcut: 'Backspace',
+                          enabled: itemActive,
+                        ),
+                        const DesktopMenuDivider(height: 12),
+                        _buildShortcutMenuItem(
+                          menuContext,
+                          value: _DesktopItemMenuAction.copyUsername,
+                          label: l10n.menuItemCopyUsername,
+                          shortcut: 'Shift+Ctrl+U',
+                          enabled: copyableUsername != null,
+                        ),
+                        _buildShortcutMenuItem(
+                          menuContext,
+                          value: _DesktopItemMenuAction.copyEmail,
+                          label: l10n.menuItemCopyEmail,
+                          shortcut: 'Shift+Ctrl+E',
+                          enabled: copyableEmail != null,
+                        ),
+                        _buildShortcutMenuItem(
+                          menuContext,
+                          value: _DesktopItemMenuAction.copyPassword,
+                          label: l10n.menuItemCopyPassword,
+                          shortcut: 'Shift+Ctrl+P',
+                          enabled: copyablePassword != null,
+                        ),
+                        _buildShortcutMenuItem(
+                          menuContext,
+                          value: _DesktopItemMenuAction.togglePassword,
+                          label: _revealSelectedPasswords
+                              ? l10n.menuItemHidePassword
+                              : l10n.menuItemShowPassword,
+                          shortcut: 'Shift+Ctrl+H',
+                          enabled: copyablePassword != null,
+                        ),
+                        _buildShortcutMenuItem(
+                          menuContext,
+                          value: _DesktopItemMenuAction.copyUrl,
+                          label: l10n.menuItemCopyUrl,
+                          shortcut: 'Shift+Ctrl+R',
+                          enabled: copyableUrl != null,
+                        ),
+                        _buildShortcutMenuItem(
+                          menuContext,
+                          value: _DesktopItemMenuAction.copyOtp,
+                          label: l10n.menuItemCopyOtp,
+                          shortcut: 'Shift+Ctrl+T',
+                          enabled: parsedTotp != null,
+                        ),
+                        _buildShortcutMenuItem(
+                          menuContext,
+                          value: _DesktopItemMenuAction.launchUrl,
+                          label: l10n.menuItemLaunchUrl,
+                          shortcut: 'Shift+Ctrl+L',
+                          enabled: copyableUrl != null,
+                        ),
+                        const DesktopMenuDivider(height: 12),
+                        _buildShortcutMenuItem(
+                          menuContext,
+                          value: _DesktopItemMenuAction.changeCategory,
+                          label: l10n.menuItemChangeCategory,
+                          enabled: itemActive,
+                        ),
+                        _buildShortcutMenuItem(
+                          menuContext,
+                          value: _DesktopItemMenuAction.addToVault,
+                          label: l10n.menuItemAddToVault,
+                          enabled: itemActive && hasOtherVaults,
+                        ),
+                      ];
+                    },
                   ),
-                  icon: const Icon(Icons.password_rounded, size: 17),
-                  label: Text(l10n.homeToolbarGeneratePwd),
-                ),
-                const SizedBox(width: 6),
-                IconButton(
-                  tooltip: l10n.homeToolbarLockTooltip,
-                  icon: const Icon(Icons.lock_outline_rounded, size: 20),
-                  onPressed: notifier.lockAll,
-                ),
-                IconButton(
-                  tooltip: l10n.settingsTitleSync,
-                  icon: const Icon(Icons.settings_outlined, size: 20),
-                  onPressed: () => showSettingsDialog(context),
-                ),
-              ],
+                  DesktopMenuButton<String>(
+                    label: l10n.menuTools,
+                    groupController: _topMenuGroupController,
+                    controller: _topMenuControllers[_DesktopTopMenu.tools]!,
+                    textStyle: _kTopBarTextStyle,
+                    onOpen: () => _handleTopMenuOpen(_DesktopTopMenu.tools),
+                    onClose: () => _handleTopMenuClose(_DesktopTopMenu.tools),
+                    onSelected: (v) {
+                      if (v == 'gen') {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const PasswordGeneratorScreen(),
+                          ),
+                        );
+                      } else if (v == 'totp') {
+                        _openDesktopTotp(notifier);
+                      } else if (v == 'breach') {
+                        notifier.checkBreachesOnline();
+                        notifier.selectItem(null);
+                        setState(() {
+                          _desktopEditorDraft = null;
+                          _desktopView = _DesktopRightView.home;
+                        });
+                      } else if (v == 'webdav') {
+                        final activeVault =
+                            ref.read(vaultSessionProvider).activeUnlockedVault;
+                        if (activeVault != null) {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  WebDavConfigScreen(vault: activeVault),
+                            ),
+                          );
+                        }
+                      }
+                    },
+                    itemBuilder: (_) {
+                      final activeVault =
+                          ref.read(vaultSessionProvider).activeUnlockedVault;
+                      return [
+                        DesktopMenuItem(
+                          value: 'gen',
+                          child: Text(l10n.settingsPasswordGeneratorTitle),
+                        ),
+                        DesktopMenuItem(
+                          value: 'totp',
+                          child: Text(l10n.totpScreenTitle),
+                        ),
+                        DesktopMenuItem(
+                          value: 'breach',
+                          child: Text(l10n.menuToolsBreachCheck),
+                        ),
+                        if (activeVault != null)
+                          DesktopMenuItem(
+                            value: 'webdav',
+                            child: Text(l10n.settingsWebDavConfig),
+                          ),
+                      ];
+                    },
+                  ),
+                  DesktopMenuButton<String>(
+                    label: l10n.menuHelp,
+                    groupController: _topMenuGroupController,
+                    controller: _topMenuControllers[_DesktopTopMenu.help]!,
+                    textStyle: _kTopBarTextStyle,
+                    onOpen: () => _handleTopMenuOpen(_DesktopTopMenu.help),
+                    onClose: () => _handleTopMenuClose(_DesktopTopMenu.help),
+                    onSelected: (v) {
+                      if (v == 'diagnostics') {
+                        showDiagnosticLogViewerDialog(context, ref);
+                      } else if (v == 'feedback') {
+                        showGitHubFeedbackDialog(context, ref);
+                      } else if (v == 'about') {
+                        _showAboutDialog();
+                      }
+                    },
+                    itemBuilder: (_) => [
+                      DesktopMenuItem(
+                        value: 'diagnostics',
+                        child: Text(l10n.menuHelpDiagnostics),
+                      ),
+                      DesktopMenuItem(
+                        value: 'feedback',
+                        child: Text(l10n.menuHelpFeedback),
+                      ),
+                      const DesktopMenuDivider(height: 12),
+                      DesktopMenuItem(
+                        value: 'about',
+                        child: Text(l10n.menuHelpAbout),
+                      ),
+                    ],
+                  ),
+                  const Spacer(),
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppTheme.brandBlue,
+                      foregroundColor: Colors.white,
+                      textStyle: _kTopBarTextStyle,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 10,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                    onPressed: () => showNewItemCategoryPicker(
+                      context,
+                      onSelected: (selection) {
+                        setState(() {
+                          _editorRevision++;
+                          _desktopEditorDraft =
+                              _DesktopEditorDraft.fromSelection(selection);
+                          _desktopView = _DesktopRightView.home;
+                        });
+                      },
+                    ),
+                    icon: const Icon(Icons.add_rounded, size: 18),
+                    label: Text(l10n.actionNewItem),
+                  ),
+                  const SizedBox(width: 10),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      textStyle: _kTopBarTextStyle,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const PasswordGeneratorScreen(),
+                      ),
+                    ),
+                    icon: const Icon(Icons.password_rounded, size: 17),
+                    label: Text(l10n.homeToolbarGeneratePwd),
+                  ),
+                  const SizedBox(width: 6),
+                  IconButton(
+                    tooltip: l10n.homeToolbarLockTooltip,
+                    icon: const Icon(Icons.lock_outline_rounded, size: 20),
+                    onPressed: notifier.lockAll,
+                  ),
+                  IconButton(
+                    tooltip: l10n.settingsTitleSync,
+                    icon: const Icon(Icons.settings_outlined, size: 20),
+                    onPressed: () => showSettingsDialog(context),
+                  ),
+                ],
+              ),
             ),
           ),
           Expanded(
@@ -1375,7 +1404,8 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 SizedBox(
                   width: 300,
                   child: ItemListPane(
-                    keyboardNavigationEnabled: _desktopEditorDraft == null,
+                    keyboardNavigationEnabled: _desktopEditorDraft == null &&
+                        (_openTopMenu == null || !_topMenuGroupController.isOpen),
                     onItemTap: (item) {
                       notifier.selectItem(item.id);
                       setState(() {
@@ -1409,60 +1439,60 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     VaultSessionNotifier notifier,
   ) {
     final l10n = context.l10n;
-    final pages = [
-      Scaffold(
-        appBar: AppBar(
-          leading: IconButton(
-            tooltip: l10n.homeToolbarNavTooltip,
-            icon: const Icon(Icons.menu_rounded),
-            onPressed: () => _mobileScaffoldKey.currentState?.openDrawer(),
-          ),
-          title: Text(l10n.sidebarHome),
-          actions: [
-            IconButton(
-              tooltip: l10n.settingsPasswordGeneratorTitle,
-              icon: const Icon(Icons.password_rounded),
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => const PasswordGeneratorScreen(),
+    final currentPage = switch (_mobileTabIndex) {
+      0 => Scaffold(
+          appBar: AppBar(
+            leading: IconButton(
+              tooltip: l10n.homeToolbarNavTooltip,
+              icon: const Icon(Icons.menu_rounded),
+              onPressed: () => _mobileScaffoldKey.currentState?.openDrawer(),
+            ),
+            title: Text(l10n.sidebarHome),
+            actions: [
+              IconButton(
+                tooltip: l10n.settingsPasswordGeneratorTitle,
+                icon: const Icon(Icons.password_rounded),
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const PasswordGeneratorScreen(),
+                  ),
                 ),
               ),
-            ),
-            IconButton(
-              tooltip: l10n.homeToolbarLockTooltip,
-              icon: const Icon(Icons.lock_outline_rounded),
-              onPressed: notifier.lockAll,
-            ),
-          ],
-        ),
-        floatingActionButton: FloatingActionButton.extended(
-          backgroundColor: AppTheme.brandBlue,
-          foregroundColor: Colors.white,
-          onPressed: () => showNewItemCategoryPicker(context),
-          icon: const Icon(Icons.add_rounded),
-          label: Text(l10n.actionNewItem),
-        ),
-        body: DashboardPane(
-          showHeader: false,
-          onSelectAuditFilter: (auditType) {
-            notifier.setFilter(
-              BrowseFilter(
-                kind: BrowseFilterKind.audit,
-                auditType: auditType,
+              IconButton(
+                tooltip: l10n.homeToolbarLockTooltip,
+                icon: const Icon(Icons.lock_outline_rounded),
+                onPressed: notifier.lockAll,
               ),
-            );
-            setState(() => _mobileTabIndex = 1);
-          },
-          onOpenTotp: () => setState(() => _mobileTabIndex = 2),
+            ],
+          ),
+          floatingActionButton: FloatingActionButton.extended(
+            backgroundColor: AppTheme.brandBlue,
+            foregroundColor: Colors.white,
+            onPressed: () => showNewItemCategoryPicker(context),
+            icon: const Icon(Icons.add_rounded),
+            label: Text(l10n.actionNewItem),
+          ),
+          body: DashboardPane(
+            showHeader: false,
+            onSelectAuditFilter: (auditType) {
+              notifier.setFilter(
+                BrowseFilter(
+                  kind: BrowseFilterKind.audit,
+                  auditType: auditType,
+                ),
+              );
+              setState(() => _mobileTabIndex = 1);
+            },
+            onOpenTotp: () => setState(() => _mobileTabIndex = 2),
+          ),
         ),
-      ),
-      BrowseScreen(
-        onOpenDrawer: () => _mobileScaffoldKey.currentState?.openDrawer(),
-      ),
-      const TotpScreen(),
-      const SettingsScreen(),
-    ];
+      1 => BrowseScreen(
+          onOpenDrawer: () => _mobileScaffoldKey.currentState?.openDrawer(),
+        ),
+      2 => const TotpScreen(),
+      _ => const SettingsScreen(),
+    };
 
     return Scaffold(
       key: _mobileScaffoldKey,
@@ -1493,7 +1523,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       body: Column(
         children: [
           const _ClipboardBanner(),
-          Expanded(child: pages[_mobileTabIndex]),
+          Expanded(child: currentPage),
         ],
       ),
       bottomNavigationBar: NavigationBar(
@@ -1526,6 +1556,65 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   }
 }
 
+class _CreateVaultDialog extends StatefulWidget {
+  const _CreateVaultDialog();
+
+  @override
+  State<_CreateVaultDialog> createState() => _CreateVaultDialogState();
+}
+
+class _CreateVaultDialogState extends State<_CreateVaultDialog> {
+  final TextEditingController _nameCtrl = TextEditingController();
+  final TextEditingController _pwdCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _pwdCtrl.clear();
+    _nameCtrl.dispose();
+    _pwdCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return AlertDialog(
+      title: Text(l10n.settingsCreateVaultTitle),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _nameCtrl,
+            decoration: InputDecoration(labelText: l10n.homeCreateVaultHint),
+          ),
+          const SizedBox(height: 12),
+          EnglishImeGuard(
+            child: TextField(
+              controller: _pwdCtrl,
+              obscureText: true,
+              decoration:
+                  InputDecoration(labelText: l10n.settingsMasterPwdMin8),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(l10n.actionCancel),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(
+            context,
+            (name: _nameCtrl.text, password: _pwdCtrl.text),
+          ),
+          child: Text(l10n.actionCreate),
+        ),
+      ],
+    );
+  }
+}
+
 class _ClipboardBanner extends ConsumerWidget {
   const _ClipboardBanner();
 
@@ -1553,39 +1642,6 @@ class _ClipboardBanner extends ConsumerWidget {
               ),
             ],
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _TopMenuButton<T> extends StatelessWidget {
-  const _TopMenuButton({
-    required this.label,
-    required this.items,
-    required this.onSelected,
-    this.constraints,
-  });
-
-  final String label;
-  final List<PopupMenuEntry<T>> items;
-  final ValueChanged<T> onSelected;
-  final BoxConstraints? constraints;
-
-  @override
-  Widget build(BuildContext context) {
-    return PopupMenuButton<T>(
-      tooltip: label,
-      offset: const Offset(0, 40),
-      constraints: constraints,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      onSelected: onSelected,
-      itemBuilder: (_) => items,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        child: Text(
-          label,
-          style: _kTopBarTextStyle,
         ),
       ),
     );

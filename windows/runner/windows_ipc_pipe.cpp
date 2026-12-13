@@ -74,8 +74,8 @@ bool VaultPassIpcPipeServer::Start(HWND target_hwnd, UINT notify_message) {
           PIPE_REJECT_REMOTE_CLIENTS,
       PIPE_UNLIMITED_INSTANCES, kPipeBufferBytes, kPipeBufferBytes, 0, &sa);
   const DWORD pipe_err = ::GetLastError();
-  ::LocalFree(sd);
   if (initial_pipe == INVALID_HANDLE_VALUE) {
+    ::LocalFree(sd);
     ::OutputDebugStringA(
         pipe_err == ERROR_ACCESS_DENIED
             ? "VaultPass: IPC pipe name already occupied; failing closed.\n"
@@ -86,17 +86,20 @@ bool VaultPassIpcPipeServer::Start(HWND target_hwnd, UINT notify_message) {
   stop_event_ = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
   if (!stop_event_) {
     ::CloseHandle(initial_pipe);
+    ::LocalFree(sd);
     return false;
   }
 
+  notify_pending_.store(false);
   running_.store(true);
   accept_thread_ =
-      std::thread(&VaultPassIpcPipeServer::AcceptLoop, this, initial_pipe);
+      std::thread(&VaultPassIpcPipeServer::AcceptLoop, this, initial_pipe, sd);
   return true;
 }
 
 void VaultPassIpcPipeServer::Stop() {
   if (!running_.exchange(false)) {
+    notify_pending_.store(false);
     if (stop_event_) {
       ::SetEvent(stop_event_);
     }
@@ -116,12 +119,18 @@ void VaultPassIpcPipeServer::Stop() {
     accept_thread_.join();
   }
 
+  std::vector<std::shared_ptr<ClientEntry>> clients_snapshot;
   {
     std::lock_guard<std::mutex> lock(clients_mutex_);
-    for (auto& kv : clients_) {
-      if (kv.second->pipe != INVALID_HANDLE_VALUE) {
-        ::CancelIoEx(kv.second->pipe, nullptr);
-      }
+    clients_snapshot.reserve(clients_.size());
+    for (const auto& kv : clients_) {
+      clients_snapshot.push_back(kv.second);
+    }
+  }
+  for (const auto& client : clients_snapshot) {
+    std::lock_guard<std::mutex> write_lock(client->write_mutex);
+    if (client->pipe != INVALID_HANDLE_VALUE) {
+      ::CancelIoEx(client->pipe, nullptr);
     }
   }
 
@@ -134,6 +143,7 @@ void VaultPassIpcPipeServer::Stop() {
     std::lock_guard<std::mutex> lock(clients_mutex_);
     clients_.clear();
   }
+  notify_pending_.store(false);
 
   if (stop_event_) {
     ::CloseHandle(stop_event_);
@@ -149,13 +159,17 @@ void VaultPassIpcPipeServer::PushEvent(IpcPipeEvent ev) {
     }
     pending_events_.push_back(std::move(ev));
   }
-  if (target_hwnd_ && ::IsWindow(target_hwnd_)) {
-    ::PostMessageW(target_hwnd_, notify_message_, 0, 0);
+  if (!notify_pending_.exchange(true)) {
+    if (!target_hwnd_ || !::IsWindow(target_hwnd_) ||
+        !::PostMessageW(target_hwnd_, notify_message_, 0, 0)) {
+      notify_pending_.store(false);
+    }
   }
 }
 
 std::vector<IpcPipeEvent> VaultPassIpcPipeServer::DrainEvents() {
   std::lock_guard<std::mutex> lock(events_mutex_);
+  notify_pending_.store(false);
   std::vector<IpcPipeEvent> out;
   out.swap(pending_events_);
   return out;
@@ -267,7 +281,9 @@ bool VaultPassIpcPipeServer::SendMessageToClient(int64_t connection_id,
   if (client->pipe == INVALID_HANDLE_VALUE || !client->write_ev) return false;
 
   const uint32_t len = static_cast<uint32_t>(payload.size());
-  std::vector<BYTE> frame(4 + len);
+  const size_t frame_size = 4 + static_cast<size_t>(len);
+  auto& frame = client->write_buf;
+  frame.resize(frame_size);
   frame[0] = static_cast<BYTE>(len & 0xFF);
   frame[1] = static_cast<BYTE>((len >> 8) & 0xFF);
   frame[2] = static_cast<BYTE>((len >> 16) & 0xFF);
@@ -275,8 +291,13 @@ bool VaultPassIpcPipeServer::SendMessageToClient(int64_t connection_id,
   if (len > 0) {
     std::memcpy(frame.data() + 4, payload.data(), len);
   }
-  return WriteExactOverlapped(client->pipe, client->write_ev, stop_event_,
-                              frame.data(), static_cast<DWORD>(frame.size()));
+  const bool ok =
+      WriteExactOverlapped(client->pipe, client->write_ev, stop_event_,
+                           frame.data(), static_cast<DWORD>(frame_size));
+  if (frame.capacity() > kPipeBufferBytes && frame_size <= 4096) {
+    std::vector<BYTE>().swap(frame);
+  }
+  return ok;
 }
 
 void VaultPassIpcPipeServer::ClientReaderLoop(
@@ -348,17 +369,8 @@ void VaultPassIpcPipeServer::ClientReaderLoop(
   }
 }
 
-void VaultPassIpcPipeServer::AcceptLoop(HANDLE initial_pipe) {
-  const std::wstring sddl = L"D:P(A;;GA;;;" + user_sid_ + L")";
-  PSECURITY_DESCRIPTOR sd = nullptr;
-  if (!::ConvertStringSecurityDescriptorToSecurityDescriptorW(
-          sddl.c_str(), SDDL_REVISION_1, &sd, nullptr)) {
-    if (initial_pipe != INVALID_HANDLE_VALUE) {
-      ::CloseHandle(initial_pipe);
-    }
-    return;
-  }
-
+void VaultPassIpcPipeServer::AcceptLoop(HANDLE initial_pipe,
+                                        PSECURITY_DESCRIPTOR sd) {
   SECURITY_ATTRIBUTES sa{};
   sa.nLength = sizeof(SECURITY_ATTRIBUTES);
   sa.lpSecurityDescriptor = sd;

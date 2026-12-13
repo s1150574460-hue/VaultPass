@@ -21,6 +21,29 @@ use windows_sys::Win32::System::Threading::{
 };
 
 const MAX_FRAME_BYTES: usize = 1024 * 1024;
+const RETAIN_FRAME_BUF_BYTES: usize = 64 * 1024;
+
+/// Reads a Native Messaging frame into [buf] starting at offset 4, reserving `[0..4]`
+/// for the little-endian length prefix when forwarding to the desktop pipe.
+fn read_frame_into<R: Read>(reader: &mut R, buf: &mut Vec<u8>) -> io::Result<Option<usize>> {
+    let mut len_buf = [0u8; 4];
+    match reader.read_exact(&mut len_buf) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
+        Err(e) => return Err(e),
+    }
+    let len = u32::from_le_bytes(len_buf) as usize;
+    if len == 0 || len > MAX_FRAME_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Invalid Native Messaging frame length",
+        ));
+    }
+    buf.resize(4 + len, 0);
+    buf[..4].copy_from_slice(&len_buf);
+    reader.read_exact(&mut buf[4..4 + len])?;
+    Ok(Some(len))
+}
 
 pub fn read_frame<R: Read>(reader: &mut R) -> io::Result<Option<Vec<u8>>> {
     let mut len_buf = [0u8; 4];
@@ -51,6 +74,17 @@ pub fn write_frame<W: Write>(writer: &mut W, payload: &[u8]) -> io::Result<()> {
     let len_bytes = (payload.len() as u32).to_le_bytes();
     writer.write_all(&len_bytes)?;
     writer.write_all(payload)?;
+    writer.flush()
+}
+
+fn write_framed_slice<W: Write>(writer: &mut W, framed: &[u8]) -> io::Result<()> {
+    if framed.len() < 4 || framed.len() - 4 > MAX_FRAME_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Native Messaging frame too large",
+        ));
+    }
+    writer.write_all(framed)?;
     writer.flush()
 }
 
@@ -233,7 +267,12 @@ fn pipe_write_exact(handle: HANDLE, ev: HANDLE, src: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-fn pipe_read_frame(handle: HANDLE, ev: HANDLE, stop_ev: HANDLE) -> io::Result<Option<Vec<u8>>> {
+fn pipe_read_frame_into(
+    handle: HANDLE,
+    ev: HANDLE,
+    stop_ev: HANDLE,
+    buf: &mut Vec<u8>,
+) -> io::Result<Option<usize>> {
     let mut len_buf = [0u8; 4];
     if !pipe_read_exact(handle, ev, stop_ev, &mut len_buf)? {
         return Ok(None);
@@ -245,24 +284,19 @@ fn pipe_read_frame(handle: HANDLE, ev: HANDLE, stop_ev: HANDLE) -> io::Result<Op
             "Invalid pipe frame length",
         ));
     }
-    let mut payload = vec![0u8; len];
-    if !pipe_read_exact(handle, ev, stop_ev, &mut payload)? {
+    buf.resize(4 + len, 0);
+    buf[..4].copy_from_slice(&len_buf);
+    if !pipe_read_exact(handle, ev, stop_ev, &mut buf[4..4 + len])? {
         return Ok(None);
     }
-    Ok(Some(payload))
+    Ok(Some(len))
 }
 
-fn pipe_write_frame(handle: HANDLE, ev: HANDLE, payload: &[u8]) -> io::Result<()> {
-    if payload.len() > MAX_FRAME_BYTES {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "Pipe frame too large",
-        ));
+fn shrink_frame_buf_if_large(buf: &mut Vec<u8>) {
+    if buf.capacity() > RETAIN_FRAME_BUF_BYTES {
+        buf.clear();
+        buf.shrink_to(RETAIN_FRAME_BUF_BYTES);
     }
-    let mut frame = Vec::with_capacity(4 + payload.len());
-    frame.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-    frame.extend_from_slice(payload);
-    pipe_write_exact(handle, ev, &frame)
 }
 
 pub fn classify_pipe_connect_error(err: &io::Error) -> (&'static str, String) {
@@ -347,6 +381,17 @@ fn main() {
         emit_error_frame_stdout("EVENT_INIT_ERROR", &format!("CreateEventW failed: {}", err));
         std::process::exit(1);
     }
+    let write_ev = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+    if write_ev.is_null() {
+        let err = io::Error::last_os_error();
+        eprintln!("vaultpass-nmh: writer CreateEventW failed: {}", err);
+        emit_error_frame_stdout(
+            "EVENT_INIT_ERROR",
+            &format!("Writer event initialization failed: {}", err),
+        );
+        std::process::exit(1);
+    }
+
     let stop_ev = Arc::new(SendHandle(raw_stop_ev));
     let stopped = Arc::new(AtomicBool::new(false));
 
@@ -366,14 +411,16 @@ fn main() {
         }
         let mut stdout = io::stdout().lock();
         let mut reader_fault = false;
+        let mut frame_buf = Vec::new();
         loop {
-            match pipe_read_frame(pipe_for_reader.0, read_ev, stop_ev_for_reader.0) {
-                Ok(Some(payload)) => {
-                    if let Err(err) = write_frame(&mut stdout, &payload) {
+            match pipe_read_frame_into(pipe_for_reader.0, read_ev, stop_ev_for_reader.0, &mut frame_buf) {
+                Ok(Some(len)) => {
+                    if let Err(err) = write_framed_slice(&mut stdout, &frame_buf[..4 + len]) {
                         eprintln!("vaultpass-nmh: stdout write_frame failed: {}", err);
                         reader_fault = true;
                         break;
                     }
+                    shrink_frame_buf_if_large(&mut frame_buf);
                 }
                 Ok(None) => break,
                 Err(err) => {
@@ -404,27 +451,18 @@ fn main() {
     });
 
     let mut had_error = false;
-    let write_ev = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
-    if write_ev.is_null() {
-        let err = io::Error::last_os_error();
-        eprintln!("vaultpass-nmh: writer CreateEventW failed: {}", err);
-        emit_error_frame_stdout(
-            "EVENT_INIT_ERROR",
-            &format!("Writer event initialization failed: {}", err),
-        );
-        stopped.store(true, Ordering::Release);
-        unsafe { SetEvent(stop_ev.0) };
-        std::process::exit(1);
-    } else {
+    {
         let mut stdin = io::stdin().lock();
+        let mut frame_buf = Vec::new();
         loop {
-            match read_frame(&mut stdin) {
-                Ok(Some(payload)) => {
-                    if let Err(err) = pipe_write_frame(pipe.0, write_ev, &payload) {
+            match read_frame_into(&mut stdin, &mut frame_buf) {
+                Ok(Some(len)) => {
+                    if let Err(err) = pipe_write_exact(pipe.0, write_ev, &frame_buf[..4 + len]) {
                         eprintln!("vaultpass-nmh: pipe_write_frame failed: {}", err);
                         had_error = true;
                         break;
                     }
+                    shrink_frame_buf_if_large(&mut frame_buf);
                 }
                 Ok(None) => break,
                 Err(err) => {

@@ -11,19 +11,53 @@
 
   let lastAutofillTimestamp = 0;
 
+  const _nativeInputValueSetter = (() => {
+    const desc = Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      'value'
+    );
+    return desc && typeof desc.set === 'function' ? desc.set : null;
+  })();
+
+  const _excludeMetaRegex =
+    /(captcha|verify|vcode|sms[-_]?code|totp|otp|pin[-_]?code|search|query|keyword|搜索|验证码)/;
+  const _accountMetaRegex =
+    /(apple|account[-_]?name|identifier|account|username|login|userid|acct|member|sign[-_]?in|账号|帐号|用户名|登录)/;
+  const _emailMetaRegex = /(email|mail|邮箱)/;
+  const _phoneMetaRegex = /(phone|mobile|tel|手机|电话)/;
+
   function isElementVisible(el) {
     if (!el || el.disabled || el.readOnly) return false;
-    const style = window.getComputedStyle(el);
-    if (style.display === 'none' || style.visibility === 'hidden') {
-      return false;
-    }
+    if ((el.type || '').toLowerCase() === 'hidden') return false;
     const rect = el.getBoundingClientRect();
-    return rect.width > 4 && rect.height > 4;
+    if (rect.width <= 4 || rect.height <= 4) return false;
+    const style = window.getComputedStyle(el);
+    const opacity = parseFloat(style.opacity);
+    return (
+      style.display !== 'none' &&
+      style.visibility !== 'hidden' &&
+      (Number.isNaN(opacity) || opacity > 0)
+    );
   }
 
   function collectInputs(root, results = [], visited = new Set()) {
     if (!root || visited.has(root)) return results;
     visited.add(root);
+
+    if (typeof document.createTreeWalker === 'function') {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+      let node = walker.currentNode;
+      while (node) {
+        if (node.tagName === 'INPUT') {
+          results.push(node);
+        }
+        if (node.shadowRoot) {
+          collectInputs(node.shadowRoot, results, visited);
+        }
+        node = walker.nextNode();
+      }
+      return results;
+    }
 
     const elements = root.querySelectorAll('*');
     for (const el of elements) {
@@ -37,11 +71,19 @@
     return results;
   }
 
+  function isWithinScope(el, scope, root) {
+    if (scope === root) return true;
+    let cur = el;
+    while (cur) {
+      if (cur === scope) return true;
+      cur = cur.parentNode || cur.host || null;
+    }
+    return false;
+  }
+
   function setNativeInputValue(input, value) {
-    const proto = window.HTMLInputElement.prototype;
-    const descriptor = Object.getOwnPropertyDescriptor(proto, 'value');
-    if (descriptor && typeof descriptor.set === 'function') {
-      descriptor.set.call(input, value);
+    if (_nativeInputValueSetter) {
+      _nativeInputValueSetter.call(input, value);
     } else {
       input.value = value;
     }
@@ -97,12 +139,7 @@
     const meta = getFieldMetadata(input);
 
     // Exclude search boxes, captchas, and one-time verification code fields
-    if (
-      ac === 'one-time-code' ||
-      /(captcha|verify|vcode|sms[-_]?code|totp|otp|pin[-_]?code|search|query|keyword|搜索|验证码)/.test(
-        meta
-      )
-    ) {
+    if (ac === 'one-time-code' || _excludeMetaRegex.test(meta)) {
       return null;
     }
 
@@ -117,24 +154,20 @@
     }
 
     // Apple / Google / Chinese combined or account inputs
-    if (
-      /(apple|account[-_]?name|identifier|account|username|login|userid|acct|member|sign[-_]?in|账号|帐号|用户名|登录)/.test(
-        meta
-      )
-    ) {
-      const hasEmail = /(email|mail|邮箱)/.test(meta);
-      const hasPhone = /(phone|mobile|tel|手机|电话)/.test(meta);
+    if (_accountMetaRegex.test(meta)) {
+      const hasEmail = _emailMetaRegex.test(meta);
+      const hasPhone = _phoneMetaRegex.test(meta);
       if (hasPhone && !hasEmail) {
         return { kind: 'phone', score: 88 };
       }
       return { kind: 'generic', score: 85 };
     }
 
-    if (/(email|mail|邮箱)/.test(meta)) {
+    if (_emailMetaRegex.test(meta)) {
       return { kind: 'email', score: 80 };
     }
 
-    if (/(phone|mobile|tel|手机|电话)/.test(meta)) {
+    if (_phoneMetaRegex.test(meta)) {
       return { kind: 'phone', score: 78 };
     }
 
@@ -145,12 +178,40 @@
     return null;
   }
 
-  function findLoginInputs(root = document) {
-    const allInputs = collectInputs(root).filter(isElementVisible);
-    const passwords = allInputs.filter(
-      (el) => (el.type || '').toLowerCase() === 'password'
-    );
-    const passwordInput = passwords[0] || null;
+  function findLoginInputs(root = document, { requirePassword = false } = {}) {
+    const rawInputs = collectInputs(root);
+    if (requirePassword) {
+      let hasAnyPassword = false;
+      for (const el of rawInputs) {
+        if ((el.type || '').toLowerCase() === 'password') {
+          hasAnyPassword = true;
+          break;
+        }
+      }
+      if (!hasAnyPassword) {
+        return {
+          usernameInput: null,
+          accountKind: 'generic',
+          passwordInput: null,
+        };
+      }
+    }
+
+    const allInputs = rawInputs.filter(isElementVisible);
+    let passwordInput = null;
+    for (const el of allInputs) {
+      if ((el.type || '').toLowerCase() === 'password') {
+        passwordInput = el;
+        break;
+      }
+    }
+    if (requirePassword && !passwordInput) {
+      return {
+        usernameInput: null,
+        accountKind: 'generic',
+        passwordInput: null,
+      };
+    }
 
     const searchScope =
       (passwordInput && passwordInput.form) ||
@@ -161,7 +222,7 @@
     const scopeInputs =
       searchScope === root
         ? allInputs
-        : collectInputs(searchScope).filter(isElementVisible);
+        : allInputs.filter((el) => isWithinScope(el, searchScope, root));
 
     function pickBestAccount(candidates) {
       let best = null;
@@ -243,7 +304,10 @@
     if (Date.now() - lastAutofillTimestamp < 5000) {
       return;
     }
-    const { usernameInput, passwordInput } = findLoginInputs(form || document);
+    const { usernameInput, passwordInput } = findLoginInputs(
+      form || document,
+      { requirePassword: true }
+    );
     if (!passwordInput) return;
 
     const password = (passwordInput.value || '').trim();
@@ -272,6 +336,15 @@
   }
 
   globalThis.__vaultPassFillCredentials = fillCredentials;
+  globalThis.__vaultPassProbeLoginInputs = () => {
+    const { usernameInput, passwordInput } = findLoginInputs();
+    return {
+      ok: !!(usernameInput || passwordInput),
+      hasPassword: !!passwordInput,
+      hasAccount: !!usernameInput,
+      url: window.location.href,
+    };
+  };
 
   document.addEventListener(
     'submit',

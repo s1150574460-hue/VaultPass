@@ -331,7 +331,9 @@ body {
   height: 100%;
   width: 100%;
   background: var(--primary);
-  transition: width 0.2s linear, background-color 0.2s ease;
+  transform-origin: left center;
+  will-change: transform;
+  transition: transform 0.2s linear, background-color 0.2s ease;
 }
 
 .cred-totp.is-urgent .cred-totp-code,

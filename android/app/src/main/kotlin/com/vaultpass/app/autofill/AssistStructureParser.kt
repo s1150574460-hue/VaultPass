@@ -71,14 +71,40 @@ object AssistStructureParser {
         return trustedBrowserPackages.contains(pkg.lowercase().trim())
     }
 
+    private fun hasHint(hints: Array<String>?, needle: String): Boolean {
+        if (hints == null) return false
+        for (h in hints) {
+            if (h.contains(needle, ignoreCase = true)) return true
+        }
+        return false
+    }
+
+    private fun hasAnyUsernameHint(hints: Array<String>?): Boolean {
+        if (hints == null) return false
+        for (h in hints) {
+            if (h.contains("username", ignoreCase = true) ||
+                h.contains("email", ignoreCase = true) ||
+                h.contains("phone", ignoreCase = true)
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
     fun parse(structure: AssistStructure): ParsedStructure {
         var usernameId: AutofillId? = null
         var passwordId: AutofillId? = null
+        var hasExplicitUsername = false
         var usernameValue = ""
         var passwordValue = ""
         var webDomain = ""
+        var fallbackWebDomain = ""
         val packageName = structure.activityComponent?.packageName ?: ""
         val trustedBrowser = isTrustedBrowserPackage(packageName)
+
+        fun isDone(): Boolean =
+            passwordId != null && hasExplicitUsername && (!trustedBrowser || webDomain.isNotEmpty())
 
         fun extractNodeText(node: AssistStructure.ViewNode): String {
             val af = node.autofillValue
@@ -88,96 +114,145 @@ object AssistStructureParser {
             return node.text?.toString() ?: ""
         }
 
-        fun walk(node: AssistStructure.ViewNode) {
-            if (trustedBrowser && webDomain.isEmpty() && !node.webDomain.isNullOrEmpty()) {
+        fun walk(
+            node: AssistStructure.ViewNode,
+            inheritedWebDomain: String,
+            inGoneSubtree: Boolean,
+        ) {
+            if (isDone()) return
+            val isGone = inGoneSubtree || node.visibility == View.GONE
+            var nodeDomain = inheritedWebDomain
+            if (trustedBrowser && !node.webDomain.isNullOrEmpty()) {
                 val schemeOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    val scheme = node.webScheme?.lowercase()?.trim() ?: ""
-                    scheme.isEmpty() || scheme == "http" || scheme == "https"
+                    val scheme = node.webScheme?.trim() ?: ""
+                    scheme.isEmpty() ||
+                        scheme.equals("http", ignoreCase = true) ||
+                        scheme.equals("https", ignoreCase = true)
                 } else {
                     true
                 }
                 if (schemeOk) {
-                    webDomain = node.webDomain ?: ""
+                    val candidateDomain = node.webDomain ?: ""
+                    if (candidateDomain.isNotEmpty()) {
+                        nodeDomain = candidateDomain
+                        if (fallbackWebDomain.isEmpty()) {
+                            fallbackWebDomain = candidateDomain
+                        }
+                    }
+                }
+            }
+            if (isGone && (!trustedBrowser || nodeDomain.isNotEmpty())) {
+                return
+            }
+
+            if (!isGone) {
+                val id = node.autofillId
+                if (id != null && node.autofillType != View.AUTOFILL_TYPE_NONE) {
+                    val hints = node.autofillHints
+                    val hintText = node.hint?.toString() ?: ""
+                    val idEntry = node.idEntry ?: ""
+                    var htmlType = ""
+                    var htmlName = ""
+                    val attrs = node.htmlInfo?.attributes
+                    if (attrs != null) {
+                        for (attr in attrs) {
+                            val attrKey = attr.first ?: continue
+                            val attrVal = attr.second ?: ""
+                            if (attrKey.equals("type", ignoreCase = true)) {
+                                htmlType = attrVal
+                            } else if (attrKey.equals("name", ignoreCase = true)) {
+                                htmlName = attrVal
+                            }
+                        }
+                    }
+
+                    val isPasswordInput = isPasswordInputType(node.inputType) ||
+                        htmlType.equals("password", ignoreCase = true) ||
+                        hasHint(hints, "password") ||
+                        hintText.contains("password", ignoreCase = true) ||
+                        hintText.contains("密码") ||
+                        idEntry.contains("password", ignoreCase = true) ||
+                        htmlName.contains("pass", ignoreCase = true)
+
+                    if (isPasswordInput && passwordId == null) {
+                        passwordId = id
+                        passwordValue = extractNodeText(node)
+                        if (nodeDomain.isNotEmpty()) {
+                            webDomain = nodeDomain
+                        }
+                    } else {
+                        val isUsernameInput = hasAnyUsernameHint(hints) ||
+                            htmlType.equals("email", ignoreCase = true) ||
+                            hintText.contains("email", ignoreCase = true) ||
+                            hintText.contains("user", ignoreCase = true) ||
+                            hintText.contains("account", ignoreCase = true) ||
+                            hintText.contains("账号") ||
+                            hintText.contains("用户名") ||
+                            hintText.contains("邮箱") ||
+                            hintText.contains("手机") ||
+                            idEntry.contains("user", ignoreCase = true) ||
+                            idEntry.contains("email", ignoreCase = true) ||
+                            idEntry.contains("account", ignoreCase = true) ||
+                            idEntry.contains("login", ignoreCase = true)
+
+                        if (isUsernameInput && (!hasExplicitUsername || usernameId == null)) {
+                            usernameId = id
+                            usernameValue = extractNodeText(node)
+                            hasExplicitUsername = true
+                            if (nodeDomain.isNotEmpty() && webDomain.isEmpty()) {
+                                webDomain = nodeDomain
+                            }
+                        } else if (node.className?.contains("EditText") == true &&
+                            usernameId == null &&
+                            passwordId == null
+                        ) {
+                            usernameId = id
+                            usernameValue = extractNodeText(node)
+                            if (nodeDomain.isNotEmpty() && webDomain.isEmpty()) {
+                                webDomain = nodeDomain
+                            }
+                        }
+                    }
                 }
             }
 
-            val id = node.autofillId
-            if (id != null && node.autofillType != View.AUTOFILL_TYPE_NONE) {
-                val hints = node.autofillHints?.map { it.lowercase() } ?: emptyList()
-                val hintText = (node.hint ?: "").lowercase()
-                val idEntry = (node.idEntry ?: "").lowercase()
-                val htmlAttrs = node.htmlInfo?.attributes
-                    ?.associate { it.first.lowercase() to it.second.lowercase() }
-                    ?: emptyMap()
-                val htmlType = htmlAttrs["type"] ?: ""
-                val htmlName = htmlAttrs["name"] ?: ""
-
-                val isPasswordInput = isPasswordInputType(node.inputType) ||
-                    htmlType == "password" ||
-                    hints.any { it.contains("password") } ||
-                    hintText.contains("password") ||
-                    hintText.contains("密码") ||
-                    idEntry.contains("password") ||
-                    htmlName.contains("pass")
-
-                val isUsernameInput = hints.any {
-                    it.contains("username") || it.contains("email") || it.contains("phone")
-                } ||
-                    htmlType == "email" ||
-                    hintText.contains("email") ||
-                    hintText.contains("user") ||
-                    hintText.contains("account") ||
-                    hintText.contains("账号") ||
-                    hintText.contains("用户名") ||
-                    hintText.contains("邮箱") ||
-                    hintText.contains("手机") ||
-                    idEntry.contains("user") ||
-                    idEntry.contains("email") ||
-                    idEntry.contains("account") ||
-                    idEntry.contains("login")
-
-                if (isPasswordInput && passwordId == null) {
-                    passwordId = id
-                    passwordValue = extractNodeText(node)
-                } else if (isUsernameInput && usernameId == null) {
-                    usernameId = id
-                    usernameValue = extractNodeText(node)
-                } else if (node.className?.contains("EditText") == true &&
-                    usernameId == null &&
-                    passwordId == null
-                ) {
-                    usernameId = id
-                    usernameValue = extractNodeText(node)
-                }
-            }
-
+            if (isDone()) return
             for (i in 0 until node.childCount) {
-                walk(node.getChildAt(i))
+                walk(node.getChildAt(i), nodeDomain, isGone)
+                if (isDone()) return
             }
         }
 
         for (i in 0 until structure.windowNodeCount) {
             val root = structure.getWindowNodeAt(i).rootViewNode
             if (root != null) {
-                walk(root)
+                walk(root, "", false)
             }
         }
+
+        val resolvedWebDomain = if (webDomain.isNotEmpty()) webDomain else fallbackWebDomain
 
         return ParsedStructure(
             usernameId = usernameId,
             passwordId = passwordId,
             usernameValue = usernameValue,
             passwordValue = passwordValue,
-            webDomain = webDomain,
+            webDomain = resolvedWebDomain,
             packageName = packageName,
         )
     }
 
     private fun isPasswordInputType(inputType: Int): Boolean {
+        val inputClass = inputType and InputType.TYPE_MASK_CLASS
         val variation = inputType and InputType.TYPE_MASK_VARIATION
-        return variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
-            variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
-            variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
-            variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        return when (inputClass) {
+            InputType.TYPE_CLASS_TEXT ->
+                variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                    variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
+                    variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            InputType.TYPE_CLASS_NUMBER ->
+                variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            else -> false
+        }
     }
 }

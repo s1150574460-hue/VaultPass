@@ -39,6 +39,27 @@ class PasswordAuditService {
   static final RegExp _leadingNoiseRe =
       RegExp(r'^[\d!@#\$%^&*()\-_=+\[\]{};:,.<>?/\\]+');
   static final RegExp _mmYyRe = RegExp(r'^(\d{1,2})[/\-](\d{2,4})$');
+  // Keyed on immutable VaultItem identity so cached reports auto-GC on lockAll().
+  static final Expando<PasswordStrengthReport> _itemStrengthCache =
+      Expando<PasswordStrengthReport>('auditStrength');
+
+  static int _charMask64(String s) {
+    var mask = 0;
+    for (var i = 0; i < s.length; i++) {
+      mask |= 1 << (s.codeUnitAt(i) & 63);
+    }
+    return mask;
+  }
+
+  static int _popcount64(int x) {
+    var v = x;
+    var c = 0;
+    while (v != 0) {
+      v &= v - 1;
+      c++;
+    }
+    return c;
+  }
 
   static PasswordAuditReport analyze(
     List<VaultItem> items, {
@@ -62,11 +83,15 @@ class PasswordAuditService {
       final pwd = item.primaryPassword;
       if (pwd != null && pwd.isNotEmpty) {
         checkedCount++;
-        final userInputs = _extractUserInputs(item);
-        final strength = PasswordGenerator.evaluateStrength(
-          pwd,
-          userInputs: userInputs,
-        );
+        var strength = _itemStrengthCache[item];
+        if (strength == null) {
+          final userInputs = _extractUserInputs(item);
+          strength = PasswordGenerator.evaluateStrength(
+            pwd,
+            userInputs: userInputs,
+          );
+          _itemStrengthCache[item] = strength;
+        }
         passwordEntries.add((
           item: item,
           pwd: pwd,
@@ -135,21 +160,30 @@ class PasswordAuditService {
 
     final bufA = Int32List(130);
     final bufB = Int32List(130);
+    final maskByPwd = <String, int>{
+      for (final list in byLength.values)
+        for (final pwd in list) pwd: _charMask64(pwd),
+    };
     final sortedLengths = byLength.keys.toList()..sort();
     for (final len in sortedLengths) {
       final listA = byLength[len]!;
       for (var i = 0; i < listA.length; i++) {
         final pwdA = listA[i];
+        final maskA = maskByPwd[pwdA]!;
+        var aNowMarked = markedPasswords.contains(pwdA);
 
         for (var j = i + 1; j < listA.length; j++) {
           final pwdB = listA[j];
-          if (markedPasswords.contains(pwdA) &&
-              markedPasswords.contains(pwdB)) {
+          if (aNowMarked && markedPasswords.contains(pwdB)) {
+            continue;
+          }
+          if (_popcount64(maskA ^ maskByPwd[pwdB]!) > 4) {
             continue;
           }
           if (_levenshteinWithin(pwdA, pwdB, 2, bufA, bufB)) {
             markedPasswords.add(pwdA);
             markedPasswords.add(pwdB);
+            aNowMarked = true;
             for (final item in byPassword[pwdA]!) {
               similarIds.add(item.id);
             }
@@ -162,12 +196,13 @@ class PasswordAuditService {
         for (var delta = 1; delta <= 2; delta++) {
           final listB = byLength[len + delta];
           if (listB == null) continue;
-          final aNowMarked = markedPasswords.contains(pwdA);
           for (final pwdB in listB) {
             if (aNowMarked && markedPasswords.contains(pwdB)) continue;
+            if (_popcount64(maskA ^ maskByPwd[pwdB]!) > 4) continue;
             if (_levenshteinWithin(pwdA, pwdB, 2, bufA, bufB)) {
               markedPasswords.add(pwdA);
               markedPasswords.add(pwdB);
+              aNowMarked = true;
               for (final item in byPassword[pwdA]!) {
                 similarIds.add(item.id);
               }

@@ -238,25 +238,43 @@ class BrowserIpcServer {
       return;
     }
 
-    final type = msg['type'] as String? ?? '';
+    final String type;
+    try {
+      type = msg['type'] as String? ?? '';
+    } on TypeError {
+      await _sendJson(connectionId, {
+        'type': 'error',
+        'code': 'BAD_JSON',
+        'message': 'IPC 消息字段类型无效',
+      });
+      return;
+    }
     final session = _sessions.putIfAbsent(
       connectionId,
       () => _IpcSessionState(connectionId: connectionId),
     );
 
-    switch (type) {
-      case 'hello':
-        await _handleHello(session, msg);
-      case 'pair_confirm':
-        await _handlePairConfirm(session, msg);
-      case 'enc':
-        await _handleEncryptedRpc(session, msg);
-      default:
-        await _sendJson(connectionId, {
-          'type': 'error',
-          'code': 'UNKNOWN_TYPE',
-          'message': '未知 IPC 消息类型',
-        });
+    try {
+      switch (type) {
+        case 'hello':
+          await _handleHello(session, msg);
+        case 'pair_confirm':
+          await _handlePairConfirm(session, msg);
+        case 'enc':
+          await _handleEncryptedRpc(session, msg);
+        default:
+          await _sendJson(connectionId, {
+            'type': 'error',
+            'code': 'UNKNOWN_TYPE',
+            'message': '未知 IPC 消息类型',
+          });
+      }
+    } on TypeError {
+      await _sendJson(connectionId, {
+        'type': 'error',
+        'code': 'BAD_JSON',
+        'message': 'IPC 消息字段类型无效',
+      });
     }
   }
 
@@ -638,12 +656,34 @@ class BrowserIpcServer {
       VaultCrypto.zeroize(plainBytes);
     }
 
-    final reqId = rpc['id']?.toString() ?? '';
-    final cmd = rpc['cmd'] as String? ?? '';
-    final params = rpc['params'] as Map<String, dynamic>? ?? const {};
+    final String reqId;
+    final String cmd;
+    final Map<String, dynamic> params;
+    try {
+      reqId = rpc['id']?.toString() ?? '';
+      cmd = rpc['cmd'] as String? ?? '';
+      params = rpc['params'] as Map<String, dynamic>? ?? const {};
+    } on TypeError {
+      await _sendEncrypted(session, {
+        'id': '',
+        'ok': false,
+        'code': 'BAD_RPC',
+        'error': 'RPC 参数类型无效',
+      });
+      return;
+    }
 
-    final reply = await _dispatchRpcCommand(reqId, cmd, params);
-    await _sendEncrypted(session, reply);
+    try {
+      final reply = await _dispatchRpcCommand(reqId, cmd, params);
+      await _sendEncrypted(session, reply);
+    } on TypeError {
+      await _sendEncrypted(session, {
+        'id': reqId,
+        'ok': false,
+        'code': 'BAD_RPC',
+        'error': 'RPC 参数类型无效',
+      });
+    }
   }
 
   Future<Map<String, dynamic>> _dispatchRpcCommand(
@@ -676,19 +716,19 @@ class BrowserIpcServer {
         final nowUtc = _now().toUtc();
         final serializedItems = <Map<String, dynamic>>[];
         for (final it in matches) {
-          final totpCfg = _parseItemTotp(it);
-          final liveTotp = totpCfg != null
-              ? await _computeLiveTotp(totpCfg, nowUtc)
+          final summary = _extractItemCredentialSummary(it);
+          final liveTotp = summary.totpCfg != null
+              ? await _computeLiveTotp(summary.totpCfg!, nowUtc)
               : null;
           serializedItems.add({
             'id': it.id,
             'title': it.title,
-            'username': it.preferredAutofillAccount ?? '',
-            'email': it.primaryEmail ?? '',
-            'phone': it.primaryPhone ?? '',
-            'accountName': it.primaryUsername ?? '',
-            'url': it.primaryUrl ?? '',
-            'hasPassword': it.primaryPassword?.isNotEmpty ?? false,
+            'username': summary.preferredAccount,
+            'email': summary.email,
+            'phone': summary.phone,
+            'accountName': summary.accountName,
+            'url': summary.url,
+            'hasPassword': summary.hasPassword,
             'hasTotp': liveTotp != null,
             if (liveTotp != null) ...{
               'totp': liveTotp.code,
@@ -852,11 +892,106 @@ class BrowserIpcServer {
     return sendRaw(connectionId, jsonEncode(map));
   }
 
+  static final RegExp _extractHostsSplitPattern =
+      RegExp(r'[\s,;，；\n\r]+');
+  static final RegExp _hostCutPattern = RegExp(r'[/?#\\\s]');
+  static final RegExp _digitsOnlyPattern = RegExp(r'^\d+$');
+  static final RegExp _validDomainHostPattern = RegExp(r'^[a-z0-9.-]+$');
+  static final Expando<List<String>> _itemHostsCache =
+      Expando<List<String>>('ipcItemHosts');
+
+  static List<String> _itemHosts(VaultItem item) {
+    final cached = _itemHostsCache[item];
+    if (cached != null) return cached;
+    final hosts = <String>[];
+    final seen = <String>{};
+    for (final f in item.fields) {
+      if (f.type != FieldType.url || f.value.trim().isEmpty) continue;
+      for (final h in extractHosts(f.value)) {
+        if (seen.add(h)) {
+          hosts.add(h);
+        }
+      }
+    }
+    final frozen = List<String>.unmodifiable(hosts);
+    _itemHostsCache[item] = frozen;
+    return frozen;
+  }
+
+  static ({
+    String preferredAccount,
+    String email,
+    String phone,
+    String accountName,
+    String url,
+    bool hasPassword,
+    TotpConfig? totpCfg,
+  }) _extractItemCredentialSummary(VaultItem item) {
+    String? email;
+    String? phone;
+    String? username;
+    String? labelMatchedUsername;
+    String? url;
+    String? password;
+    String? explicitTotp;
+    String? fallbackOtpAuth;
+    for (final f in item.fields) {
+      final v = f.value.trim();
+      if (v.isEmpty) continue;
+      switch (f.type) {
+        case FieldType.email:
+          email ??= v;
+        case FieldType.phone:
+          phone ??= v;
+        case FieldType.text:
+          if (!f.isSensitive) {
+            if (f.id == 'username' || f.id == 'account') {
+              username ??= v;
+            } else {
+              final label = f.label.toLowerCase();
+              if (label.contains('用户名') ||
+                  label.contains('账号') ||
+                  label.contains('user')) {
+                labelMatchedUsername ??= v;
+              }
+            }
+          }
+        case FieldType.url:
+          url ??= v;
+        case FieldType.password:
+          password ??= v;
+        case FieldType.totp:
+          explicitTotp ??= v;
+        default:
+          break;
+      }
+      if (fallbackOtpAuth == null &&
+          v.toLowerCase().startsWith('otpauth://totp/')) {
+        fallbackOtpAuth = v;
+      }
+    }
+    final accountName = username ?? labelMatchedUsername ?? '';
+    final preferredAccount =
+        email ?? phone ?? (username ?? labelMatchedUsername ?? '');
+    final totpRaw = explicitTotp ?? fallbackOtpAuth;
+    final totpCfg =
+        (totpRaw != null && totpRaw.isNotEmpty) ? TotpConfig.parse(totpRaw) : null;
+    return (
+      preferredAccount: preferredAccount,
+      email: email ?? '',
+      phone: phone ?? '',
+      accountName: accountName,
+      url: url ?? '',
+      hasPassword: password != null && password.isNotEmpty,
+      totpCfg: totpCfg,
+    );
+  }
+
   static List<String> extractHosts(String rawInput) {
     final trimmed = rawInput.trim();
     if (trimmed.isEmpty) return const [];
     final tokens = trimmed
-        .split(RegExp(r'[\s,;，；\n\r]+'))
+        .split(_extractHostsSplitPattern)
         .where((t) => t.isNotEmpty)
         .toList();
     final hosts = <String>{};
@@ -914,7 +1049,7 @@ class BrowserIpcServer {
     }
 
     var rest = schemeIdx >= 0 ? clean.substring(schemeIdx + 3) : clean;
-    final cutMatch = RegExp(r'[/?#\s]').firstMatch(rest);
+    final cutMatch = _hostCutPattern.firstMatch(rest);
     if (cutMatch != null) {
       rest = rest.substring(0, cutMatch.start);
     }
@@ -931,7 +1066,7 @@ class BrowserIpcServer {
       final colonIdx = rest.lastIndexOf(':');
       if (colonIdx > 0 && rest.indexOf(':') == colonIdx) {
         final maybePort = rest.substring(colonIdx + 1);
-        if (RegExp(r'^\d+$').hasMatch(maybePort)) {
+        if (_digitsOnlyPattern.hasMatch(maybePort)) {
           rest = rest.substring(0, colonIdx);
         }
       }
@@ -946,7 +1081,7 @@ class BrowserIpcServer {
     if (InternetAddress.tryParse(host) != null) return true;
     if (host == 'localhost') return true;
     return host.contains('.') &&
-        RegExp(r'^[a-z0-9.-]+$').hasMatch(host) &&
+        _validDomainHostPattern.hasMatch(host) &&
         !host.startsWith('-') &&
         !host.endsWith('-');
   }
@@ -1074,15 +1209,44 @@ class BrowserIpcServer {
     return lastTwo;
   }
 
+  static bool _domainsMatchParsedTab({
+    required String cleanTab,
+    required bool tabIsIp,
+    required String? tabBase,
+    required int? tabGroup,
+    required String itemHost,
+  }) {
+    final cleanItem = _normalizeHost(itemHost);
+    if (cleanItem.isEmpty) return false;
+    if (cleanTab == cleanItem) return true;
+    if (tabIsIp || InternetAddress.tryParse(cleanItem) != null) {
+      return false;
+    }
+    if (tabBase == null) return false;
+    final itemBase = _registrableBase(cleanItem);
+    if (itemBase == null) return false;
+    if (tabBase == itemBase) return true;
+    if (tabGroup == null) return false;
+    return _domainGroupIndex[itemBase] == tabGroup;
+  }
+
   static bool itemMatchesUrl(VaultItem item, String rawUrl) {
     final tabHost = extractHost(rawUrl);
     if (tabHost == null) return false;
-    for (final f in item.fields) {
-      if (f.type != FieldType.url || f.value.trim().isEmpty) continue;
-      for (final itemHost in extractHosts(f.value)) {
-        if (domainsMatch(tabHost, itemHost)) {
-          return true;
-        }
+    final cleanTab = _normalizeHost(tabHost);
+    if (cleanTab.isEmpty) return false;
+    final tabIsIp = InternetAddress.tryParse(cleanTab) != null;
+    final tabBase = tabIsIp ? null : _registrableBase(cleanTab);
+    final tabGroup = tabBase == null ? null : _domainGroupIndex[tabBase];
+    for (final itemHost in _itemHosts(item)) {
+      if (_domainsMatchParsedTab(
+        cleanTab: cleanTab,
+        tabIsIp: tabIsIp,
+        tabBase: tabBase,
+        tabGroup: tabGroup,
+        itemHost: itemHost,
+      )) {
+        return true;
       }
     }
     return false;
@@ -1117,16 +1281,39 @@ class BrowserIpcServer {
     List<VaultItem> items,
     String rawUrl,
   ) {
-    return items
-        .where(
-          (it) =>
-              !it.isDeleted &&
-              !it.isArchived &&
-              ((it.primaryPassword?.isNotEmpty ?? false) ||
-                  _parseItemTotp(it) != null) &&
-              itemMatchesUrl(it, rawUrl),
-        )
-        .toList();
+    final tabHost = extractHost(rawUrl);
+    if (tabHost == null) return const [];
+    final cleanTab = _normalizeHost(tabHost);
+    if (cleanTab.isEmpty) return const [];
+    final tabIsIp = InternetAddress.tryParse(cleanTab) != null;
+    final tabBase = tabIsIp ? null : _registrableBase(cleanTab);
+    final tabGroup = tabBase == null ? null : _domainGroupIndex[tabBase];
+
+    final matched = <VaultItem>[];
+    for (final it in items) {
+      if (it.isDeleted || it.isArchived) continue;
+      final hosts = _itemHosts(it);
+      if (hosts.isEmpty) continue;
+      var domainHit = false;
+      for (final itemHost in hosts) {
+        if (_domainsMatchParsedTab(
+          cleanTab: cleanTab,
+          tabIsIp: tabIsIp,
+          tabBase: tabBase,
+          tabGroup: tabGroup,
+          itemHost: itemHost,
+        )) {
+          domainHit = true;
+          break;
+        }
+      }
+      if (!domainHit) continue;
+      if ((it.primaryPassword?.isNotEmpty ?? false) ||
+          _parseItemTotp(it) != null) {
+        matched.add(it);
+      }
+    }
+    return matched;
   }
 
   static String _generate6DigitCode() {

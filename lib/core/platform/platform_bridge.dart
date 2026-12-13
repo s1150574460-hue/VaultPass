@@ -723,10 +723,12 @@ class PlatformBridge {
   }
 
   static void setPendingAutofillListener(
-    void Function(PendingAutofillRequest? request) onChanged,
+    void Function(PendingAutofillRequest? request)? onChanged,
   ) {
     _autofillRequestCb = onChanged;
-    _ensureNativeHandler();
+    if (onChanged != null) {
+      _ensureNativeHandler();
+    }
   }
 
   static Future<PendingAutofillSave?> getPendingAutofillSave() async {
@@ -757,10 +759,12 @@ class PlatformBridge {
   }
 
   static void setPendingAutofillSaveListener(
-    void Function(PendingAutofillSave? save) onChanged,
+    void Function(PendingAutofillSave? save)? onChanged,
   ) {
     _autofillSaveCb = onChanged;
-    _ensureNativeHandler();
+    if (onChanged != null) {
+      _ensureNativeHandler();
+    }
   }
 
   static Future<void> completeAutofillSelection({

@@ -30,6 +30,7 @@ object InlineSuggestionHelper {
         subtitle: String,
         attributionIntent: PendingIntent,
         pinned: Boolean = false,
+        startIcon: Icon? = null,
     ): InlinePresentation? {
         if (index < 0) return null
         val inlineRequest = request.inlineSuggestionsRequest ?: return null
@@ -44,7 +45,7 @@ object InlineSuggestionHelper {
             if (!supportedVersions.contains(UiVersions.INLINE_UI_VERSION_1)) {
                 return null
             }
-            val icon = Icon.createWithResource(context, R.mipmap.ic_launcher)
+            val icon = startIcon ?: Icon.createWithResource(context, R.mipmap.ic_launcher)
             val contentBuilder = InlineSuggestionUi.newContentBuilder(attributionIntent)
                 .setTitle(title)
                 .setStartIcon(icon)

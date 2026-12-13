@@ -8,9 +8,11 @@ import 'app_localizations.dart';
 export 'app_language.dart';
 export 'app_localizations.dart';
 
+final AppLocalizations _fallbackL10n =
+    lookupAppLocalizations(const Locale('zh'));
+
 extension AppLocalizationsX on BuildContext {
-  AppLocalizations get l10n =>
-      AppLocalizations.of(this) ?? lookupAppLocalizations(const Locale('zh'));
+  AppLocalizations get l10n => AppLocalizations.of(this) ?? _fallbackL10n;
 }
 
 extension ItemCategoryL10n on ItemCategory {

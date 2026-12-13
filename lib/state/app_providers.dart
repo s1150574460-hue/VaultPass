@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -452,22 +453,90 @@ class _VaultSessionDerivedCache {
     this.allUnlockedItems,
     this.itemsById,
     this.activeItems,
+    this.allActiveItems,
     this.sidebarStats,
     this.allTags,
     this.auditReport,
+    this.sortedUnlockedItems,
+    this.sortedOrder,
     this.filteredItems,
   });
 
   List<VaultItem>? allUnlockedItems;
   Map<String, VaultItem>? itemsById;
   List<VaultItem>? activeItems;
+  List<VaultItem>? allActiveItems;
   _SidebarStats? sidebarStats;
   List<String>? allTags;
   PasswordAuditReport? auditReport;
+  List<VaultItem>? sortedUnlockedItems;
+  ItemSortOrder? sortedOrder;
   List<VaultItem>? filteredItems;
 }
 
 class VaultSessionState {
+  static final RegExp _searchWhitespaceRegex = RegExp(r'\s+');
+  static final Expando<ChineseSortKey> _chineseSortKeyCache =
+      Expando<ChineseSortKey>('chineseSortKey');
+  static final Expando<String> _searchHaystackCache =
+      Expando<String>('searchHaystack');
+  static final Expando<({String raw, TotpConfig? config})> _totpParseCache =
+      Expando<({String raw, TotpConfig? config})>('totpParse');
+
+  static ChineseSortKey _chineseKeyFor(VaultItem item) {
+    return _chineseSortKeyCache[item] ??=
+        ChineseSort.keyFor(item.title, item.derivedSubtitle);
+  }
+
+  static String _searchHaystackFor(VaultItem item) {
+    final cached = _searchHaystackCache[item];
+    if (cached != null) return cached;
+    final sb = StringBuffer()
+      ..write(item.title.toLowerCase())
+      ..write('\n')
+      ..write(item.subtitle.toLowerCase());
+    for (final t in item.tags) {
+      sb
+        ..write('\n')
+        ..write(t.toLowerCase());
+    }
+    for (final f in item.fields) {
+      if (f.isSensitive || f.value.isEmpty) continue;
+      sb
+        ..write('\n')
+        ..write(f.value.toLowerCase());
+    }
+    final built = sb.toString();
+    _searchHaystackCache[item] = built;
+    return built;
+  }
+
+  static TotpConfig? _parsedTotpFor(VaultItem item) {
+    final raw = item.primaryTotp;
+    if (raw == null || raw.trim().isEmpty) return null;
+    final cached = _totpParseCache[item];
+    if (cached != null && cached.raw == raw) {
+      return cached.config;
+    }
+    final parsed = TotpConfig.parse(raw);
+    _totpParseCache[item] = (raw: raw, config: parsed);
+    return parsed;
+  }
+
+  static bool _sameVaultItems(
+    Map<String, UnlockedVault> a,
+    Map<String, UnlockedVault> b,
+  ) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (final entry in a.entries) {
+      final other = b[entry.key];
+      if (other == null || !identical(entry.value.data.items, other.data.items)) {
+        return false;
+      }
+    }
+    return true;
+  }
   const VaultSessionState({
     this.phase = VaultScreenPhase.loading,
     this.vaults = const [],
@@ -706,6 +775,20 @@ class VaultSessionState {
     return list;
   }
 
+  List<VaultItem> get allActiveItemsAcrossVaults {
+    if (selectedVaultId == null) return activeItems;
+    final cache = _derived;
+    final cached = cache.allActiveItems;
+    if (cached != null) return cached;
+    final list = List<VaultItem>.unmodifiable(
+      unlockedVaults.values
+          .expand((v) => v.data.items)
+          .where((i) => !i.isDeleted && !i.isArchived),
+    );
+    cache.allActiveItems = list;
+    return list;
+  }
+
   _SidebarStats get _sidebarStats {
     final cache = _derived;
     final cached = cache.sidebarStats;
@@ -734,10 +817,7 @@ class VaultSessionState {
       if (item.hasPasskey) passkeys.add(item);
       if (item.hasAttachments) attachments.add(item);
       if (breachCountsByItemId.containsKey(item.id)) breached.add(item);
-      final rawTotp = item.primaryTotp;
-      if (rawTotp != null &&
-          rawTotp.trim().isNotEmpty &&
-          TotpConfig.parse(rawTotp) != null) {
+      if (_parsedTotpFor(item) != null) {
         totps.add(item);
       }
     }
@@ -748,6 +828,7 @@ class VaultSessionState {
       trashCount: trash,
       passkeyItems: List<VaultItem>.unmodifiable(passkeys),
       totpItems: List<VaultItem>.unmodifiable(totps),
+      totpItemIds: Set<String>.unmodifiable(totps.map((e) => e.id)),
       attachmentItems: List<VaultItem>.unmodifiable(attachments),
       archivedItems: List<VaultItem>.unmodifiable(archived),
       breachedItems: List<VaultItem>.unmodifiable(breached),
@@ -759,6 +840,8 @@ class VaultSessionState {
   List<VaultItem> get breachedItems => _sidebarStats.breachedItems;
 
   List<VaultItem> get totpItems => _sidebarStats.totpItems;
+
+  Set<String> get totpItemIds => _sidebarStats.totpItemIds;
 
   List<VaultItem> get passkeyItems => _sidebarStats.passkeyItems;
 
@@ -775,71 +858,13 @@ class VaultSessionState {
 
   int get trashCount => _sidebarStats.trashCount;
 
-  List<VaultItem> get filteredItems {
+  List<VaultItem> get _sortedUnlockedItems {
     final cache = _derived;
-    final cached = cache.filteredItems;
-    if (cached != null) return cached;
-    final query = searchQuery.trim().toLowerCase();
-    Set<String>? auditIds;
-    if (filter.kind == BrowseFilterKind.audit) {
-      final report = auditReport;
-      final list = switch (filter.auditType) {
-        AuditFilterType.strong => report.strongItems,
-        AuditFilterType.breached => breachedItems,
-        AuditFilterType.weak => report.weakItems,
-        AuditFilterType.similar => report.similarItems,
-        AuditFilterType.old => report.oldItems,
-        AuditFilterType.missing2fa => report.missing2faItems,
-        AuditFilterType.expiring => report.expiringCards,
-        null => const <VaultItem>[],
-      };
-      auditIds = list.map((e) => e.id).toSet();
-    } else if (filter.kind == BrowseFilterKind.totp) {
-      auditIds = totpItems.map((e) => e.id).toSet();
+    final cached = cache.sortedUnlockedItems;
+    if (cached != null && cache.sortedOrder == sortOrder) {
+      return cached;
     }
-
-    final items = allUnlockedItems.where((item) {
-      if (filter.kind == BrowseFilterKind.trash) {
-        if (!item.isDeleted) return false;
-      } else if (filter.kind == BrowseFilterKind.archived) {
-        if (item.isDeleted || !item.isArchived) return false;
-      } else {
-        if (item.isDeleted || item.isArchived) return false;
-        switch (filter.kind) {
-          case BrowseFilterKind.all:
-            break;
-          case BrowseFilterKind.favorites:
-            if (!item.isFavorite) return false;
-          case BrowseFilterKind.category:
-            if (item.category != filter.category) return false;
-          case BrowseFilterKind.tag:
-            if (!item.tags.contains(filter.tag)) return false;
-          case BrowseFilterKind.audit:
-          case BrowseFilterKind.totp:
-            if (auditIds == null || !auditIds.contains(item.id)) return false;
-          case BrowseFilterKind.passkey:
-            if (!item.hasPasskey) return false;
-          case BrowseFilterKind.attachments:
-            if (!item.hasAttachments) return false;
-          case BrowseFilterKind.archived:
-          case BrowseFilterKind.trash:
-            break;
-        }
-      }
-
-      if (query.isEmpty) return true;
-      final ftsIds = ftsMatchedItemIds;
-      if (ftsIds != null) {
-        return ftsIds.contains(item.id);
-      }
-      if (item.title.toLowerCase().contains(query)) return true;
-      if (item.subtitle.toLowerCase().contains(query)) return true;
-      if (item.tags.any((t) => t.toLowerCase().contains(query))) return true;
-      return item.fields.any(
-        (f) => !f.isSensitive && f.value.toLowerCase().contains(query),
-      );
-    }).toList();
-
+    final items = List<VaultItem>.from(allUnlockedItems);
     switch (sortOrder) {
       case ItemSortOrder.title:
         final keyed = items
@@ -863,7 +888,7 @@ class VaultSessionState {
             .map(
               (item) => (
                 item: item,
-                key: ChineseSort.keyFor(item.title, item.derivedSubtitle),
+                key: _chineseKeyFor(item),
               ),
             )
             .toList(growable: false);
@@ -885,6 +910,88 @@ class VaultSessionState {
       case ItemSortOrder.createdAt:
         items.sort((a, b) => b.createdAt.compareTo(a.createdAt));
     }
+    final frozen = List<VaultItem>.unmodifiable(items);
+    cache.sortedUnlockedItems = frozen;
+    cache.sortedOrder = sortOrder;
+    return frozen;
+  }
+
+  List<VaultItem> get filteredItems {
+    final cache = _derived;
+    final cached = cache.filteredItems;
+    if (cached != null) return cached;
+    final query = searchQuery.trim().toLowerCase();
+    final tokens = query.isEmpty
+        ? const <String>[]
+        : query.split(_searchWhitespaceRegex);
+    final ftsIds = ftsMatchedItemIds;
+    Set<String>? auditIds;
+    if (filter.kind == BrowseFilterKind.audit) {
+      final report = auditReport;
+      final list = switch (filter.auditType) {
+        AuditFilterType.strong => report.strongItems,
+        AuditFilterType.breached => breachedItems,
+        AuditFilterType.weak => report.weakItems,
+        AuditFilterType.similar => report.similarItems,
+        AuditFilterType.old => report.oldItems,
+        AuditFilterType.missing2fa => report.missing2faItems,
+        AuditFilterType.expiring => report.expiringCards,
+        null => const <VaultItem>[],
+      };
+      auditIds = list.map((e) => e.id).toSet();
+    } else if (filter.kind == BrowseFilterKind.totp) {
+      auditIds = totpItemIds;
+    }
+
+    final sortedBase = _sortedUnlockedItems;
+    final items = <VaultItem>[];
+    for (final item in sortedBase) {
+      if (filter.kind == BrowseFilterKind.trash) {
+        if (!item.isDeleted) continue;
+      } else if (filter.kind == BrowseFilterKind.archived) {
+        if (item.isDeleted || !item.isArchived) continue;
+      } else {
+        if (item.isDeleted || item.isArchived) continue;
+        switch (filter.kind) {
+          case BrowseFilterKind.all:
+            break;
+          case BrowseFilterKind.favorites:
+            if (!item.isFavorite) continue;
+          case BrowseFilterKind.category:
+            if (item.category != filter.category) continue;
+          case BrowseFilterKind.tag:
+            if (!item.tags.contains(filter.tag)) continue;
+          case BrowseFilterKind.audit:
+          case BrowseFilterKind.totp:
+            if (auditIds == null || !auditIds.contains(item.id)) continue;
+          case BrowseFilterKind.passkey:
+            if (!item.hasPasskey) continue;
+          case BrowseFilterKind.attachments:
+            if (!item.hasAttachments) continue;
+          case BrowseFilterKind.archived:
+          case BrowseFilterKind.trash:
+            break;
+        }
+      }
+
+      if (tokens.isNotEmpty) {
+        if (ftsIds != null) {
+          if (!ftsIds.contains(item.id)) continue;
+        } else {
+          final haystack = _searchHaystackFor(item);
+          var allMatched = true;
+          for (final tok in tokens) {
+            if (!haystack.contains(tok)) {
+              allMatched = false;
+              break;
+            }
+          }
+          if (!allMatched) continue;
+        }
+      }
+      items.add(item);
+    }
+
     final frozen = List<VaultItem>.unmodifiable(items);
     cache.filteredItems = frozen;
     return frozen;
@@ -965,16 +1072,17 @@ class VaultSessionState {
     final nextBreachCounts = breachCountsByItemId ?? this.breachCountsByItemId;
 
     final sameVaultScope =
-        identical(nextUnlockedVaults, this.unlockedVaults) &&
-            nextSelectedVaultId == this.selectedVaultId;
+        nextSelectedVaultId == this.selectedVaultId &&
+            _sameVaultItems(nextUnlockedVaults, this.unlockedVaults);
     final sameBreach =
         identical(nextBreachCounts, this.breachCountsByItemId);
+    final sameSort = nextSortOrder == this.sortOrder;
     final sameFilterDeps = sameVaultScope &&
         sameBreach &&
         nextSearchQuery == this.searchQuery &&
         identical(nextFtsIds, this.ftsMatchedItemIds) &&
         nextFilter == this.filter &&
-        nextSortOrder == this.sortOrder;
+        sameSort;
 
     final _VaultSessionDerivedCache? nextCache;
     if (sameFilterDeps) {
@@ -985,20 +1093,30 @@ class VaultSessionState {
         allUnlockedItems: src.allUnlockedItems,
         itemsById: src.itemsById,
         activeItems: src.activeItems,
+        allActiveItems: src.allActiveItems,
         sidebarStats: src.sidebarStats,
         allTags: src.allTags,
         auditReport: src.auditReport,
+        sortedUnlockedItems: sameSort ? src.sortedUnlockedItems : null,
+        sortedOrder: sameSort ? src.sortedOrder : null,
       );
     } else if (sameVaultScope) {
       final src = _derived;
+      final canReuseFiltered =
+          nextSearchQuery == searchQuery &&
+              identical(nextFtsIds, ftsMatchedItemIds) &&
+              nextFilter == filter &&
+              sameSort &&
+              nextFilter.kind != BrowseFilterKind.audit;
       nextCache = _VaultSessionDerivedCache(
         allUnlockedItems: src.allUnlockedItems,
         itemsById: src.itemsById,
         activeItems: src.activeItems,
+        allActiveItems: src.allActiveItems,
         allTags: src.allTags,
-        filteredItems: nextFilter.kind != BrowseFilterKind.audit
-            ? src.filteredItems
-            : null,
+        sortedUnlockedItems: sameSort ? src.sortedUnlockedItems : null,
+        sortedOrder: sameSort ? src.sortedOrder : null,
+        filteredItems: canReuseFiltered ? src.filteredItems : null,
       );
     } else {
       nextCache = null;
@@ -1058,6 +1176,7 @@ class _SidebarStats {
     required this.trashCount,
     required this.passkeyItems,
     required this.totpItems,
+    required this.totpItemIds,
     required this.attachmentItems,
     required this.archivedItems,
     required this.breachedItems,
@@ -1068,6 +1187,7 @@ class _SidebarStats {
   final int trashCount;
   final List<VaultItem> passkeyItems;
   final List<VaultItem> totpItems;
+  final Set<String> totpItemIds;
   final List<VaultItem> attachmentItems;
   final List<VaultItem> archivedItems;
   final List<VaultItem> breachedItems;
@@ -1075,6 +1195,8 @@ class _SidebarStats {
 
 class VaultSessionNotifier extends Notifier<VaultSessionState> {
   static const _kSortOrder = 'vault_sort_order';
+  static final RegExp _vpxExtRegex = RegExp(r'\.vpx$', caseSensitive: false);
+  static final RegExp _v2DirRegex = RegExp(r'_v2$', caseSensitive: false);
   final VaultRepository _repo = VaultRepository();
   final WebDavSyncService _webDav = WebDavSyncService();
   final BreachCheckService _breachCheck = BreachCheckService();
@@ -1088,7 +1210,11 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
   Timer? _windowsIdleCheckTimer;
   DateTime _lastActivityAt = DateTime.now();
   DateTime _lastAutoLockTimerResetAt = DateTime.fromMillisecondsSinceEpoch(0);
-  Timer? _clipboardTimer;
+  DateTime _lastUserActivityPingAt = DateTime.fromMillisecondsSinceEpoch(0);
+  Timer? _clipboardClearTimer;
+  Timer? _clipboardUiTicker;
+  DateTime? _clipboardClearAt;
+  bool _clipboardNativeClearScheduled = false;
   String? _lastCopiedSensitiveValue;
   final Map<String, Timer> _autoSyncTimers = {};
   final Map<String, Future<WebDavSyncResult>> _activeSyncFutures = {};
@@ -1097,13 +1223,23 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
   VaultSessionState build() {
     ref.listen<int>(
       settingsProvider.select((s) => s.autoLockMinutes),
-      (_, _) => recordUserActivity(),
+      (_, _) => _recordUserActivityInternal(forceReset: true),
+    );
+    ref.listen<bool>(
+      appWindowVisibleProvider,
+      (_, visible) => _onWindowVisibilityChanged(visible),
     );
     ref.onDispose(() {
       _disposed = true;
       _autoLockTimer?.cancel();
       _windowsIdleCheckTimer?.cancel();
-      _clipboardTimer?.cancel();
+      _clipboardClearTimer?.cancel();
+      _clipboardUiTicker?.cancel();
+      _clipboardClearAt = null;
+      _webDav.close();
+      _breachCheck.close();
+      PlatformBridge.setPendingAutofillListener(null);
+      PlatformBridge.setPendingAutofillSaveListener(null);
       PlatformBridge.setWindowsSystemLockListener(null);
       PlatformBridge.setWindowsAssistantModeListener(null);
       PlatformBridge.setWindowsTrayLockListener(null);
@@ -1137,7 +1273,6 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
 
   Future<void> _init() async {
     try {
-      await _hlcClock.ensurePersistentNodeId();
       PlatformBridge.setWindowsSystemLockListener(() {
         if (state.phase == VaultScreenPhase.unlocked &&
             ref.read(settingsProvider).lockOnSystemLock) {
@@ -1153,16 +1288,15 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
           _triggerLockAll('tray_lock');
         }
       });
+
+      Future<void>? ipcInitFuture;
       if (PlatformBridge.isWindows) {
         final server = BrowserIpcServer(
           sendRaw: PlatformBridge.sendWindowsIpcMessage,
           loadPairedClients: _repo.keyStore.listPairedBrowsers,
           savePairedClients: _repo.keyStore.savePairedBrowsers,
           isVaultUnlocked: () => state.phase == VaultScreenPhase.unlocked,
-          getActiveItems: () => state.unlockedVaults.values
-              .expand((v) => v.data.items)
-              .where((i) => !i.isDeleted && !i.isArchived)
-              .toList(),
+          getActiveItems: () => state.allActiveItemsAcrossVaults,
           onPendingPairingChanged: (pairing) {
             state = pairing == null
                 ? state.copyWith(clearPendingBrowserPairing: true)
@@ -1193,33 +1327,36 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
           },
         );
         _ipcServer = server;
-        await server.init();
-        PlatformBridge.setWindowsIpcListeners(
-          onMessage: (cid, payload) => unawaited(
-            server.handleIncomingMessage(cid, payload).catchError((Object e) {
-              AppDiagnostics.record(
-                'ipc.server',
-                'Failed handling incoming IPC message',
-                error: e,
-                level: AppDiagnosticLevel.error,
-              );
-            }),
-          ),
-          onDisconnected: (cid) => unawaited(
-            server.handleDisconnected(cid).catchError((Object e) {
-              AppDiagnostics.record(
-                'ipc.server',
-                'Failed handling IPC disconnect',
-                error: e,
-                level: AppDiagnosticLevel.error,
-              );
-            }),
-          ),
-        );
+        ipcInitFuture = server.init().then((_) {
+          if (_disposed) return;
+          PlatformBridge.setWindowsIpcListeners(
+            onMessage: (cid, payload) => unawaited(
+              server.handleIncomingMessage(cid, payload).catchError((Object e) {
+                AppDiagnostics.record(
+                  'ipc.server',
+                  'Failed handling incoming IPC message',
+                  error: e,
+                  level: AppDiagnosticLevel.error,
+                );
+              }),
+            ),
+            onDisconnected: (cid) => unawaited(
+              server.handleDisconnected(cid).catchError((Object e) {
+                AppDiagnostics.record(
+                  'ipc.server',
+                  'Failed handling IPC disconnect',
+                  error: e,
+                  level: AppDiagnosticLevel.error,
+                );
+              }),
+            ),
+          );
+        });
       }
-      // Only start the Windows OS idle timer when a vault is actually unlocked.
-      _syncWindowsIdleTimer();
+
+      // Register pending autofill listeners after build() completes initial state.
       PlatformBridge.setPendingAutofillListener((req) {
+        if (_disposed) return;
         if (req == null) {
           state = state.copyWith(clearPendingAutofill: true);
         } else {
@@ -1231,37 +1368,58 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
         }
       });
       PlatformBridge.setPendingAutofillSaveListener((save) {
+        if (_disposed) return;
         if (save == null) {
           state = state.copyWith(clearPendingAutofillSave: true);
         } else {
           state = state.copyWith(pendingAutofillSave: save);
         }
       });
-      final vaults = await _repo.listVaults();
-      final autofillReq = await PlatformBridge.getPendingAutofillRequest();
-      final autofillSave = await PlatformBridge.getPendingAutofillSave();
+
+      final nodeIdFuture = _hlcClock.ensurePersistentNodeId();
+      final vaultsFuture = _repo.listVaults();
+      final autofillReqFuture = PlatformBridge.getPendingAutofillRequest();
+      final autofillSaveFuture = PlatformBridge.getPendingAutofillSave();
+      final sortOrderFuture = () async {
+        var savedSortOrder = ItemSortOrder.title;
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          final savedName = prefs.getString(_kSortOrder);
+          if (savedName != null) {
+            savedSortOrder = ItemSortOrder.values.firstWhere(
+              (o) => o.name == savedName,
+              orElse: () => ItemSortOrder.title,
+            );
+          }
+        } on Exception catch (e) {
+          AppDiagnostics.record(
+            'session.prefs',
+            'Failed to load sortOrder preference',
+            error: e,
+          );
+        }
+        return savedSortOrder;
+      }();
+
+      await Future.wait([
+        nodeIdFuture,
+        ?ipcInitFuture,
+        vaultsFuture,
+        autofillReqFuture,
+        autofillSaveFuture,
+        sortOrderFuture,
+      ]);
+
+      final vaults = await vaultsFuture;
+      final autofillReq = await autofillReqFuture;
+      final autofillSave = await autofillSaveFuture;
+      final savedSortOrder = await sortOrderFuture;
       final bootUnlockedIds =
           await _bootSession.getUnlockedVaultIdsInCurrentBoot(
         vaults.map((v) => v.id),
       );
-      var savedSortOrder = ItemSortOrder.title;
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        final savedName = prefs.getString(_kSortOrder);
-        if (savedName != null) {
-          savedSortOrder = ItemSortOrder.values.firstWhere(
-            (o) => o.name == savedName,
-            orElse: () => ItemSortOrder.title,
-          );
-        }
-      } on Exception catch (e) {
-        AppDiagnostics.record(
-          'session.prefs',
-          'Failed to load sortOrder preference',
-          error: e,
-        );
-      }
       if (_disposed) return;
+      _syncWindowsIdleTimer();
       state = state.copyWith(
         vaults: vaults,
         selectedVaultId: vaults.isNotEmpty ? vaults.first.id : null,
@@ -1362,10 +1520,19 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     );
   }
 
-  void recordUserActivity() {
+  void recordUserActivity() => _recordUserActivityInternal(forceReset: false);
+
+  void _recordUserActivityInternal({required bool forceReset}) {
     final now = DateTime.now();
     _lastActivityAt = now;
     if (state.phase != VaultScreenPhase.unlocked) return;
+    if (!forceReset &&
+        now.difference(_lastUserActivityPingAt).inMilliseconds < 1000 &&
+        _autoLockTimer != null &&
+        _autoLockTimer!.isActive) {
+      return;
+    }
+    _lastUserActivityPingAt = now;
     _syncWindowsIdleTimer();
     final minutes = ref.read(settingsProvider).autoLockMinutes;
     if (minutes <= 0) {
@@ -1373,7 +1540,8 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       _autoLockTimer = null;
       return;
     }
-    if (_autoLockTimer == null ||
+    if (forceReset ||
+        _autoLockTimer == null ||
         !_autoLockTimer!.isActive ||
         now.difference(_lastAutoLockTimerResetAt).inSeconds >= 5) {
       _autoLockTimer?.cancel();
@@ -1386,15 +1554,20 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     _autoLockTimer?.cancel();
     _autoLockTimer = null;
     _lastAutoLockTimerResetAt = DateTime.fromMillisecondsSinceEpoch(0);
+    _lastUserActivityPingAt = DateTime.fromMillisecondsSinceEpoch(0);
     _windowsIdleCheckTimer?.cancel();
     _windowsIdleCheckTimer = null;
     for (final timer in _autoSyncTimers.values) {
       timer.cancel();
     }
     _autoSyncTimers.clear();
-    final hadActiveClipboardTimer = _clipboardTimer?.isActive ?? false;
-    _clipboardTimer?.cancel();
-    _clipboardTimer = null;
+    final hadActiveClipboardTimer = _clipboardClearTimer?.isActive ?? false;
+    _clipboardClearTimer?.cancel();
+    _clipboardClearTimer = null;
+    _clipboardUiTicker?.cancel();
+    _clipboardUiTicker = null;
+    _clipboardClearAt = null;
+    _clipboardNativeClearScheduled = false;
     final copiedVal = _lastCopiedSensitiveValue;
     _lastCopiedSensitiveValue = null;
 
@@ -1620,17 +1793,12 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       final vaults = await _repo.listVaults();
       final nextUnlocked = Map<String, UnlockedVault>.from(state.unlockedVaults)
         ..[summary.id] = unlocked;
-      final ftsIds = _computeFtsMatchIds(
-        state.searchQuery,
-        nextUnlocked.keys,
-      );
       state = state.copyWith(
         phase: VaultScreenPhase.unlocked,
         vaults: vaults,
         unlockedVaults: nextUnlocked,
         selectedVaultId: summary.id,
-        ftsMatchedItemIds: ftsIds,
-        clearFtsMatchedItemIds: ftsIds == null,
+        clearFtsMatchedItemIds: true,
         isBusy: false,
         masterUnlockedVaultIdsThisAppRun: {
           ...state.masterUnlockedVaultIdsThisAppRun,
@@ -1672,17 +1840,12 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       final vaults = await _repo.listVaults();
       final nextUnlocked = Map<String, UnlockedVault>.from(state.unlockedVaults)
         ..[summary.id] = unlocked;
-      final ftsIds = _computeFtsMatchIds(
-        state.searchQuery,
-        nextUnlocked.keys,
-      );
       state = state.copyWith(
         phase: VaultScreenPhase.unlocked,
         vaults: vaults,
         unlockedVaults: nextUnlocked,
         selectedVaultId: summary.id,
-        ftsMatchedItemIds: ftsIds,
-        clearFtsMatchedItemIds: ftsIds == null,
+        clearFtsMatchedItemIds: true,
         isBusy: false,
       );
       await _syncAutofillCache();
@@ -1827,17 +1990,12 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       final vaults = await _repo.listVaults();
       final nextUnlocked = Map<String, UnlockedVault>.from(state.unlockedVaults)
         ..[summary.id] = unlocked;
-      final ftsIds = _computeFtsMatchIds(
-        state.searchQuery,
-        nextUnlocked.keys,
-      );
       state = state.copyWith(
         phase: VaultScreenPhase.unlocked,
         vaults: vaults,
         unlockedVaults: nextUnlocked,
         selectedVaultId: summary.id,
-        ftsMatchedItemIds: ftsIds,
-        clearFtsMatchedItemIds: ftsIds == null,
+        clearFtsMatchedItemIds: true,
         isBusy: false,
       );
       await _syncAutofillCache();
@@ -1878,18 +2036,11 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     recordUserActivity();
   }
 
-  Set<String>? _computeFtsMatchIds(String query, Iterable<String> vaultIds) {
-    if (query.trim().isEmpty || vaultIds.isEmpty) return null;
-    return _repo.searchItemIdsAcrossVaults(vaultIds, query);
-  }
-
   void setSearchQuery(String query) {
     if (query == state.searchQuery) return;
-    final ftsIds = _computeFtsMatchIds(query, state.unlockedVaults.keys);
     state = state.copyWith(
       searchQuery: query,
-      ftsMatchedItemIds: ftsIds,
-      clearFtsMatchedItemIds: ftsIds == null,
+      clearFtsMatchedItemIds: true,
     );
     recordUserActivity();
   }
@@ -1929,6 +2080,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       clearBreachError: true,
     );
     try {
+      var lastProgressEmitAt = DateTime.fromMillisecondsSinceEpoch(0);
       final results = await _breachCheck.checkItems(
         state.activeItems,
         concurrency: 6,
@@ -1936,10 +2088,16 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
         onProgress: (completed, total) {
           if (state.phase == VaultScreenPhase.unlocked &&
               state.isCheckingBreaches) {
-            state = state.copyWith(
-              breachCheckCompleted: completed,
-              breachCheckTotal: total,
-            );
+            final now = DateTime.now();
+            if (completed == 0 ||
+                completed >= total ||
+                now.difference(lastProgressEmitAt).inMilliseconds >= 120) {
+              lastProgressEmitAt = now;
+              state = state.copyWith(
+                breachCheckCompleted: completed,
+                breachCheckTotal: total,
+              );
+            }
           }
         },
       );
@@ -2440,11 +2598,9 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     }
     final nextMap = Map<String, UnlockedVault>.from(state.unlockedVaults)
       ..[nextVault.summary.id] = nextVault;
-    final ftsIds = _computeFtsMatchIds(state.searchQuery, nextMap.keys);
     state = state.copyWith(
       unlockedVaults: nextMap,
-      ftsMatchedItemIds: ftsIds,
-      clearFtsMatchedItemIds: ftsIds == null,
+      clearFtsMatchedItemIds: true,
     );
     await _syncAutofillCache();
     recordUserActivity();
@@ -2489,9 +2645,62 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
   }
 
   Future<void> _syncAutofillCache() async {
+    if (!PlatformBridge.isAndroid) return;
     final allItems =
         state.unlockedVaults.values.expand((v) => v.data.items).toList();
     await PlatformBridge.updateAutofillSessionCache(allItems);
+  }
+
+  void _onWindowVisibilityChanged(bool visible) {
+    if (!visible) {
+      _clipboardUiTicker?.cancel();
+      _clipboardUiTicker = null;
+      return;
+    }
+    if (_clipboardClearAt != null) {
+      _tickClipboardCountdown();
+      if (_clipboardClearAt != null &&
+          (_clipboardUiTicker == null || !_clipboardUiTicker!.isActive)) {
+        _clipboardUiTicker = Timer.periodic(
+          const Duration(seconds: 1),
+          (_) => _tickClipboardCountdown(),
+        );
+      }
+    }
+  }
+
+  void _tickClipboardCountdown() {
+    final clearAt = _clipboardClearAt;
+    if (clearAt == null) {
+      _clipboardUiTicker?.cancel();
+      _clipboardUiTicker = null;
+      return;
+    }
+    final remainingMs = clearAt.difference(DateTime.now()).inMilliseconds;
+    final nextSec = remainingMs <= 0 ? 0 : ((remainingMs + 999) ~/ 1000);
+    if (nextSec <= 0) {
+      _handleClipboardExpired();
+    } else if (state.clipboardCountdown != nextSec) {
+      state = state.copyWith(clipboardCountdown: nextSec);
+    }
+  }
+
+  void _handleClipboardExpired() {
+    _clipboardClearTimer?.cancel();
+    _clipboardClearTimer = null;
+    _clipboardUiTicker?.cancel();
+    _clipboardUiTicker = null;
+    _clipboardClearAt = null;
+    final val = _lastCopiedSensitiveValue;
+    final nativeScheduled = _clipboardNativeClearScheduled;
+    _lastCopiedSensitiveValue = null;
+    _clipboardNativeClearScheduled = false;
+    if (state.clipboardCountdown != 0) {
+      state = state.copyWith(clipboardCountdown: 0);
+    }
+    if (!nativeScheduled && val != null) {
+      unawaited(PlatformBridge.clearSensitiveClipboardIfMatches(val));
+    }
   }
 
   Future<void> copySensitive(String value) async {
@@ -2500,26 +2709,28 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       value,
       clearAfterSeconds: seconds,
     );
-    _clipboardTimer?.cancel();
+    _clipboardClearTimer?.cancel();
+    _clipboardClearTimer = null;
+    _clipboardUiTicker?.cancel();
+    _clipboardUiTicker = null;
     if (seconds > 0) {
       _lastCopiedSensitiveValue = value;
+      _clipboardNativeClearScheduled = nativeClearScheduled;
+      _clipboardClearAt = DateTime.now().add(Duration(seconds: seconds));
       state = state.copyWith(clipboardCountdown: seconds);
-      _clipboardTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-        final next = state.clipboardCountdown - 1;
-        if (next <= 0) {
-          timer.cancel();
-          _lastCopiedSensitiveValue = null;
-          state = state.copyWith(clipboardCountdown: 0);
-          if (!nativeClearScheduled) {
-            unawaited(
-              PlatformBridge.clearSensitiveClipboardIfMatches(value),
-            );
-          }
-        } else {
-          state = state.copyWith(clipboardCountdown: next);
-        }
-      });
+      _clipboardClearTimer = Timer(
+        Duration(seconds: seconds),
+        _handleClipboardExpired,
+      );
+      if (ref.read(appWindowVisibleProvider)) {
+        _clipboardUiTicker = Timer.periodic(
+          const Duration(seconds: 1),
+          (_) => _tickClipboardCountdown(),
+        );
+      }
     } else {
+      _clipboardClearAt = null;
+      _clipboardNativeClearScheduled = false;
       _lastCopiedSensitiveValue = null;
     }
     recordUserActivity();
@@ -2683,8 +2894,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     final target = state.vaults.where((v) => v.id == vaultId).firstOrNull;
     if (target != null) {
       final updatedSummary = target.copyWith(webDavEnabled: true);
-      await _repo.updateSummary(updatedSummary);
-      final vaults = await _repo.listVaults();
+      final vaults = await _repo.updateSummary(updatedSummary);
       final nextMap = Map<String, UnlockedVault>.from(state.unlockedVaults);
       if (nextMap.containsKey(vaultId)) {
         nextMap[vaultId] = nextMap[vaultId]!.copyWith(summary: updatedSummary);
@@ -2717,8 +2927,8 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     _advanceHlcClockFromItems(imported.data.items);
     final cleanTargetId = vaultId
         .trim()
-        .replaceFirst(RegExp(r'\.vpx$', caseSensitive: false), '')
-        .replaceFirst(RegExp(r'_v2$', caseSensitive: false), '');
+        .replaceFirst(_vpxExtRegex, '')
+        .replaceFirst(_v2DirRegex, '');
     final preservedId =
         !existingIds.contains(imported.summary.id) &&
         imported.summary.id == cleanTargetId;
@@ -2728,9 +2938,8 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       webDavEnabled: true,
       lastSyncedAt: DateTime.now().toUtc(),
     );
-    await _repo.updateSummary(updatedSummary);
+    final vaults = await _repo.updateSummary(updatedSummary);
     final finalVault = imported.copyWith(summary: updatedSummary);
-    final vaults = await _repo.listVaults();
     final nextMap = Map<String, UnlockedVault>.from(state.unlockedVaults)
       ..[finalVault.summary.id] = finalVault;
     state = state.copyWith(
@@ -2813,19 +3022,33 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
           : result.mergedData;
       final updatedSummary =
           latestVault.summary.copyWith(lastSyncedAt: result.syncedAt);
-      await _repo.updateSummary(updatedSummary);
+      final vaults = await _repo.updateSummary(updatedSummary);
 
       final updatedVault = latestVault.copyWith(
         summary: updatedSummary,
         data: finalData,
         dek: dekCopy,
       );
-      await _repo.saveUnlockedVault(updatedVault);
+      final prevById = {for (final it in latestVault.data.items) it.id: it};
+      final nextById = {for (final it in finalData.items) it.id: it};
+      final changedItems = <VaultItem>[
+        for (final it in finalData.items)
+          if (!identical(prevById[it.id], it)) it,
+      ];
+      final removedIds = <String>[
+        for (final id in prevById.keys)
+          if (!nextById.containsKey(id)) id,
+      ];
+      if (changedItems.isNotEmpty) {
+        await _repo.saveItemsBatch(updatedVault, changedItems);
+      }
+      if (removedIds.isNotEmpty) {
+        await _repo.deleteItemsPermanently(updatedVault, removedIds);
+      }
       if (state.phase != VaultScreenPhase.unlocked ||
           !state.unlockedVaults.containsKey(vaultId)) {
         throw WebDavSyncException('同步期间保险库已锁定');
       }
-      final vaults = await _repo.listVaults();
       final nextMap = Map<String, UnlockedVault>.from(state.unlockedVaults)
         ..[vaultId] = latestVault.copyWith(
           summary: updatedSummary,
@@ -2939,10 +3162,13 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
         detectedFormat: '未解锁',
       );
     }
-    final result = VaultImportExportService.importAuto(
-      content,
-      vaultId: vault.summary.id,
-      fileExtension: fileExtension,
+    final vaultId = vault.summary.id;
+    final result = await Isolate.run(
+      () => VaultImportExportService.importAuto(
+        content,
+        vaultId: vaultId,
+        fileExtension: fileExtension,
+      ),
     );
     if (result.items.isEmpty) return result;
 

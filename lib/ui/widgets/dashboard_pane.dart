@@ -15,6 +15,9 @@ class DashboardPane extends ConsumerWidget {
     this.showHeader = true,
   });
 
+  static final DateFormat _breachDialogDateFmt = DateFormat('yyyy-MM-dd HH:mm');
+  static final DateFormat _breachInlineDateFmt = DateFormat('MM-dd HH:mm');
+
   final ValueChanged<AuditFilterType> onSelectAuditFilter;
   final VoidCallback onOpenTotp;
   final bool showHeader;
@@ -75,9 +78,6 @@ class DashboardPane extends ConsumerWidget {
       activeCount,
       breachedCount,
       totpCount,
-      isCheckingBreaches,
-      breachCheckCompleted,
-      breachCheckTotal,
       breachCheckedAt,
       breachError,
     ) = ref.watch(
@@ -87,9 +87,6 @@ class DashboardPane extends ConsumerWidget {
           s.activeItems.length,
           s.breachedItems.length,
           s.totpItems.length,
-          s.isCheckingBreaches,
-          s.breachCheckCompleted,
-          s.breachCheckTotal,
           s.breachCheckedAt,
           s.breachError,
         ),
@@ -127,67 +124,88 @@ class DashboardPane extends ConsumerWidget {
               countColor: const Color(0xFFDC2626),
               label: AuditFilterType.breached.localizedLabel(l10n),
               suffix: l10n.dashboardCardSuffix,
-              trailing: InkWell(
-                borderRadius: BorderRadius.circular(14),
-                onTap:
-                    isCheckingBreaches ? null : notifier.checkBreachesOnline,
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: AppTheme.selectedTileBg(context),
+              trailing: Consumer(
+                builder: (ctx, cRef, _) {
+                  final (
+                    isChecking,
+                    completed,
+                    total,
+                    checkedAt,
+                  ) = cRef.watch(
+                    vaultSessionProvider.select(
+                      (s) => (
+                        s.isCheckingBreaches,
+                        s.breachCheckCompleted,
+                        s.breachCheckTotal,
+                        s.breachCheckedAt,
+                      ),
+                    ),
+                  );
+                  return InkWell(
                     borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (isCheckingBreaches) ...[
-                        const SizedBox(
-                          width: 12,
-                          height: 12,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          breachCheckTotal > 0
-                              ? l10n.dashboardCheckProgress(
-                                  breachCheckCompleted,
-                                  breachCheckTotal,
-                                )
-                              : l10n.dashboardChecking,
-                          style: const TextStyle(fontSize: 11.5),
-                        ),
-                      ] else ...[
-                        const Icon(
-                          Icons.cloud_sync_outlined,
-                          size: 14,
-                          color: AppTheme.brandBlue,
-                        ),
-                        const SizedBox(width: 5),
-                        Text(
-                          breachCheckedAt == null
-                              ? l10n.dashboardCheckOnline
-                              : l10n.dashboardRecheck,
-                          style: const TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                            color: AppTheme.brandBlue,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
+                    onTap: isChecking ? null : notifier.checkBreachesOnline,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppTheme.selectedTileBg(ctx),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (isChecking) ...[
+                            const SizedBox(
+                              width: 12,
+                              height: 12,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              total > 0
+                                  ? l10n.dashboardCheckProgress(
+                                      completed,
+                                      total,
+                                    )
+                                  : l10n.dashboardChecking,
+                              style: const TextStyle(fontSize: 11.5),
+                            ),
+                          ] else ...[
+                            const Icon(
+                              Icons.cloud_sync_outlined,
+                              size: 14,
+                              color: AppTheme.brandBlue,
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              checkedAt == null
+                                  ? l10n.dashboardCheckOnline
+                                  : l10n.dashboardRecheck,
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: AppTheme.brandBlue,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  );
+                },
               ),
               onInfo: () => _showMetricInfo(
                 context,
                 l10n.dashboardBreachedDialogTitle,
                 '${AuditFilterType.breached.localizedDescription(l10n)}.\n\n'
                     '${l10n.dashboardBreachedDialogPrivacy}'
-                    '${breachCheckedAt != null ? '\n\n${l10n.dashboardLastCheckTime(DateFormat('yyyy-MM-dd HH:mm').format(breachCheckedAt.toLocal()))}' : ''}',
+                    '${breachCheckedAt != null ? '\n\n${l10n.dashboardLastCheckTime(_breachDialogDateFmt.format(breachCheckedAt.toLocal()))}' : ''}',
               ),
               onTap: () {
-                if (breachCheckedAt == null && !isCheckingBreaches) {
+                if (breachCheckedAt == null &&
+                    !ref.read(vaultSessionProvider).isCheckingBreaches) {
                   notifier.checkBreachesOnline();
                 }
                 onSelectAuditFilter(AuditFilterType.breached);
@@ -373,17 +391,15 @@ class DashboardPane extends ConsumerWidget {
                                   ),
                                 ),
                                 const SizedBox(height: 12),
-                                ClipRRect(
+                                LinearProgressIndicator(
+                                  value: report.healthScore / 100.0,
+                                  minHeight: 16,
                                   borderRadius: BorderRadius.circular(9),
-                                  child: LinearProgressIndicator(
-                                    value: report.healthScore / 100.0,
-                                    minHeight: 16,
-                                    backgroundColor: Theme.of(context)
-                                        .colorScheme
-                                        .surfaceContainerHighest,
-                                    valueColor: AlwaysStoppedAnimation<Color>(
-                                      scoreColor,
-                                    ),
+                                  backgroundColor: Theme.of(context)
+                                      .colorScheme
+                                      .surfaceContainerHighest,
+                                  valueColor: AlwaysStoppedAnimation<Color>(
+                                    scoreColor,
                                   ),
                                 ),
                                 const SizedBox(height: 10),
@@ -458,7 +474,7 @@ class DashboardPane extends ConsumerWidget {
                           if (breachCheckedAt != null)
                             Text(
                               l10n.dashboardBreachCheckedAt(
-                                DateFormat('MM-dd HH:mm').format(
+                                _breachInlineDateFmt.format(
                                   breachCheckedAt.toLocal(),
                                 ),
                               ),

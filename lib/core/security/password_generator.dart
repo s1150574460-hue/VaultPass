@@ -114,26 +114,23 @@ class PasswordGenerator {
   static const _upper = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
   static const _lower = 'abcdefghijklmnopqrstuvwxyz';
   static const _digits = '0123456789';
+  static const _upperNoAmbiguous = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  static const _lowerNoAmbiguous = 'abcdefghijkmnopqrstuvwxyz';
+  static const _digitsNoAmbiguous = '23456789';
   static const _symbols = '!@#\$%^&*()-_=+[]{};:,.<>?';
-  static const _ambiguousChars = {'0', 'O', '1', 'l', 'I'};
-
-  static String _filterAmbiguous(String chars, bool exclude) {
-    if (!exclude) return chars;
-    return chars.split('').where((c) => !_ambiguousChars.contains(c)).join();
-  }
 
   /// Generates a cryptographically random password guaranteeing at least one character
   /// from each enabled character class.
   static String generateRandom(PasswordGeneratorOptions options) {
     final sets = <String>[];
     if (options.includeUppercase) {
-      sets.add(_filterAmbiguous(_upper, options.excludeAmbiguous));
+      sets.add(options.excludeAmbiguous ? _upperNoAmbiguous : _upper);
     }
     if (options.includeLowercase) {
-      sets.add(_filterAmbiguous(_lower, options.excludeAmbiguous));
+      sets.add(options.excludeAmbiguous ? _lowerNoAmbiguous : _lower);
     }
     if (options.includeDigits) {
-      sets.add(_filterAmbiguous(_digits, options.excludeAmbiguous));
+      sets.add(options.excludeAmbiguous ? _digitsNoAmbiguous : _digits);
     }
     if (options.includeSymbols) {
       sets.add(_symbols);
@@ -212,7 +209,11 @@ class PasswordGenerator {
     if (pool == 0) pool = 26;
 
     // Penalize repeated characters / trivial sequences
-    final uniqueRatio = password.split('').toSet().length / password.length;
+    final uniqueRunes = <int>{};
+    for (final r in password.runes) {
+      uniqueRunes.add(r);
+    }
+    final uniqueRatio = uniqueRunes.length / password.length;
     final rawBits = password.length * (log(pool) / ln2);
     var bits = rawBits * (0.45 + 0.55 * uniqueRatio);
 
@@ -231,14 +232,17 @@ class PasswordGenerator {
     for (final weak in _commonWeakPasswords) {
       if (weak.length >= 4 && lower.contains(weak)) {
         penalty = max(penalty, 0.62);
+        break;
       }
     }
 
     // 2. Keyboard spatial runs (len >= 4)
-    for (final sub in _keyboardNgrams4) {
-      if (lower.contains(sub)) {
-        penalty = max(penalty, 0.58);
-        break;
+    if (lower.length >= 4) {
+      for (var i = 0; i <= lower.length - 4; i++) {
+        if (_keyboardNgrams4.contains(lower.substring(i, i + 4))) {
+          penalty = max(penalty, 0.58);
+          break;
+        }
       }
     }
 

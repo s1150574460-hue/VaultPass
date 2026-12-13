@@ -347,13 +347,11 @@ class _ItemListPaneState extends ConsumerState<ItemListPane> {
         (s) => (
           s.unlockedVaults,
           s.selectedVaultId,
-          s.selectedItemId,
           s.searchQuery,
           s.ftsMatchedItemIds,
           s.filter,
           s.sortOrder,
           s.pendingAutofill,
-          s.breachCountsByItemId,
         ),
       ),
     );
@@ -577,6 +575,9 @@ class _ItemListPaneState extends ConsumerState<ItemListPane> {
                     controller: _scrollCtrl,
                     padding: EdgeInsets.only(bottom: widget.bottomPadding),
                     itemCount: rows.length,
+                    itemExtentBuilder: (index, _) => rows[index] is _HeaderRow
+                        ? _kHeaderRowHeight
+                        : _kItemRowHeight,
                     itemBuilder: (context, index) {
                       final entry = rows[index];
                       if (entry is _HeaderRow) {
@@ -604,141 +605,153 @@ class _ItemListPaneState extends ConsumerState<ItemListPane> {
                         );
                       }
                       final item = (entry as _ItemRow).item;
-                      final selected = widget.highlightSelection &&
-                          session.selectedItemId == item.id;
-                      final pwd = item.primaryPassword;
-                      final isBreached =
-                          session.breachCountsByItemId.containsKey(item.id);
-
-                      return Material(
-                        color: selected
-                            ? AppTheme.selectedTileBg(context)
-                            : Colors.transparent,
-                        child: InkWell(
-                          onTap: () {
-                            _searchFocus.unfocus();
-                            widget.onItemTap(item);
-                          },
-                          child: SizedBox(
-                            height: _kItemRowHeight,
-                            child: Padding(
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 12),
-                              child: Row(
-                                children: [
-                                  ItemAvatar(item: item, size: 38),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                      Row(
-                                        children: [
-                                          Expanded(
-                                            child: Text(
-                                              item.title,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                fontSize: 13.5,
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                            ),
-                                          ),
-                                          if (isBreached)
-                                            const Padding(
-                                              padding: EdgeInsets.only(left: 4),
-                                              child: Icon(
-                                                Icons.warning_amber_rounded,
-                                                size: 14,
-                                                color: Color(0xFFDC2626),
-                                              ),
-                                            ),
-                                          if (item.isFavorite)
-                                            const Padding(
-                                              padding: EdgeInsets.only(left: 4),
-                                              child: Icon(
-                                                Icons.star_rounded,
-                                                size: 14,
-                                                color: Colors.amber,
-                                              ),
-                                            ),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        session.filter.kind ==
-                                                BrowseFilterKind.attachments
-                                            ? l10n.itemAttachmentCount(
-                                                item.attachments.length,
-                                              )
-                                            : item.localizedDerivedSubtitle(
-                                                l10n,
-                                              ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .bodySmall
-                                            ?.copyWith(
-                                              fontSize: 12,
-                                              color: Theme.of(context)
-                                                  .colorScheme
-                                                  .onSurfaceVariant,
-                                            ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                if (session.pendingAutofill != null &&
-                                    !item.isDeleted &&
-                                    !item.isArchived)
-                                  FilledButton.tonal(
-                                    style: FilledButton.styleFrom(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                      ),
-                                      minimumSize: const Size(0, 30),
-                                    ),
-                                    onPressed: () =>
-                                        notifier.fulfillAutofill(item),
-                                    child: Text(l10n.actionFill),
-                                  )
-                                else if (pwd != null && pwd.isNotEmpty)
-                                  IconButton(
-                                    tooltip: l10n.listCopyPasswordTooltip,
-                                    iconSize: 16,
-                                    visualDensity: VisualDensity.compact,
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .onSurfaceVariant,
-                                    icon: const Icon(Icons.copy_rounded),
-                                    onPressed: () async {
-                                      await notifier.copySensitive(pwd);
-                                      if (!context.mounted) return;
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(
-                                        SnackBar(
-                                          content: Text(
-                                            l10n.listCopiedPasswordToast,
-                                          ),
-                                        ),
-                                      );
-                                    },
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
+                      return _ItemListTile(
+                        item: item,
+                        highlightSelection: widget.highlightSelection,
+                        isAttachmentsFilter:
+                            session.filter.kind == BrowseFilterKind.attachments,
+                        hasPendingAutofill: session.pendingAutofill != null,
+                        onTap: () {
+                          _searchFocus.unfocus();
+                          widget.onItemTap(item);
+                        },
                       );
                     },
                   ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _ItemListTile extends ConsumerWidget {
+  const _ItemListTile({
+    required this.item,
+    required this.highlightSelection,
+    required this.isAttachmentsFilter,
+    required this.hasPendingAutofill,
+    required this.onTap,
+  });
+
+  final VaultItem item;
+  final bool highlightSelection;
+  final bool isAttachmentsFilter;
+  final bool hasPendingAutofill;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final notifier = ref.read(vaultSessionProvider.notifier);
+    final selected = highlightSelection &&
+        ref.watch(
+          vaultSessionProvider.select((s) => s.selectedItemId == item.id),
+        );
+    final isBreached = ref.watch(
+      vaultSessionProvider.select(
+        (s) => s.breachCountsByItemId.containsKey(item.id),
+      ),
+    );
+    final pwd = item.primaryPassword;
+
+    return Material(
+      color: selected ? AppTheme.selectedTileBg(context) : Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        child: SizedBox(
+          height: _ItemListPaneState._kItemRowHeight,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              children: [
+                ItemAvatar(item: item, size: 38),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              item.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          if (isBreached)
+                            const Padding(
+                              padding: EdgeInsets.only(left: 4),
+                              child: Icon(
+                                Icons.warning_amber_rounded,
+                                size: 14,
+                                color: Color(0xFFDC2626),
+                              ),
+                            ),
+                          if (item.isFavorite)
+                            const Padding(
+                              padding: EdgeInsets.only(left: 4),
+                              child: Icon(
+                                Icons.star_rounded,
+                                size: 14,
+                                color: Colors.amber,
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        isAttachmentsFilter
+                            ? l10n.itemAttachmentCount(item.attachments.length)
+                            : item.localizedDerivedSubtitle(l10n),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              fontSize: 12,
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurfaceVariant,
+                            ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (hasPendingAutofill && !item.isDeleted && !item.isArchived)
+                  FilledButton.tonal(
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      minimumSize: const Size(0, 30),
+                    ),
+                    onPressed: () => notifier.fulfillAutofill(item),
+                    child: Text(l10n.actionFill),
+                  )
+                else if (pwd != null && pwd.isNotEmpty)
+                  IconButton(
+                    tooltip: l10n.listCopyPasswordTooltip,
+                    iconSize: 16,
+                    visualDensity: VisualDensity.compact,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    icon: const Icon(Icons.copy_rounded),
+                    onPressed: () async {
+                      await notifier.copySensitive(pwd);
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(l10n.listCopiedPasswordToast),
+                        ),
+                      );
+                    },
+                  ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

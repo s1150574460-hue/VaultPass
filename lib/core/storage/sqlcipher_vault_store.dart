@@ -50,9 +50,13 @@ class SqlcipherVaultStore {
     final db = sqlite3.open(dbPath);
     try {
       final hexKey = toHex(dek);
-      db.execute("PRAGMA cipher = 'sqlcipher';");
-      db.execute('PRAGMA legacy = 4;');
-      db.execute('PRAGMA hexkey = "$hexKey";');
+      try {
+        db.execute("PRAGMA cipher = 'sqlcipher';");
+        db.execute('PRAGMA legacy = 4;');
+        db.execute('PRAGMA hexkey = "$hexKey";');
+      } on SqliteException {
+        throw VaultDecryptionException('初始化加密数据库密钥失败');
+      }
 
       // Force page 1 decryption/verification immediately.
       try {
@@ -65,10 +69,15 @@ class SqlcipherVaultStore {
       db.execute('PRAGMA journal_mode = WAL;');
       db.execute('PRAGMA synchronous = NORMAL;');
       db.execute('PRAGMA foreign_keys = ON;');
+      db.execute('PRAGMA temp_store = MEMORY;');
+      db.execute('PRAGMA cache_size = -4000;');
 
       final store = SqlcipherVaultStore._(db, dbPath);
       store._ensureSchema();
       return store;
+    } on SqliteException {
+      db.close();
+      throw VaultDecryptionException('打开加密数据库失败');
     } catch (e) {
       db.close();
       if (e is VaultDecryptionException) rethrow;
@@ -258,13 +267,86 @@ class SqlcipherVaultStore {
     );
   }
 
+  static const String _insertItemSql = '''
+      INSERT OR REPLACE INTO items (
+        id, vault_id, category, title, subtitle,
+        tags_json, fields_json, password_history_json,
+        attachments_json, field_hlcs_json, item_hlc,
+        icon_name, is_favorite, is_archived,
+        deleted_at, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+      ''';
+
+  static const String _insertFtsSql = '''
+      INSERT INTO items_fts (
+        item_id, title, subtitle, tags_text, public_fields_text
+      ) VALUES (?, ?, ?, ?, ?);
+      ''';
+
+  static List<Object?> _itemRowParams(VaultItem item) => [
+        item.id,
+        item.vaultId,
+        item.category.id,
+        item.title,
+        item.subtitle,
+        jsonEncode(item.tags),
+        jsonEncode(item.fields.map((f) => f.toJson()).toList()),
+        jsonEncode(item.passwordHistory.map((h) => h.toJson()).toList()),
+        jsonEncode(item.attachments.map((a) => a.toJson()).toList()),
+        jsonEncode(item.fieldHlcs),
+        item.itemHlc,
+        item.iconName,
+        item.isFavorite ? 1 : 0,
+        item.isArchived ? 1 : 0,
+        item.deletedAt?.toUtc().toIso8601String(),
+        item.createdAt.toUtc().toIso8601String(),
+        item.updatedAt.toUtc().toIso8601String(),
+      ];
+
+  static List<Object?> _ftsRowParams(VaultItem item) {
+    final sb = StringBuffer();
+    for (final f in item.fields) {
+      if (f.isSensitive) continue;
+      final v = f.value.trim();
+      if (v.isEmpty) continue;
+      if (sb.isNotEmpty) sb.write(' ');
+      sb.write(v);
+    }
+    return [
+      item.id,
+      item.title,
+      item.subtitle,
+      item.tags.join(' '),
+      sb.toString(),
+    ];
+  }
+
+  void _deleteFtsByIdsChunked(List<String> ids) {
+    const chunkSize = 400;
+    for (var i = 0; i < ids.length; i += chunkSize) {
+      final end = (i + chunkSize > ids.length) ? ids.length : i + chunkSize;
+      final chunk = ids.sublist(i, end);
+      final placeholders = List.filled(chunk.length, '?').join(',');
+      _db.execute('DELETE FROM items_fts WHERE item_id IN ($placeholders);', chunk);
+    }
+  }
+
   void replaceAllItems(VaultData data, {String? headerAadSha256}) {
     _runInTransaction(() {
       _db.execute('DELETE FROM items;');
       _db.execute('DELETE FROM items_fts;');
-      for (final item in data.items) {
-        _insertItemRow(item);
-        _insertFtsRow(item);
+      if (data.items.isNotEmpty) {
+        final itemStmt = _db.prepare(_insertItemSql);
+        final ftsStmt = _db.prepare(_insertFtsSql);
+        try {
+          for (final item in data.items) {
+            itemStmt.execute(_itemRowParams(item));
+            ftsStmt.execute(_ftsRowParams(item));
+          }
+        } finally {
+          itemStmt.close();
+          ftsStmt.close();
+        }
       }
       setMeta('schema_version', currentSchemaVersion.toString());
       setMeta('vault_id', data.vaultId);
@@ -287,10 +369,22 @@ class SqlcipherVaultStore {
   void upsertItemsBatch(List<VaultItem> items, DateTime vaultUpdatedAt) {
     if (items.isEmpty) return;
     _runInTransaction(() {
+      final deduped = <String, VaultItem>{};
       for (final item in items) {
-        _insertItemRow(item);
-        _db.execute('DELETE FROM items_fts WHERE item_id = ?;', [item.id]);
-        _insertFtsRow(item);
+        deduped[item.id] = item;
+      }
+      final uniqueItems = deduped.values.toList(growable: false);
+      _deleteFtsByIdsChunked(deduped.keys.toList(growable: false));
+      final itemStmt = _db.prepare(_insertItemSql);
+      final ftsStmt = _db.prepare(_insertFtsSql);
+      try {
+        for (final item in uniqueItems) {
+          itemStmt.execute(_itemRowParams(item));
+          ftsStmt.execute(_ftsRowParams(item));
+        }
+      } finally {
+        itemStmt.close();
+        ftsStmt.close();
       }
       setMeta('updated_at', vaultUpdatedAt.toUtc().toIso8601String());
     });
@@ -307,9 +401,20 @@ class SqlcipherVaultStore {
   void deleteItemsPermanently(List<String> itemIds, DateTime vaultUpdatedAt) {
     if (itemIds.isEmpty) return;
     _runInTransaction(() {
-      for (final id in itemIds) {
-        _db.execute('DELETE FROM items WHERE id = ?;', [id]);
-        _db.execute('DELETE FROM items_fts WHERE item_id = ?;', [id]);
+      const chunkSize = 400;
+      for (var i = 0; i < itemIds.length; i += chunkSize) {
+        final end =
+            (i + chunkSize > itemIds.length) ? itemIds.length : i + chunkSize;
+        final chunk = itemIds.sublist(i, end);
+        final placeholders = List.filled(chunk.length, '?').join(',');
+        _db.execute(
+          'DELETE FROM items WHERE id IN ($placeholders);',
+          chunk,
+        );
+        _db.execute(
+          'DELETE FROM items_fts WHERE item_id IN ($placeholders);',
+          chunk,
+        );
       }
       setMeta('updated_at', vaultUpdatedAt.toUtc().toIso8601String());
     });
@@ -379,57 +484,11 @@ class SqlcipherVaultStore {
   }
 
   void _insertItemRow(VaultItem item) {
-    _db.execute(
-      '''
-      INSERT OR REPLACE INTO items (
-        id, vault_id, category, title, subtitle,
-        tags_json, fields_json, password_history_json,
-        attachments_json, field_hlcs_json, item_hlc,
-        icon_name, is_favorite, is_archived,
-        deleted_at, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
-      ''',
-      [
-        item.id,
-        item.vaultId,
-        item.category.id,
-        item.title,
-        item.subtitle,
-        jsonEncode(item.tags),
-        jsonEncode(item.fields.map((f) => f.toJson()).toList()),
-        jsonEncode(item.passwordHistory.map((h) => h.toJson()).toList()),
-        jsonEncode(item.attachments.map((a) => a.toJson()).toList()),
-        jsonEncode(item.fieldHlcs),
-        item.itemHlc,
-        item.iconName,
-        item.isFavorite ? 1 : 0,
-        item.isArchived ? 1 : 0,
-        item.deletedAt?.toUtc().toIso8601String(),
-        item.createdAt.toUtc().toIso8601String(),
-        item.updatedAt.toUtc().toIso8601String(),
-      ],
-    );
+    _db.execute(_insertItemSql, _itemRowParams(item));
   }
 
   void _insertFtsRow(VaultItem item) {
-    final publicFields = item.fields
-        .where((f) => !f.isSensitive && f.value.trim().isNotEmpty)
-        .map((f) => f.value.trim())
-        .join(' ');
-    _db.execute(
-      '''
-      INSERT INTO items_fts (
-        item_id, title, subtitle, tags_text, public_fields_text
-      ) VALUES (?, ?, ?, ?, ?);
-      ''',
-      [
-        item.id,
-        item.title,
-        item.subtitle,
-        item.tags.join(' '),
-        publicFields,
-      ],
-    );
+    _db.execute(_insertFtsSql, _ftsRowParams(item));
   }
 
   VaultItem _rowToItem(Row row) {
@@ -474,19 +533,27 @@ class SqlcipherVaultStore {
     }
 
     try {
-      final fieldsRaw =
-          jsonDecode(row['fields_json'] as String? ?? '[]') as List<dynamic>;
-      final tagsRaw =
-          jsonDecode(row['tags_json'] as String? ?? '[]') as List<dynamic>;
-      final historyRaw =
-          jsonDecode(row['password_history_json'] as String? ?? '[]')
-              as List<dynamic>;
-      final attachmentsRaw =
-          jsonDecode(row['attachments_json'] as String? ?? '[]')
-              as List<dynamic>;
-      final fieldHlcsRaw =
-          jsonDecode(row['field_hlcs_json'] as String? ?? '{}')
-              as Map<String, dynamic>;
+      final fieldsStr = row['fields_json'] as String? ?? '[]';
+      final tagsStr = row['tags_json'] as String? ?? '[]';
+      final historyStr = row['password_history_json'] as String? ?? '[]';
+      final attachmentsStr = row['attachments_json'] as String? ?? '[]';
+      final fieldHlcsStr = row['field_hlcs_json'] as String? ?? '{}';
+
+      final fieldsRaw = fieldsStr == '[]'
+          ? const <dynamic>[]
+          : jsonDecode(fieldsStr) as List<dynamic>;
+      final tagsRaw = tagsStr == '[]'
+          ? const <dynamic>[]
+          : jsonDecode(tagsStr) as List<dynamic>;
+      final historyRaw = historyStr == '[]'
+          ? const <dynamic>[]
+          : jsonDecode(historyStr) as List<dynamic>;
+      final attachmentsRaw = attachmentsStr == '[]'
+          ? const <dynamic>[]
+          : jsonDecode(attachmentsStr) as List<dynamic>;
+      final fieldHlcsRaw = fieldHlcsStr == '{}'
+          ? const <String, dynamic>{}
+          : jsonDecode(fieldHlcsStr) as Map<String, dynamic>;
       final itemHlc = row['item_hlc'] as String? ?? '';
 
       return VaultItem(
@@ -495,25 +562,36 @@ class SqlcipherVaultStore {
         category: ItemCategory.fromId(row['category'] as String?),
         title: row['title'] as String? ?? '',
         subtitle: row['subtitle'] as String? ?? '',
-        fields: fieldsRaw
-            .map((e) => ItemField.fromJson(e as Map<String, dynamic>))
-            .toList(),
-        tags: tagsRaw.map((e) => e.toString()).toList(),
+        fields: fieldsRaw.isEmpty
+            ? const <ItemField>[]
+            : fieldsRaw
+                .map((e) => ItemField.fromJson(e as Map<String, dynamic>))
+                .toList(),
+        tags: tagsRaw.isEmpty
+            ? const <String>[]
+            : tagsRaw.map((e) => e.toString()).toList(),
         isFavorite: (row['is_favorite'] as int? ?? 0) == 1,
         isArchived: (row['is_archived'] as int? ?? 0) == 1,
         deletedAt: deletedAt,
         createdAt: createdAt,
         updatedAt: updatedAt,
-        passwordHistory: historyRaw
-            .map(
-              (e) => PasswordHistoryEntry.fromJson(e as Map<String, dynamic>),
-            )
-            .toList(),
-        attachments: attachmentsRaw
-            .map((e) => VaultAttachment.fromJson(e as Map<String, dynamic>))
-            .toList(),
+        passwordHistory: historyRaw.isEmpty
+            ? const <PasswordHistoryEntry>[]
+            : historyRaw
+                .map(
+                  (e) =>
+                      PasswordHistoryEntry.fromJson(e as Map<String, dynamic>),
+                )
+                .toList(),
+        attachments: attachmentsRaw.isEmpty
+            ? const <VaultAttachment>[]
+            : attachmentsRaw
+                .map((e) => VaultAttachment.fromJson(e as Map<String, dynamic>))
+                .toList(),
         itemHlc: itemHlc,
-        fieldHlcs: fieldHlcsRaw.map((k, v) => MapEntry(k, v.toString())),
+        fieldHlcs: fieldHlcsRaw.isEmpty
+            ? const <String, String>{}
+            : fieldHlcsRaw.map((k, v) => MapEntry(k, v.toString())),
         iconName: row['icon_name'] as String?,
       );
     } on FormatException catch (e) {

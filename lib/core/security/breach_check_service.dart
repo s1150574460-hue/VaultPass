@@ -17,10 +17,19 @@ class BreachCheckException implements Exception {
 /// Only sends the 5-character uppercase SHA-1 hash prefix to the API;
 /// plaintext passwords and full hashes never leave the device.
 class BreachCheckService {
-  BreachCheckService({http.Client? client}) : _client = client ?? http.Client();
+  BreachCheckService({http.Client? client})
+      : _client = client ?? http.Client(),
+        _ownsClient = client == null;
 
   final http.Client _client;
+  final bool _ownsClient;
   static final _sha1 = Sha1();
+
+  void close() {
+    if (_ownsClient) {
+      _client.close();
+    }
+  }
 
   static Future<String> sha1HexUpper(String input) async {
     final digest = await _sha1.hash(utf8.encode(input));
@@ -106,23 +115,28 @@ class BreachCheckService {
           );
         }
 
-        final suffixCounts = <String, int>{};
-        for (final rawLine in const LineSplitter().convert(resp.body)) {
-          final line = rawLine.trim();
+        final targets = <String, List<String>>{
+          for (final itemGroup in batch.value)
+            itemGroup.suffix: itemGroup.itemIds,
+        };
+        var remaining = targets.length;
+        final body = resp.body;
+        var pos = 0;
+        while (pos < body.length && remaining > 0) {
+          var end = body.indexOf('\n', pos);
+          if (end < 0) end = body.length;
+          final line = body.substring(pos, end).trim();
+          pos = end + 1;
           if (line.isEmpty) continue;
           final sep = line.indexOf(':');
           if (sep <= 0) continue;
           final suffix = line.substring(0, sep).trim().toUpperCase();
+          final itemIds = targets[suffix];
+          if (itemIds == null) continue;
+          remaining--;
           final count = int.tryParse(line.substring(sep + 1).trim()) ?? 0;
           if (count > 0) {
-            suffixCounts[suffix] = count;
-          }
-        }
-
-        for (final itemGroup in batch.value) {
-          final count = suffixCounts[itemGroup.suffix];
-          if (count != null && count > 0) {
-            for (final itemId in itemGroup.itemIds) {
+            for (final itemId in itemIds) {
               results[itemId] = count;
             }
           }

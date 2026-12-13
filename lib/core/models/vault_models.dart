@@ -22,11 +22,13 @@ enum ItemCategory {
   final String label;
   final String iconName;
 
+  static final Map<String, ItemCategory> _byId = {
+    for (final c in ItemCategory.values) c.id: c,
+  };
+
   static ItemCategory fromId(String? id) {
-    return ItemCategory.values.firstWhere(
-      (c) => c.id == id,
-      orElse: () => ItemCategory.login,
-    );
+    if (id == null) return ItemCategory.login;
+    return _byId[id] ?? ItemCategory.login;
   }
 }
 
@@ -47,11 +49,13 @@ enum FieldType {
   const FieldType(this.id);
   final String id;
 
+  static final Map<String, FieldType> _byId = {
+    for (final t in FieldType.values) t.id: t,
+  };
+
   static FieldType fromId(String? id) {
-    return FieldType.values.firstWhere(
-      (t) => t.id == id,
-      orElse: () => FieldType.text,
-    );
+    if (id == null) return FieldType.text;
+    return _byId[id] ?? FieldType.text;
   }
 }
 

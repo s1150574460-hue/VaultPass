@@ -295,7 +295,7 @@ class SidebarNav extends ConsumerWidget {
           s.unlockedVaults,
           s.selectedVaultId,
           s.filter,
-          s.breachCountsByItemId,
+          s.breachedItems.length,
           s.breachCheckedAt,
         ),
       ),
@@ -321,9 +321,10 @@ class SidebarNav extends ConsumerWidget {
     );
     final session = ref.read(vaultSessionProvider);
     final notifier = ref.read(vaultSessionProvider.notifier);
-    final report = session.auditReport;
-    final tags = session.allTags;
-    final attachmentCount = session.attachmentItems.length;
+    final report = (showAudit && showItemCount) ? session.auditReport : null;
+    final tags = showTags ? session.allTags : const <String>[];
+    final attachmentCount =
+        (showOthers && showItemCount) ? session.attachmentItems.length : 0;
 
     final allVaults = session.vaults;
     final unlockedVaults = allVaults
@@ -560,7 +561,7 @@ class SidebarNav extends ConsumerWidget {
                     icon: Icons.mark_chat_read_rounded,
                     iconColor: const Color(0xFF16A34A),
                     label: AuditFilterType.strong.localizedLabel(l10n),
-                    count: showItemCount ? report.strongItems.length : null,
+                    count: showItemCount ? report!.strongItems.length : null,
                     selected: _isAuditSelected(session, AuditFilterType.strong),
                     onTap: () => onSelectFilter(
                       const BrowseFilter(
@@ -591,7 +592,7 @@ class SidebarNav extends ConsumerWidget {
                     icon: Icons.lock_open_rounded,
                     iconColor: const Color(0xFFF97316),
                     label: AuditFilterType.weak.localizedLabel(l10n),
-                    count: showItemCount ? report.weakItems.length : null,
+                    count: showItemCount ? report!.weakItems.length : null,
                     selected: _isAuditSelected(session, AuditFilterType.weak),
                     onTap: () => onSelectFilter(
                       const BrowseFilter(
@@ -604,7 +605,7 @@ class SidebarNav extends ConsumerWidget {
                     icon: Icons.vpn_key_rounded,
                     iconColor: const Color(0xFFD97706),
                     label: AuditFilterType.similar.localizedLabel(l10n),
-                    count: showItemCount ? report.similarItems.length : null,
+                    count: showItemCount ? report!.similarItems.length : null,
                     selected: _isAuditSelected(session, AuditFilterType.similar),
                     onTap: () => onSelectFilter(
                       const BrowseFilter(
@@ -618,7 +619,7 @@ class SidebarNav extends ConsumerWidget {
                       icon: Icons.history_rounded,
                       iconColor: const Color(0xFF0284C7),
                       label: AuditFilterType.old.localizedLabel(l10n),
-                      count: showItemCount ? report.oldItems.length : null,
+                      count: showItemCount ? report!.oldItems.length : null,
                       selected: _isAuditSelected(session, AuditFilterType.old),
                       onTap: () => onSelectFilter(
                         const BrowseFilter(
@@ -631,7 +632,8 @@ class SidebarNav extends ConsumerWidget {
                     icon: Icons.phonelink_lock_rounded,
                     iconColor: const Color(0xFF2563EB),
                     label: AuditFilterType.missing2fa.localizedLabel(l10n),
-                    count: showItemCount ? report.missing2faItems.length : null,
+                    count:
+                        showItemCount ? report!.missing2faItems.length : null,
                     selected:
                         _isAuditSelected(session, AuditFilterType.missing2fa),
                     onTap: () => onSelectFilter(
@@ -645,7 +647,7 @@ class SidebarNav extends ConsumerWidget {
                     icon: Icons.credit_card_off_rounded,
                     iconColor: const Color(0xFF7C3AED),
                     label: AuditFilterType.expiring.localizedLabel(l10n),
-                    count: showItemCount ? report.expiringCards.length : null,
+                    count: showItemCount ? report!.expiringCards.length : null,
                     selected: _isAuditSelected(session, AuditFilterType.expiring),
                     onTap: () => onSelectFilter(
                       const BrowseFilter(

@@ -7,6 +7,7 @@ import 'hlc.dart';
 
 /// Field-level Hybrid Logical Clock stamping and CRDT-style LWW merge engine.
 class HlcMergeEngine {
+  static final Sha256 _sha256 = Sha256();
   static const String kTitle = 'title';
   static const String kSubtitle = 'subtitle';
   static const String kCategory = 'category';
@@ -81,13 +82,26 @@ class HlcMergeEngine {
       map[kIsArchived] = hlcStr;
       map[kDeletedAt] = hlcStr;
       map[kIconName] = hlcStr;
-      if (next.attachments.isNotEmpty) {
-        map[kAttachments] = hlcStr;
-      }
+      map[kAttachments] = hlcStr;
       for (final f in next.fields) {
         map[fieldKey(f.id)] = hlcStr;
       }
       return next.copyWith(itemHlc: hlcStr, fieldHlcs: map);
+    }
+
+    final prevBaseHlcStr = effectiveItemHlc(previous).toString();
+    for (final propKey in const [
+      kTitle,
+      kSubtitle,
+      kCategory,
+      kTags,
+      kIsFavorite,
+      kIsArchived,
+      kDeletedAt,
+      kIconName,
+      kAttachments,
+    ]) {
+      map.putIfAbsent(propKey, () => prevBaseHlcStr);
     }
 
     if (previous.title != next.title) map[kTitle] = hlcStr;
@@ -128,6 +142,24 @@ class HlcMergeEngine {
     return next.copyWith(itemHlc: hlcStr, fieldHlcs: map);
   }
 
+  static HlcTimestamp _effectiveFieldHlcWithBase(
+    VaultItem item,
+    String key,
+    HlcTimestamp baseHlc,
+  ) {
+    final raw = item.fieldHlcs[key];
+    if (raw == null || raw.isEmpty) {
+      return baseHlc;
+    }
+    final parsed = HlcTimestamp.tryParse(raw);
+    if (parsed == null) {
+      throw FormatException(
+        'Malformed fieldHlc for item ${item.id} ($key): $raw',
+      );
+    }
+    return parsed;
+  }
+
   /// Merges [local] and [remote] independently at field granularity using HLCs.
   static ({
     VaultItem merged,
@@ -143,8 +175,8 @@ class HlcMergeEngine {
       T localVal,
       T remoteVal,
     ) {
-      final lHlc = effectiveFieldHlc(local, key);
-      final rHlc = effectiveFieldHlc(remote, key);
+      final lHlc = _effectiveFieldHlcWithBase(local, key, localBaseHlc);
+      final rHlc = _effectiveFieldHlcWithBase(remote, key, remoteBaseHlc);
       final cmp = rHlc.compareTo(lHlc);
       if (cmp > 0) {
         mergedFieldHlcs[key] = rHlc.toString();
@@ -166,8 +198,10 @@ class HlcMergeEngine {
     final iconName = pickProp(kIconName, local.iconName, remote.iconName);
 
     // Merge attachments
-    final lAttHlc = effectiveFieldHlc(local, kAttachments);
-    final rAttHlc = effectiveFieldHlc(remote, kAttachments);
+    final lAttHlc =
+        _effectiveFieldHlcWithBase(local, kAttachments, localBaseHlc);
+    final rAttHlc =
+        _effectiveFieldHlcWithBase(remote, kAttachments, remoteBaseHlc);
     final List<VaultAttachment> attachments;
     final attCmp = rAttHlc.compareTo(lAttHlc);
     if (attCmp > 0) {
@@ -208,8 +242,8 @@ class HlcMergeEngine {
       final fk = fieldKey(fid);
       final lf = localFieldsMap[fid];
       final rf = remoteFieldsMap[fid];
-      final lHlc = effectiveFieldHlc(local, fk);
-      final rHlc = effectiveFieldHlc(remote, fk);
+      final lHlc = _effectiveFieldHlcWithBase(local, fk, localBaseHlc);
+      final rHlc = _effectiveFieldHlcWithBase(remote, fk, remoteBaseHlc);
 
       if (lf != null && rf != null) {
         if (rHlc.compareTo(lHlc) > 0) {
@@ -243,8 +277,8 @@ class HlcMergeEngine {
     for (final tid in tombstoneFieldIds) {
       final fk = fieldKey(tid);
       if (!mergedFieldHlcs.containsKey(fk)) {
-        final lHlc = effectiveFieldHlc(local, fk);
-        final rHlc = effectiveFieldHlc(remote, fk);
+        final lHlc = _effectiveFieldHlcWithBase(local, fk, localBaseHlc);
+        final rHlc = _effectiveFieldHlcWithBase(remote, fk, remoteBaseHlc);
         mergedFieldHlcs[fk] =
             (rHlc.compareTo(lHlc) > 0 ? rHlc : lHlc).toString();
       }
@@ -299,7 +333,7 @@ class HlcMergeEngine {
   /// Canonical SHA-256 hash of [item] used by remote `manifest.json` diffing.
   static Future<String> computeItemHash(VaultItem item) async {
     final encoded = utf8.encode(jsonEncode(item.toJson()));
-    final digest = await Sha256().hash(encoded);
+    final digest = await _sha256.hash(encoded);
     final sb = StringBuffer();
     for (final b in digest.bytes) {
       sb.write(b.toRadixString(16).padLeft(2, '0'));

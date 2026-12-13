@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:zxing2/qrcode.dart';
 import 'package:vaultpass/core/crypto/vault_crypto.dart';
 import 'package:vaultpass/core/models/vault_models.dart';
 import 'package:vaultpass/core/totp/qr_image_decoder.dart';
@@ -161,6 +162,85 @@ void main() {
       final decoded =
           await QrImageDecoder.decodeFromBytes(Uint8List.fromList([1, 2, 3, 4]));
       expect(decoded, isNull);
+    });
+
+    test('QrImageDecoder decodes valid QR RGBA and PNG bytes', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      const payload = 'otpauth://totp/GitHub:alice?secret=JBSWY3DPEHPK3PXP';
+      final qr = Encoder.encode(payload, ErrorCorrectionLevel.l);
+      final matrix = qr.matrix!;
+      const scale = 4;
+      const quiet = 4;
+      final w = (matrix.width + quiet * 2) * scale;
+      final h = (matrix.height + quiet * 2) * scale;
+      final rgba = Uint8List(w * h * 4);
+      rgba.fillRange(0, rgba.length, 255);
+      for (var my = 0; my < matrix.height; my++) {
+        for (var mx = 0; mx < matrix.width; mx++) {
+          if (matrix.get(mx, my) == 1) {
+            final startY = (my + quiet) * scale;
+            final startX = (mx + quiet) * scale;
+            for (var dy = 0; dy < scale; dy++) {
+              for (var dx = 0; dx < scale; dx++) {
+                final off = ((startY + dy) * w + (startX + dx)) * 4;
+                rgba[off] = 0;
+                rgba[off + 1] = 0;
+                rgba[off + 2] = 0;
+                rgba[off + 3] = 255;
+              }
+            }
+          }
+        }
+      }
+      expect(QrImageDecoder.decodeRgbaSync(rgba, w, h), payload);
+
+      // Wrap raw RGBA scanlines in a minimal valid PNG and test decodeFromBytes via dart:ui
+      final rawScanlines = BytesBuilder(copy: false);
+      for (var y = 0; y < h; y++) {
+        rawScanlines.addByte(0); // filter type 0
+        rawScanlines.add(rgba.sublist(y * w * 4, (y + 1) * w * 4));
+      }
+      final idatData = zlib.encode(rawScanlines.takeBytes());
+      int crc32(List<int> data) {
+        var crc = 0xFFFFFFFF;
+        for (final b in data) {
+          crc ^= b;
+          for (var i = 0; i < 8; i++) {
+            crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320 : crc >> 1;
+          }
+        }
+        return crc ^ 0xFFFFFFFF;
+      }
+
+      List<int> pngChunk(String type, List<int> data) {
+        final typeBytes = ascii.encode(type);
+        final out = BytesBuilder(copy: false);
+        final len = ByteData(4)..setUint32(0, data.length);
+        out.add(len.buffer.asUint8List());
+        out.add(typeBytes);
+        out.add(data);
+        final crcInput = [...typeBytes, ...data];
+        final crcBuf = ByteData(4)..setUint32(0, crc32(crcInput));
+        out.add(crcBuf.buffer.asUint8List());
+        return out.takeBytes();
+      }
+
+      final ihdr = ByteData(13)
+        ..setUint32(0, w)
+        ..setUint32(4, h)
+        ..setUint8(8, 8) // bit depth
+        ..setUint8(9, 6) // RGBA
+        ..setUint8(10, 0)
+        ..setUint8(11, 0)
+        ..setUint8(12, 0);
+      final png = BytesBuilder(copy: false)
+        ..add([137, 80, 78, 71, 13, 10, 26, 10])
+        ..add(pngChunk('IHDR', ihdr.buffer.asUint8List()))
+        ..add(pngChunk('IDAT', idatData))
+        ..add(pngChunk('IEND', const []));
+      final decodedPng =
+          await QrImageDecoder.decodeFromBytes(png.takeBytes());
+      expect(decodedPng, payload);
     });
 
     test('Rust native TOTP matches pure Dart across SHA1, SHA256, SHA512',

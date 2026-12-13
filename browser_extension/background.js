@@ -83,19 +83,34 @@
     });
   }
 
-  function tabsSendMessage(tabId, message) {
+  function tabsSendMessage(tabId, message, options) {
     if (isFirefox) {
-      return api.tabs.sendMessage(tabId, message);
+      return options
+        ? api.tabs.sendMessage(tabId, message, options)
+        : api.tabs.sendMessage(tabId, message);
     }
     return new Promise((resolve, reject) => {
-      api.tabs.sendMessage(tabId, message, (resp) => {
+      const cb = (resp) => {
         if (api.runtime.lastError) {
           reject(new Error(api.runtime.lastError.message));
         } else {
           resolve(resp);
         }
-      });
+      };
+      if (options) {
+        api.tabs.sendMessage(tabId, message, options, cb);
+      } else {
+        api.tabs.sendMessage(tabId, message, cb);
+      }
     });
+  }
+
+  function isSameOrigin(urlA, urlB) {
+    try {
+      return new URL(urlA).origin === new URL(urlB).origin;
+    } catch (_) {
+      return false;
+    }
   }
 
   function executeScript(details) {
@@ -615,9 +630,17 @@
     };
   }
 
+  let pendingActiveTabPromise = null;
+
   async function getActiveTab() {
-    const tabs = await tabsQuery({ active: true, currentWindow: true });
-    return tabs && tabs.length > 0 ? tabs[0] : null;
+    if (!pendingActiveTabPromise) {
+      pendingActiveTabPromise = tabsQuery({ active: true, currentWindow: true })
+        .then((tabs) => (tabs && tabs.length > 0 ? tabs[0] : null))
+        .finally(() => {
+          pendingActiveTabPromise = null;
+        });
+    }
+    return pendingActiveTabPromise;
   }
 
   async function handleExtensionMessage(message) {
@@ -705,88 +728,185 @@
         if (!/^https?:\/\//i.test(tabUrl)) {
           throw new Error('当前页面不支持自动填充（仅支持 http/https 网页）');
         }
-        const cred = await sendRpc('get_credential', {
-          itemId: message.itemId,
-          url: tabUrl,
-        });
-        const fillPayload = {
+
+        let cachedTabCred = null;
+        const getTabCred = async () => {
+          if (!cachedTabCred) {
+            cachedTabCred = await sendRpc('get_credential', {
+              itemId: message.itemId,
+              url: tabUrl,
+            });
+          }
+          return cachedTabCred;
+        };
+        const buildFillPayload = (cred) => ({
           type: 'VAULTPASS_FILL_CREDENTIALS',
           username: cred.username || '',
           email: cred.email || '',
           phone: cred.phone || '',
           accountName: cred.accountName || '',
           password: cred.password || '',
-        };
+        });
 
         let injectError = null;
         let execError = null;
         if (api.scripting && typeof api.scripting.executeScript === 'function') {
           let allFrames = true;
-          try {
-            await executeScript({
-              target: { tabId: tab.id, allFrames: true },
-              files: ['content.js'],
-            });
-          } catch (_) {
-            allFrames = false;
+          const runProbe = async () => {
+            try {
+              return await executeScript({
+                target: { tabId: tab.id, allFrames },
+                func: () =>
+                  typeof globalThis.__vaultPassProbeLoginInputs === 'function'
+                    ? globalThis.__vaultPassProbeLoginInputs()
+                    : { ok: false, missing: true, url: window.location.href },
+              });
+            } catch (err) {
+              if (allFrames) {
+                allFrames = false;
+                try {
+                  return await executeScript({
+                    target: { tabId: tab.id, allFrames: false },
+                    func: () =>
+                      typeof globalThis.__vaultPassProbeLoginInputs ===
+                      'function'
+                        ? globalThis.__vaultPassProbeLoginInputs()
+                        : { ok: false, missing: true, url: window.location.href },
+                  });
+                } catch (topErr) {
+                  execError = (topErr && topErr.message) || String(topErr);
+                  return [];
+                }
+              }
+              execError = (err && err.message) || String(err);
+              return [];
+            }
+          };
+
+          let probeResults = await runProbe();
+          const hasReadyMatch =
+            Array.isArray(probeResults) &&
+            probeResults.some((item) => item && item.result && item.result.ok);
+          const needsInject =
+            !hasReadyMatch &&
+            (!probeResults ||
+              probeResults.length === 0 ||
+              probeResults.some(
+                (item) => !item || !item.result || item.result.missing === true
+              ));
+
+          if (needsInject) {
             try {
               await executeScript({
-                target: { tabId: tab.id, allFrames: false },
+                target: { tabId: tab.id, allFrames },
                 files: ['content.js'],
               });
-            } catch (topErr) {
-              injectError = (topErr && topErr.message) || String(topErr);
+            } catch (_) {
+              allFrames = false;
+              try {
+                await executeScript({
+                  target: { tabId: tab.id, allFrames: false },
+                  files: ['content.js'],
+                });
+              } catch (topErr) {
+                injectError = (topErr && topErr.message) || String(topErr);
+              }
+            }
+            if (!injectError) {
+              probeResults = await runProbe();
             }
           }
 
-          let results = [];
-          try {
-            results = await executeScript({
-              target: { tabId: tab.id, allFrames },
-              func: (creds) =>
-                typeof globalThis.__vaultPassFillCredentials === 'function'
-                  ? globalThis.__vaultPassFillCredentials(creds)
-                  : { ok: false, filled: 0 },
-              args: [fillPayload],
+          const candidates = (probeResults || [])
+            .filter(
+              (item) =>
+                item &&
+                typeof item.frameId === 'number' &&
+                item.result &&
+                item.result.ok
+            )
+            .sort((a, b) => {
+              const score = (r) =>
+                r.hasPassword && r.hasAccount ? 3 : r.hasPassword ? 2 : 1;
+              const diff = score(b.result) - score(a.result);
+              if (diff !== 0) return diff;
+              const aSame =
+                a.frameId === 0 || isSameOrigin(a.result.url, tabUrl);
+              const bSame =
+                b.frameId === 0 || isSameOrigin(b.result.url, tabUrl);
+              if (aSame !== bSame) return aSame ? -1 : 1;
+              return a.frameId - b.frameId;
             });
-          } catch (err) {
-            execError = (err && err.message) || String(err);
-            results = [];
-          }
 
-          let totalFilled = 0;
-          let hadPasswordField = false;
+          let unauthorizedOnly = false;
           let frameError = null;
-          for (const item of results || []) {
-            const res = item && item.result;
-            if (!res) continue;
-            if (res.ok) {
-              totalFilled += res.filled || 0;
-              hadPasswordField = hadPasswordField || !!res.hadPasswordField;
-            } else if (!frameError && res.error) {
+          for (const candidate of candidates) {
+            const frameId = candidate.frameId;
+            const frameUrl = (candidate.result && candidate.result.url) || '';
+            let frameCred = null;
+            if (frameId === 0 || (frameUrl && isSameOrigin(frameUrl, tabUrl))) {
+              frameCred = await getTabCred();
+            } else if (/^https?:\/\//i.test(frameUrl)) {
+              try {
+                frameCred = await sendRpc('get_credential', {
+                  itemId: message.itemId,
+                  url: frameUrl,
+                });
+              } catch (_) {
+                unauthorizedOnly = true;
+                frameCred = null;
+              }
+            } else {
+              unauthorizedOnly = true;
+            }
+            if (!frameCred) continue;
+
+            let fillResults;
+            try {
+              fillResults = await executeScript({
+                target: { tabId: tab.id, frameIds: [frameId] },
+                func: (creds) =>
+                  typeof globalThis.__vaultPassFillCredentials === 'function'
+                    ? globalThis.__vaultPassFillCredentials(creds)
+                    : { ok: false, missing: true, filled: 0 },
+                args: [buildFillPayload(frameCred)],
+              });
+            } catch (err) {
+              frameError = (err && err.message) || String(err);
+              continue;
+            }
+            const res =
+              fillResults && fillResults[0] && fillResults[0].result;
+            if (res && res.ok && (res.filled || 0) > 0) {
+              return {
+                ok: true,
+                filled: res.filled || 0,
+                hadPasswordField: !!res.hadPasswordField,
+                totp: frameCred.totp || '',
+              };
+            }
+            if (!frameError && res && res.error) {
               frameError = res.error;
             }
           }
 
-          if (totalFilled > 0) {
-            return {
-              ok: true,
-              filled: totalFilled,
-              hadPasswordField,
-              totp: cred.totp || '',
-            };
-          }
-
-          if (results && results.length > 0) {
+          if (probeResults && probeResults.length > 0) {
+            if (unauthorizedOnly) {
+              throw new Error(
+                '当前页面输入框所属域名未获得该凭据授权，已阻止跨源填充'
+              );
+            }
             throw new Error(
               frameError || '未在当前页面找到可见的账号、邮箱、手机号或密码输入框'
             );
           }
         }
 
+        const cred = await getTabCred();
+        const fillPayload = buildFillPayload(cred);
         let fillResp;
         try {
-          fillResp = await tabsSendMessage(tab.id, fillPayload);
+          fillResp = await tabsSendMessage(tab.id, fillPayload, { frameId: 0 });
         } catch (err) {
           const rawMsg = (err && err.message) || '';
           if (rawMsg.includes('Receiving end does not exist')) {

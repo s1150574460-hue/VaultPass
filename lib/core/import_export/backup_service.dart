@@ -83,6 +83,12 @@ class VaultImportExportService {
   static const int maxImportCharacters = 50 * 1024 * 1024;
   static const _uuid = Uuid();
   static const _txtEntrySeparator = '========== [VaultPass Entry] ==========';
+  static final RegExp _tagSplitCommaSemi = RegExp(r'[;,]');
+  static final RegExp _tagSplitCommaSemiCn = RegExp(r'[;,，]');
+  static final RegExp _txtRuleDividerPattern = RegExp(r'^[-=*_]{4,}$');
+  static final RegExp _txtItemDividerPattern =
+      RegExp(r'^\[(项目|Item)\s*\d+\]$', caseSensitive: false);
+  static final RegExp _categoryParenPattern = RegExp(r'\(([a-zA-Z0-9_]+)\)$');
 
   static void _enforceTextSizeLimit(String text) {
     if (text.length > maxImportCharacters) {
@@ -133,17 +139,19 @@ class VaultImportExportService {
     }
     // UTF-16 LE BOM
     if (bytes.length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE) {
-      final codeUnits = <int>[];
-      for (var i = 2; i + 1 < bytes.length; i += 2) {
-        codeUnits.add(bytes[i] | (bytes[i + 1] << 8));
+      final count = (bytes.length - 2) ~/ 2;
+      final codeUnits = Uint16List(count);
+      for (var j = 0, i = 2; j < count; j++, i += 2) {
+        codeUnits[j] = bytes[i] | (bytes[i + 1] << 8);
       }
       return String.fromCharCodes(codeUnits);
     }
     // UTF-16 BE BOM
     if (bytes.length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF) {
-      final codeUnits = <int>[];
-      for (var i = 2; i + 1 < bytes.length; i += 2) {
-        codeUnits.add((bytes[i] << 8) | bytes[i + 1]);
+      final count = (bytes.length - 2) ~/ 2;
+      final codeUnits = Uint16List(count);
+      for (var j = 0, i = 2; j < count; j++, i += 2) {
+        codeUnits[j] = (bytes[i] << 8) | bytes[i + 1];
       }
       return String.fromCharCodes(codeUnits);
     }
@@ -332,25 +340,25 @@ class VaultImportExportService {
     final looksJson = trimmed.startsWith('{') || trimmed.startsWith('[');
 
     if (ext == 'json') {
-      return importFromJson(normalized, vaultId: vaultId);
+      return _importFromJsonNormalized(normalized, vaultId: vaultId);
     }
     if (ext == 'csv' || ext == 'tsv') {
       if (looksJson) {
-        return importFromJson(normalized, vaultId: vaultId);
+        return _importFromJsonNormalized(normalized, vaultId: vaultId);
       }
-      return importFromCsv(normalized, vaultId: vaultId);
+      return _importFromCsvNormalized(normalized, vaultId: vaultId);
     }
     if (ext == 'txt') {
-      return importFromTxt(normalized, vaultId: vaultId);
+      return _importFromTxtNormalized(normalized, vaultId: vaultId);
     }
 
     // No reliable extension provided
     if (looksJson) {
-      return importFromJson(normalized, vaultId: vaultId);
+      return _importFromJsonNormalized(normalized, vaultId: vaultId);
     }
-    final csvRes = importFromCsv(normalized, vaultId: vaultId);
+    final csvRes = _importFromCsvNormalized(normalized, vaultId: vaultId);
     if (csvRes.items.isNotEmpty) return csvRes;
-    return importFromTxt(normalized, vaultId: vaultId);
+    return _importFromTxtNormalized(normalized, vaultId: vaultId);
   }
 
   // ---------------------------------------------------------------------------
@@ -362,7 +370,13 @@ class VaultImportExportService {
     required String vaultId,
   }) {
     _enforceTextSizeLimit(csvContent);
-    final normalized = _normalizeText(csvContent);
+    return _importFromCsvNormalized(_normalizeText(csvContent), vaultId: vaultId);
+  }
+
+  static VaultImportResult _importFromCsvNormalized(
+    String normalized, {
+    required String vaultId,
+  }) {
     if (normalized.trim().isEmpty) {
       return const VaultImportResult(items: [], detectedFormat: '空 CSV');
     }
@@ -1010,7 +1024,7 @@ class VaultImportExportService {
       final tags = rawTags.isEmpty
           ? <String>[]
           : rawTags
-              .split(RegExp(r'[;,]'))
+              .split(_tagSplitCommaSemi)
               .map((t) => t.trim())
               .where((t) => t.isNotEmpty)
               .toSet()
@@ -1067,7 +1081,17 @@ class VaultImportExportService {
     required String vaultId,
   }) {
     _enforceTextSizeLimit(jsonContent);
-    final normalized = _normalizeText(jsonContent).trim();
+    return _importFromJsonNormalized(
+      _normalizeText(jsonContent),
+      vaultId: vaultId,
+    );
+  }
+
+  static VaultImportResult _importFromJsonNormalized(
+    String normalizedText, {
+    required String vaultId,
+  }) {
+    final normalized = normalizedText.trim();
     if (normalized.isEmpty) {
       return const VaultImportResult(items: [], detectedFormat: '空 JSON');
     }
@@ -1718,7 +1742,7 @@ class VaultImportExportService {
         tags.addAll(rawTags.map((e) => e.toString().trim()).where((s) => s.isNotEmpty));
       } else if (rawTags is String && rawTags.trim().isNotEmpty) {
         tags.addAll(
-          rawTags.split(RegExp(r'[;,]')).map((s) => s.trim()).where((s) => s.isNotEmpty),
+          rawTags.split(_tagSplitCommaSemi).map((s) => s.trim()).where((s) => s.isNotEmpty),
         );
       }
 
@@ -1788,14 +1812,23 @@ class VaultImportExportService {
     required String vaultId,
   }) {
     _enforceTextSizeLimit(txtContent);
-    final normalized = _normalizeText(txtContent);
+    return _importFromTxtNormalized(
+      _normalizeText(txtContent),
+      vaultId: vaultId,
+    );
+  }
+
+  static VaultImportResult _importFromTxtNormalized(
+    String normalized, {
+    required String vaultId,
+  }) {
     if (normalized.trim().isEmpty) {
       return const VaultImportResult(items: [], detectedFormat: '空 TXT');
     }
     final trimmed = normalized.trimLeft();
     if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
       try {
-        return importFromJson(normalized, vaultId: vaultId);
+        return _importFromJsonNormalized(normalized, vaultId: vaultId);
       } on FormatException {
         // Continue to TXT parsing
       }
@@ -1807,9 +1840,8 @@ class VaultImportExportService {
     final hasExplicitSeparator = !hasVaultPassMarker &&
         lines.any((l) {
           final t = l.trim();
-          return RegExp(r'^[-=*_]{4,}$').hasMatch(t) ||
-              RegExp(r'^\[(项目|Item)\s*\d+\]$', caseSensitive: false)
-                  .hasMatch(t);
+          return _txtRuleDividerPattern.hasMatch(t) ||
+              _txtItemDividerPattern.hasMatch(t);
         });
 
     final blocks = <List<String>>[];
@@ -1828,9 +1860,8 @@ class VaultImportExportService {
           t.startsWith('=== VaultPass') ||
           t == '========================================' ||
           (!hasVaultPassMarker &&
-              (RegExp(r'^[-=*_]{4,}$').hasMatch(t) ||
-                  RegExp(r'^\[(项目|Item)\s*\d+\]$', caseSensitive: false)
-                      .hasMatch(t)));
+              (_txtRuleDividerPattern.hasMatch(t) ||
+                  _txtItemDividerPattern.hasMatch(t)));
       if (isDivider) {
         flushBlock();
         continue;
@@ -1985,7 +2016,7 @@ class VaultImportExportService {
               keyLower == 'folders') {
             tags.addAll(
               val
-                  .split(RegExp(r'[;,，]'))
+                  .split(_tagSplitCommaSemiCn)
                   .map((t) => t.trim())
                   .where((t) => t.isNotEmpty),
             );
@@ -2398,7 +2429,7 @@ class VaultImportExportService {
     if (clean.isEmpty) return ItemCategory.login;
 
     // Extract `(id)` from formats like `登录 (login)`
-    final parenMatch = RegExp(r'\(([a-zA-Z0-9_]+)\)$').firstMatch(clean);
+    final parenMatch = _categoryParenPattern.firstMatch(clean);
     if (parenMatch != null) {
       clean = parenMatch.group(1)!;
     }
@@ -2548,6 +2579,36 @@ class VaultImportExportService {
     ];
   }
 
+  static final ({
+    Map<String, String> exactHostToId,
+    Map<String, String> idPartToId,
+    Map<String, String> keywordHostToId,
+  }) _loginIconLookup = () {
+    final exactHostToId = <String, String>{};
+    final idPartToId = <String, String>{};
+    final keywordHostToId = <String, String>{};
+    for (final tpl in LoginTemplates.all) {
+      final tplHost = Uri.tryParse(tpl.url)?.host.toLowerCase() ?? '';
+      if (tplHost.isNotEmpty) {
+        exactHostToId.putIfAbsent(tplHost, () => tpl.id);
+      }
+      if (tpl.id.length >= 4) {
+        idPartToId.putIfAbsent(tpl.id.toLowerCase(), () => tpl.id);
+      }
+      for (final kw in tpl.keywords) {
+        final k = kw.toLowerCase();
+        if (k.contains('.')) {
+          keywordHostToId.putIfAbsent(k, () => tpl.id);
+        }
+      }
+    }
+    return (
+      exactHostToId: exactHostToId,
+      idPartToId: idPartToId,
+      keywordHostToId: keywordHostToId,
+    );
+  }();
+
   static String? _matchLoginIconByUrl(String url, String title) {
     final trimmedUrl = url.trim();
     if (trimmedUrl.isEmpty) return null;
@@ -2557,22 +2618,32 @@ class VaultImportExportService {
     final host = uri?.host.toLowerCase() ?? '';
     if (host.isEmpty) return null;
 
-    final hostParts = host.split('.');
-    for (final tpl in LoginTemplates.all) {
-      final tplHost = Uri.tryParse(tpl.url)?.host.toLowerCase() ?? '';
-      if (tplHost.isNotEmpty &&
-          (host == tplHost || host.endsWith('.$tplHost'))) {
-        return tpl.id;
-      }
-      if (tpl.id.length >= 4 && hostParts.contains(tpl.id.toLowerCase())) {
-        return tpl.id;
-      }
-      for (final kw in tpl.keywords) {
-        final k = kw.toLowerCase();
-        if (k.contains('.') && (host == k || host.endsWith('.$k'))) {
-          return tpl.id;
-        }
-      }
+    final lookup = _loginIconLookup;
+    final direct = lookup.exactHostToId[host];
+    if (direct != null) return direct;
+
+    // Walk suffix boundaries of `host` (e.g. a.b.github.com -> b.github.com -> github.com)
+    var dotIdx = host.indexOf('.');
+    while (dotIdx >= 0 && dotIdx + 1 < host.length) {
+      final suffix = host.substring(dotIdx + 1);
+      final hit = lookup.exactHostToId[suffix];
+      if (hit != null) return hit;
+      dotIdx = host.indexOf('.', dotIdx + 1);
+    }
+
+    for (final part in host.split('.')) {
+      final hit = lookup.idPartToId[part];
+      if (hit != null) return hit;
+    }
+
+    final kwDirect = lookup.keywordHostToId[host];
+    if (kwDirect != null) return kwDirect;
+    dotIdx = host.indexOf('.');
+    while (dotIdx >= 0 && dotIdx + 1 < host.length) {
+      final suffix = host.substring(dotIdx + 1);
+      final hit = lookup.keywordHostToId[suffix];
+      if (hit != null) return hit;
+      dotIdx = host.indexOf('.', dotIdx + 1);
     }
     return null;
   }

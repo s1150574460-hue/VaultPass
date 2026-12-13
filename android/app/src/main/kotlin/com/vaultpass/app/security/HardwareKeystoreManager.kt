@@ -37,9 +37,10 @@ object HardwareKeystoreManager {
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
     private const val KEY_ALIAS_PREFIX = "vaultpass_hw_dek_"
     private const val GCM_TAG_BITS = 128
+    private val SAFE_ALIAS_REGEX = Regex("^[a-zA-Z0-9_-]+$")
 
     private fun safeAlias(vaultId: String): String {
-        require(Regex("^[a-zA-Z0-9_-]+$").matches(vaultId)) {
+        require(SAFE_ALIAS_REGEX.matches(vaultId)) {
             "Invalid vaultId"
         }
         return "$KEY_ALIAS_PREFIX$vaultId"

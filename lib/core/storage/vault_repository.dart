@@ -480,6 +480,8 @@ class VaultRepository {
     }
   }
 
+  static final RegExp _safeVaultIdRegex = RegExp(r'^[a-zA-Z0-9_-]+$');
+
   Future<File> _indexFile() async {
     final dir = await _vaultsDir();
     return File('${dir.path}${Platform.pathSeparator}vaults_index.json');
@@ -502,10 +504,16 @@ class VaultRepository {
     }
     try {
       final list = jsonDecode(raw) as List<dynamic>;
-      return list
+      final summaries = list
           .map((e) => VaultSummary.fromJson(e as Map<String, dynamic>))
-          .where((v) => File(v.filePath).existsSync())
-          .toList();
+          .toList(growable: false);
+      final existsList = await Future.wait(
+        summaries.map((v) => File(v.filePath).exists()),
+      );
+      return [
+        for (var i = 0; i < summaries.length; i++)
+          if (existsList[i]) summaries[i],
+      ];
     } on FormatException catch (e) {
       AppDiagnostics.record(
         'storage.index',
@@ -588,52 +596,57 @@ class VaultRepository {
       useIsolate: true,
     );
 
-    final now = DateTime.now().toUtc();
-    final data = VaultData(
-      vaultId: vaultId,
-      schemaVersion: SqlcipherVaultStore.currentSchemaVersion,
-      items: const [],
-      updatedAt: now,
-    );
-
-    final aadHash =
-        await SqlcipherVaultStore.computeHeaderAadSha256(keys.header);
-    closeVaultStore(vaultId);
-    final store = SqlcipherVaultStore.open(dbPath: dbPath, dek: keys.dek);
     try {
-      store.replaceAllItems(data, headerAadSha256: aadHash);
-      await _writeHeaderFile(File(headerPath), keys.header);
-      _openStores[vaultId] = store;
+      final now = DateTime.now().toUtc();
+      final data = VaultData(
+        vaultId: vaultId,
+        schemaVersion: SqlcipherVaultStore.currentSchemaVersion,
+        items: const [],
+        updatedAt: now,
+      );
+
+      final aadHash =
+          await SqlcipherVaultStore.computeHeaderAadSha256(keys.header);
+      closeVaultStore(vaultId);
+      final store = SqlcipherVaultStore.open(dbPath: dbPath, dek: keys.dek);
+      try {
+        store.replaceAllItems(data, headerAadSha256: aadHash);
+        await _writeHeaderFile(File(headerPath), keys.header);
+        _openStores[vaultId] = store;
+      } catch (_) {
+        store.close();
+        rethrow;
+      }
+
+      if (enableBiometric) {
+        await _keyStore.saveDek(vaultId, keys.dek);
+      }
+
+      final summary = VaultSummary(
+        id: vaultId,
+        name: name,
+        iconName: iconName,
+        colorValue: colorValue,
+        filePath: dbPath,
+        storageEngine: 'sqlcipher',
+        biometricEnabled: enableBiometric,
+        createdAt: now,
+      );
+
+      final existing = await listVaults();
+      await _saveVaultIndex([...existing, summary]);
+
+      return UnlockedVault(
+        summary: summary,
+        header: keys.header,
+        data: data,
+        dek: keys.dek,
+      );
     } catch (_) {
-      store.close();
+      closeVaultStore(vaultId);
       VaultCrypto.zeroize(keys.dek);
       rethrow;
     }
-
-    if (enableBiometric) {
-      await _keyStore.saveDek(vaultId, keys.dek);
-    }
-
-    final summary = VaultSummary(
-      id: vaultId,
-      name: name,
-      iconName: iconName,
-      colorValue: colorValue,
-      filePath: dbPath,
-      storageEngine: 'sqlcipher',
-      biometricEnabled: enableBiometric,
-      createdAt: now,
-    );
-
-    final existing = await listVaults();
-    await _saveVaultIndex([...existing, summary]);
-
-    return UnlockedVault(
-      summary: summary,
-      header: keys.header,
-      data: data,
-      dek: keys.dek,
-    );
   }
 
   Future<UnlockedVault> unlockWithPassword(
@@ -874,10 +887,11 @@ class VaultRepository {
     );
   }
 
-  Future<void> updateSummary(VaultSummary updated) async {
+  Future<List<VaultSummary>> updateSummary(VaultSummary updated) async {
     final list = await listVaults();
     final next = list.map((v) => v.id == updated.id ? updated : v).toList();
     await _saveVaultIndex(next);
+    return next;
   }
 
   Future<bool> verifyMasterPassword(
@@ -1128,6 +1142,7 @@ class VaultRepository {
       overrideName: overrideName,
       preserveVaultId: preserveVaultId,
       restoredAttachments: restored.restoredAttachments,
+      attachmentsAlreadyVerified: restored.fromV2Incremental,
     );
   }
 
@@ -1139,159 +1154,174 @@ class VaultRepository {
     String? overrideName,
     bool preserveVaultId = true,
     Map<String, Uint8List> restoredAttachments = const {},
+    bool attachmentsAlreadyVerified = false,
   }) async {
-    final existing = await listVaults();
-    final safeOrigId = origHeader.vaultId;
-    final hasValidOrigId =
-        RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(safeOrigId);
-    final idConflict = existing.any((v) => v.id == safeOrigId);
-    final shouldPreserveId =
-        preserveVaultId && hasValidOrigId && !idConflict;
+    String? targetVaultId;
+    try {
+      final existing = await listVaults();
+      final safeOrigId = origHeader.vaultId;
+      final hasValidOrigId = _safeVaultIdRegex.hasMatch(safeOrigId);
+      final idConflict = existing.any((v) => v.id == safeOrigId);
+      final shouldPreserveId =
+          preserveVaultId && hasValidOrigId && !idConflict;
 
-    final targetVaultId = shouldPreserveId ? safeOrigId : _uuid.v4();
-    final dir = await _vaultsDir();
-    final dbPath = _dbPathForVault(dir, targetVaultId);
-    final headerPath = _headerFilePathFromDbPath(dbPath);
-    final name = (overrideName != null && overrideName.trim().isNotEmpty)
-        ? overrideName.trim()
-        : origHeader.vaultName;
+      final resolvedVaultId = shouldPreserveId ? safeOrigId : _uuid.v4();
+      targetVaultId = resolvedVaultId;
+      final dir = await _vaultsDir();
+      final dbPath = _dbPathForVault(dir, resolvedVaultId);
+      final headerPath = _headerFilePathFromDbPath(dbPath);
+      final name = (overrideName != null && overrideName.trim().isNotEmpty)
+          ? overrideName.trim()
+          : origHeader.vaultName;
 
-    final VaultHeader targetHeader;
-    final VaultData targetData;
-    final now = DateTime.now().toUtc();
+      final VaultHeader targetHeader;
+      final VaultData targetData;
+      final now = DateTime.now().toUtc();
 
-    final attMetaById = <String, ({String itemId, VaultAttachment meta})>{};
-    for (final item in origData.items) {
-      for (final att in item.attachments) {
-        attMetaById[att.id] = (itemId: item.id, meta: att);
-      }
-    }
-    for (final attId in restoredAttachments.keys) {
-      if (!attMetaById.containsKey(attId)) {
-        throw VaultDecryptionException('备份包含未被引用的附件数据: $attId');
-      }
-    }
-
-    if (shouldPreserveId) {
-      final renamedHeader = origHeader.copyWith(vaultName: name);
-      targetHeader = renamedHeader.formatVersion < VaultHeader.currentFormatVersion
-          ? await VaultCrypto.rewrapHeaderWithNewPassword(
-              currentHeader: renamedHeader,
-              dek: dek,
-              newMasterPassword: masterPassword,
-              useIsolate: true,
-            )
-          : renamedHeader;
-      targetData = origData.copyWith(
-        schemaVersion: SqlcipherVaultStore.currentSchemaVersion,
-      );
-      for (final entry in restoredAttachments.entries) {
-        final ref = attMetaById[entry.key]!;
-        await AttachmentStore.verifyEncryptedBytes(
-          vpaBytes: entry.value,
-          vaultId: targetVaultId,
-          itemId: ref.itemId,
-          attachment: ref.meta,
-          dek: dek,
-        );
-      }
-      for (final entry in restoredAttachments.entries) {
-        final f = await _attachmentStore.attachmentFile(targetVaultId, entry.key);
-        final tmp = File('${f.path}.tmp');
-        await tmp.writeAsBytes(entry.value, flush: true);
-        if (await f.exists()) await f.delete();
-        await tmp.rename(f.path);
-      }
-    } else {
-      final newHeader = origHeader.copyWith(
-        vaultId: targetVaultId,
-        vaultName: name,
-      );
-      targetHeader = await VaultCrypto.rewrapHeaderWithNewPassword(
-        currentHeader: newHeader,
-        dek: dek,
-        newMasterPassword: masterPassword,
-        useIsolate: true,
-      );
-
-      final remappedItems = <VaultItem>[];
+      final attMetaById = <String, ({String itemId, VaultAttachment meta})>{};
       for (final item in origData.items) {
-        var nextAtts = item.attachments;
-        if (restoredAttachments.isNotEmpty && item.attachments.isNotEmpty) {
-          final updatedAtts = <VaultAttachment>[];
-          for (final att in item.attachments) {
-            final vpaBytes = restoredAttachments[att.id];
-            if (vpaBytes != null) {
-              // Decrypt & re-bind AAD to targetVaultId purely in memory to avoid
-              // colliding with any existing local vault sharing safeOrigId.
-              final plain = await AttachmentStore.decryptFromVpaBytes(
-                vpaBytes: vpaBytes,
-                vaultId: safeOrigId,
-                itemId: item.id,
-                attachment: att,
-                dek: dek,
-              );
-              try {
-                final reEncrypted = await _attachmentStore.encryptBytes(
-                  vaultId: targetVaultId,
+        for (final att in item.attachments) {
+          attMetaById[att.id] = (itemId: item.id, meta: att);
+        }
+      }
+      for (final attId in restoredAttachments.keys) {
+        if (!attMetaById.containsKey(attId)) {
+          throw VaultDecryptionException('备份包含未被引用的附件数据: $attId');
+        }
+      }
+
+      if (shouldPreserveId) {
+        final renamedHeader = origHeader.copyWith(vaultName: name);
+        targetHeader =
+            renamedHeader.formatVersion < VaultHeader.currentFormatVersion
+                ? await VaultCrypto.rewrapHeaderWithNewPassword(
+                    currentHeader: renamedHeader,
+                    dek: dek,
+                    newMasterPassword: masterPassword,
+                    useIsolate: true,
+                  )
+                : renamedHeader;
+        targetData = origData.copyWith(
+          schemaVersion: SqlcipherVaultStore.currentSchemaVersion,
+        );
+        if (!attachmentsAlreadyVerified) {
+          for (final entry in restoredAttachments.entries) {
+            final ref = attMetaById[entry.key]!;
+            await AttachmentStore.verifyEncryptedBytes(
+              vpaBytes: entry.value,
+              vaultId: resolvedVaultId,
+              itemId: ref.itemId,
+              attachment: ref.meta,
+              dek: dek,
+            );
+          }
+        }
+        for (final entry in restoredAttachments.entries) {
+          final f = await _attachmentStore.attachmentFile(
+            resolvedVaultId,
+            entry.key,
+          );
+          final tmp = File('${f.path}.tmp');
+          await tmp.writeAsBytes(entry.value, flush: true);
+          if (await f.exists()) await f.delete();
+          await tmp.rename(f.path);
+        }
+      } else {
+        final newHeader = origHeader.copyWith(
+          vaultId: resolvedVaultId,
+          vaultName: name,
+        );
+        targetHeader = await VaultCrypto.rewrapHeaderWithNewPassword(
+          currentHeader: newHeader,
+          dek: dek,
+          newMasterPassword: masterPassword,
+          useIsolate: true,
+        );
+
+        final remappedItems = <VaultItem>[];
+        for (final item in origData.items) {
+          var nextAtts = item.attachments;
+          if (restoredAttachments.isNotEmpty && item.attachments.isNotEmpty) {
+            final updatedAtts = <VaultAttachment>[];
+            for (final att in item.attachments) {
+              final vpaBytes = restoredAttachments[att.id];
+              if (vpaBytes != null) {
+                // Decrypt & re-bind AAD to resolvedVaultId purely in memory to
+                // avoid colliding with any existing local vault sharing safeOrigId.
+                final plain = await AttachmentStore.decryptFromVpaBytes(
+                  vpaBytes: vpaBytes,
+                  vaultId: safeOrigId,
                   itemId: item.id,
-                  bytes: plain,
-                  fileName: att.fileName,
-                  mimeType: att.mimeType,
-                  chunkSize: att.chunkSize,
+                  attachment: att,
                   dek: dek,
                 );
-                updatedAtts.add(reEncrypted);
-              } finally {
-                VaultCrypto.zeroize(plain);
+                try {
+                  final reEncrypted = await _attachmentStore.encryptBytes(
+                    vaultId: resolvedVaultId,
+                    itemId: item.id,
+                    bytes: plain,
+                    fileName: att.fileName,
+                    mimeType: att.mimeType,
+                    chunkSize: att.chunkSize,
+                    dek: dek,
+                  );
+                  updatedAtts.add(reEncrypted);
+                } finally {
+                  VaultCrypto.zeroize(plain);
+                }
+              } else {
+                updatedAtts.add(att);
               }
-            } else {
-              updatedAtts.add(att);
             }
+            nextAtts = updatedAtts;
           }
-          nextAtts = updatedAtts;
+          remappedItems.add(
+            item.copyWith(vaultId: resolvedVaultId, attachments: nextAtts),
+          );
         }
-        remappedItems.add(
-          item.copyWith(vaultId: targetVaultId, attachments: nextAtts),
+        targetData = origData.copyWith(
+          vaultId: resolvedVaultId,
+          schemaVersion: SqlcipherVaultStore.currentSchemaVersion,
+          items: remappedItems,
+          updatedAt: now,
         );
       }
-      targetData = origData.copyWith(
-        vaultId: targetVaultId,
-        schemaVersion: SqlcipherVaultStore.currentSchemaVersion,
-        items: remappedItems,
-        updatedAt: now,
-      );
-    }
 
-    final aadHash =
-        await SqlcipherVaultStore.computeHeaderAadSha256(targetHeader);
-    closeVaultStore(targetVaultId);
-    final store = SqlcipherVaultStore.open(dbPath: dbPath, dek: dek);
-    try {
-      store.replaceAllItems(targetData, headerAadSha256: aadHash);
-      await _writeHeaderFile(File(headerPath), targetHeader);
-      _openStores[targetVaultId] = store;
+      final aadHash =
+          await SqlcipherVaultStore.computeHeaderAadSha256(targetHeader);
+      closeVaultStore(resolvedVaultId);
+      final store = SqlcipherVaultStore.open(dbPath: dbPath, dek: dek);
+      try {
+        store.replaceAllItems(targetData, headerAadSha256: aadHash);
+        await _writeHeaderFile(File(headerPath), targetHeader);
+        _openStores[resolvedVaultId] = store;
+      } catch (_) {
+        store.close();
+        rethrow;
+      }
+
+      final summary = VaultSummary(
+        id: resolvedVaultId,
+        name: name,
+        filePath: dbPath,
+        storageEngine: 'sqlcipher',
+        createdAt: now,
+      );
+      await _saveVaultIndex([...existing, summary]);
+
+      return UnlockedVault(
+        summary: summary,
+        header: targetHeader,
+        data: targetData,
+        dek: dek,
+      );
     } catch (_) {
-      store.close();
+      if (targetVaultId != null) {
+        closeVaultStore(targetVaultId);
+      }
       VaultCrypto.zeroize(dek);
       rethrow;
     }
-
-    final summary = VaultSummary(
-      id: targetVaultId,
-      name: name,
-      filePath: dbPath,
-      storageEngine: 'sqlcipher',
-      createdAt: now,
-    );
-    await _saveVaultIndex([...existing, summary]);
-
-    return UnlockedVault(
-      summary: summary,
-      header: targetHeader,
-      data: targetData,
-      dek: dek,
-    );
   }
 
   Future<UnlockedVault> renameVault(UnlockedVault vault, String newName) async {
@@ -1311,6 +1341,9 @@ class VaultRepository {
   }
 
   Future<void> deleteVault(String vaultId) async {
+    if (!_safeVaultIdRegex.hasMatch(vaultId)) {
+      throw ArgumentError.value(vaultId, 'vaultId', 'Invalid vault ID');
+    }
     closeVaultStore(vaultId);
     final dir = await _vaultsDir();
     final list = await listVaults();
@@ -1344,12 +1377,7 @@ class VaultRepository {
       }
     }
 
-    final attDir = Directory(
-      '${dir.path}${Platform.pathSeparator}attachments${Platform.pathSeparator}$vaultId',
-    );
-    if (await attDir.exists()) {
-      await attDir.delete(recursive: true);
-    }
+    await _attachmentStore.deleteVaultAttachments(vaultId);
 
     await _keyStore.deleteDek(vaultId);
     await _keyStore.deletePinEnvelope(vaultId);

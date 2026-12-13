@@ -444,6 +444,16 @@ class VaultCrypto {
     required Uint8List key,
     Uint8List? aad,
   }) async {
+    if (key.length != 32) {
+      throw ArgumentError.value(
+        key.length,
+        'key.length',
+        'AES-256-GCM key must be 32 bytes',
+      );
+    }
+    if (nonce.length != 12 || tag.length != 16) {
+      throw VaultDecryptionException('密文参数长度无效');
+    }
     try {
       if (isNativeCryptoActive) {
         try {
@@ -708,31 +718,50 @@ class VaultCrypto {
     required VaultHeader header,
     required Uint8List dek,
     Map<String, Uint8List> attachments = const {},
+    bool useIsolate = true,
   }) async {
-    final updatedHeader = header.copyWith(updatedAt: DateTime.now().toUtc());
-    final payloadBytes = Uint8List.fromList(utf8.encode(data.toJsonString()));
-    try {
-      final payloadBlob = await encryptAesGcm(
-        payloadBytes,
-        dek,
-        aad: updatedHeader.toAadBytes(),
-      );
-      final encodedAttachments = <String, String>{};
-      for (final entry in attachments.entries) {
-        if (!_safeAttachmentIdPattern.hasMatch(entry.key)) {
-          throw ArgumentError('Invalid attachment ID: ${entry.key}');
+    Future<String> runEncrypt(Uint8List activeDek) async {
+      final updatedHeader = header.copyWith(updatedAt: DateTime.now().toUtc());
+      final payloadBytes = Uint8List.fromList(utf8.encode(data.toJsonString()));
+      try {
+        final payloadBlob = await encryptAesGcm(
+          payloadBytes,
+          activeDek,
+          aad: updatedHeader.toAadBytes(),
+        );
+        final encodedAttachments = <String, String>{};
+        for (final entry in attachments.entries) {
+          if (!_safeAttachmentIdPattern.hasMatch(entry.key)) {
+            throw ArgumentError('Invalid attachment ID: ${entry.key}');
+          }
+          encodedAttachments[entry.key] = base64Encode(entry.value);
         }
-        encodedAttachments[entry.key] = base64Encode(entry.value);
+        final container = <String, dynamic>{
+          'magic': 'VAULTPASS_VPX',
+          'header': updatedHeader.toJson(),
+          'payload': payloadBlob.toJson(),
+          if (encodedAttachments.isNotEmpty) 'attachments': encodedAttachments,
+        };
+        return const JsonEncoder.withIndent('  ').convert(container);
+      } finally {
+        zeroize(payloadBytes);
       }
-      final container = <String, dynamic>{
-        'magic': 'VAULTPASS_VPX',
-        'header': updatedHeader.toJson(),
-        'payload': payloadBlob.toJson(),
-        if (encodedAttachments.isNotEmpty) 'attachments': encodedAttachments,
-      };
-      return const JsonEncoder.withIndent('  ').convert(container);
+    }
+
+    if (!useIsolate) {
+      return runEncrypt(dek);
+    }
+    final dekCopy = Uint8List.fromList(dek);
+    try {
+      return await Isolate.run(() async {
+        try {
+          return await runEncrypt(dekCopy);
+        } finally {
+          zeroize(dekCopy);
+        }
+      });
     } finally {
-      zeroize(payloadBytes);
+      zeroize(dekCopy);
     }
   }
 
@@ -742,6 +771,65 @@ class VaultCrypto {
     String? masterPassword,
     Uint8List? dek,
     bool useIsolate = true,
+  }) async {
+    if (!useIsolate) {
+      return _decryptVaultContainerSync(
+        jsonEnvelope,
+        masterPassword: masterPassword,
+        dek: dek,
+        useIsolate: false,
+      );
+    }
+    final hasCallerDek = dek != null;
+    final dekCopy = dek == null ? null : Uint8List.fromList(dek);
+    try {
+      return await Isolate.run(() async {
+        try {
+          final res = await _decryptVaultContainerSync(
+            jsonEnvelope,
+            masterPassword: masterPassword,
+            dek: dekCopy,
+            useIsolate: false,
+          );
+          if (hasCallerDek) {
+            return DecryptedVaultResult(
+              header: res.header,
+              data: res.data,
+              dek: Uint8List(0),
+              repairedVaultName: res.repairedVaultName,
+              attachments: res.attachments,
+            );
+          }
+          return res;
+        } finally {
+          if (dekCopy != null) {
+            zeroize(dekCopy);
+          }
+        }
+      }).then((res) {
+        if (dek != null) {
+          return DecryptedVaultResult(
+            header: res.header,
+            data: res.data,
+            dek: dek,
+            repairedVaultName: res.repairedVaultName,
+            attachments: res.attachments,
+          );
+        }
+        return res;
+      });
+    } finally {
+      if (dekCopy != null) {
+        zeroize(dekCopy);
+      }
+    }
+  }
+
+  static Future<DecryptedVaultResult> _decryptVaultContainerSync(
+    String jsonEnvelope, {
+    String? masterPassword,
+    Uint8List? dek,
+    bool useIsolate = false,
   }) async {
     final Map<String, dynamic> decoded;
     try {

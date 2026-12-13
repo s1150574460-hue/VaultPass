@@ -31,33 +31,49 @@ class ClipboardImageReader {
   static const int maxDibBytes = 50 * 1024 * 1024;
   static const int _maxColorTableEntries = 65536;
 
+  static final DynamicLibrary _user32 = DynamicLibrary.open('user32.dll');
+  static final DynamicLibrary _kernel32 = DynamicLibrary.open('kernel32.dll');
+  static final _OpenClipboardDart _openClipboard =
+      _user32.lookupFunction<_OpenClipboardNative, _OpenClipboardDart>(
+    'OpenClipboard',
+  );
+  static final _IsClipboardFormatAvailableDart _isFormatAvailable =
+      _user32.lookupFunction<_IsClipboardFormatAvailableNative,
+          _IsClipboardFormatAvailableDart>(
+    'IsClipboardFormatAvailable',
+  );
+  static final _GetClipboardDataDart _getClipboardData =
+      _user32.lookupFunction<_GetClipboardDataNative, _GetClipboardDataDart>(
+    'GetClipboardData',
+  );
+  static final _CloseClipboardDart _closeClipboard =
+      _user32.lookupFunction<_CloseClipboardNative, _CloseClipboardDart>(
+    'CloseClipboard',
+  );
+  static final _GlobalLockDart _globalLock =
+      _kernel32.lookupFunction<_GlobalLockNative, _GlobalLockDart>(
+    'GlobalLock',
+  );
+  static final _GlobalUnlockDart _globalUnlock =
+      _kernel32.lookupFunction<_GlobalUnlockNative, _GlobalUnlockDart>(
+    'GlobalUnlock',
+  );
+  static final _GlobalSizeDart _globalSize =
+      _kernel32.lookupFunction<_GlobalSizeNative, _GlobalSizeDart>(
+    'GlobalSize',
+  );
+
   static Future<Uint8List?> readImageBytes() async {
     if (!Platform.isWindows) return null;
 
     try {
-      final user32 = DynamicLibrary.open('user32.dll');
-      final kernel32 = DynamicLibrary.open('kernel32.dll');
-
-      final openClipboard = user32
-          .lookupFunction<_OpenClipboardNative, _OpenClipboardDart>(
-              'OpenClipboard');
-      final isFormatAvailable = user32.lookupFunction<
-          _IsClipboardFormatAvailableNative,
-          _IsClipboardFormatAvailableDart>('IsClipboardFormatAvailable');
-      final getClipboardData = user32
-          .lookupFunction<_GetClipboardDataNative, _GetClipboardDataDart>(
-              'GetClipboardData');
-      final closeClipboard = user32
-          .lookupFunction<_CloseClipboardNative, _CloseClipboardDart>(
-              'CloseClipboard');
-
-      final globalLock = kernel32
-          .lookupFunction<_GlobalLockNative, _GlobalLockDart>('GlobalLock');
-      final globalUnlock = kernel32
-          .lookupFunction<_GlobalUnlockNative, _GlobalUnlockDart>(
-              'GlobalUnlock');
-      final globalSize = kernel32
-          .lookupFunction<_GlobalSizeNative, _GlobalSizeDart>('GlobalSize');
+      final openClipboard = _openClipboard;
+      final isFormatAvailable = _isFormatAvailable;
+      final getClipboardData = _getClipboardData;
+      final closeClipboard = _closeClipboard;
+      final globalLock = _globalLock;
+      final globalUnlock = _globalUnlock;
+      final globalSize = _globalSize;
 
       if (isFormatAvailable(_cfDib) == 0) {
         return null;

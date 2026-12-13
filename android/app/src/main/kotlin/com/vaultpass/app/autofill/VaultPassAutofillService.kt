@@ -2,6 +2,7 @@ package com.vaultpass.app.autofill
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.CancellationSignal
 import android.service.autofill.AutofillService
@@ -109,6 +110,11 @@ class VaultPassAutofillService : AutofillService() {
         )
         val maxInline = InlineSuggestionHelper.maxInlineCount(request)
         val maxInlineMatches = if (maxInline > 1) maxInline - 1 else 0
+        val appInlineIcon = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && maxInline > 0) {
+            Icon.createWithResource(this, R.mipmap.ic_launcher)
+        } else {
+            null
+        }
         var inlineUsed = 0
 
         for ((idx, match) in matches.withIndex()) {
@@ -128,6 +134,7 @@ class VaultPassAutofillService : AutofillService() {
                         title = entry.title,
                         subtitle = "$subtitleBase · 确认",
                         attributionIntent = attributionIntent,
+                        startIcon = appInlineIcon,
                     )?.also { inlineUsed++ }
                 } else {
                     null
@@ -168,6 +175,7 @@ class VaultPassAutofillService : AutofillService() {
                         title = entry.title,
                         subtitle = "$subtitleBase · 2FA",
                         attributionIntent = attributionIntent,
+                        startIcon = appInlineIcon,
                     )?.also { inlineUsed++ }
                 } else {
                     null
@@ -197,6 +205,7 @@ class VaultPassAutofillService : AutofillService() {
                         title = entry.title,
                         subtitle = subtitleBase,
                         attributionIntent = attributionIntent,
+                        startIcon = appInlineIcon,
                     )?.also { inlineUsed++ }
                 } else {
                     null
@@ -231,6 +240,7 @@ class VaultPassAutofillService : AutofillService() {
                 subtitle = "VaultPass",
                 attributionIntent = attributionIntent,
                 pinned = true,
+                startIcon = appInlineIcon,
             )
         } else {
             null

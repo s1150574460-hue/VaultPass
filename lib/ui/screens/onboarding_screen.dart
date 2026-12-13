@@ -213,7 +213,6 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                         child: TextField(
                           controller: _pwdCtrl,
                           obscureText: _obscure,
-                          onChanged: (_) => setState(() {}),
                           decoration: InputDecoration(
                             labelText: l10n.onboardingMasterPwdLabel,
                             prefixIcon: const Icon(Icons.lock_outline_rounded),
@@ -230,7 +229,11 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                         ),
                       ),
                       const SizedBox(height: 10),
-                      PasswordStrengthMeter(password: _pwdCtrl.text),
+                      ValueListenableBuilder<TextEditingValue>(
+                        valueListenable: _pwdCtrl,
+                        builder: (_, value, _) =>
+                            PasswordStrengthMeter(password: value.text),
+                      ),
                       const SizedBox(height: 14),
                       EnglishImeGuard(
                         child: TextField(

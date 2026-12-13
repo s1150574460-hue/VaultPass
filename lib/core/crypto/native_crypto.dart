@@ -540,30 +540,26 @@ class NativeCrypto {
 
     Pointer<Uint8> pwdPtr = nullptr;
     Pointer<Uint8> inputsPtr = nullptr;
-    Pointer<Uint8> outScoreRaw = nullptr;
-    Pointer<Uint8> outLog10Raw = nullptr;
-    Pointer<Uint8> outWarnRaw = nullptr;
-    Pointer<Uint8> outSuggRaw = nullptr;
+    Pointer<Uint8> outBuf = nullptr;
 
     try {
       pwdPtr = _allocCopy(b, pwdBytes);
       inputsPtr = _allocCopy(b, inputsBytes);
-      outScoreRaw = b.alloc(1);
-      outLog10Raw = b.alloc(8);
-      outWarnRaw = b.alloc(4);
-      outSuggRaw = b.alloc(4);
+      // Layout (24 bytes, 8-byte aligned):
+      //   [0..8)   f64 guesses_log10
+      //   [8..12)  u32 warning_code
+      //   [12..16) u32 suggestion_mask
+      //   [16]     u8  score
+      outBuf = b.alloc(24);
 
-      if (outScoreRaw == nullptr ||
-          outLog10Raw == nullptr ||
-          outWarnRaw == nullptr ||
-          outSuggRaw == nullptr) {
+      if (outBuf == nullptr) {
         return null;
       }
 
-      final outScore = outScoreRaw.cast<Uint8>();
-      final outLog10 = outLog10Raw.cast<Double>();
-      final outWarn = outWarnRaw.cast<Uint32>();
-      final outSugg = outSuggRaw.cast<Uint32>();
+      final outLog10 = outBuf.cast<Double>();
+      final outWarn = (outBuf + 8).cast<Uint32>();
+      final outSugg = (outBuf + 12).cast<Uint32>();
+      final outScore = outBuf + 16;
 
       final rc = b.zxcvbnEvaluate(
         pwdPtr,
@@ -588,10 +584,7 @@ class NativeCrypto {
       inputsBytes.fillRange(0, inputsBytes.length, 0);
       b.freeZeroize(pwdPtr, pwdBytes.length);
       b.freeZeroize(inputsPtr, inputsBytes.length);
-      b.freeZeroize(outScoreRaw, 1);
-      b.freeZeroize(outLog10Raw, 8);
-      b.freeZeroize(outWarnRaw, 4);
-      b.freeZeroize(outSuggRaw, 4);
+      b.freeZeroize(outBuf, 24);
     }
   }
 }

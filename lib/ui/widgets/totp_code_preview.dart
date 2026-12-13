@@ -34,11 +34,13 @@ class _TotpCodePreviewState extends ConsumerState<TotpCodePreview> {
   Timer? _timer;
   String _cachedRaw = '';
   TotpConfig? _cachedConfig;
+  bool _isMultiMigration = false;
   int _cachedCounter = -1;
   String? _code;
   int _remaining = 30;
   int _period = 30;
   int _generation = 0;
+  bool _tickerEnabled = true;
 
   @override
   void initState() {
@@ -54,6 +56,24 @@ class _TotpCodePreviewState extends ConsumerState<TotpCodePreview> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final enabled = TickerMode.of(context);
+    if (enabled != _tickerEnabled) {
+      _tickerEnabled = enabled;
+      if (_cachedConfig == null) {
+        _syncTimer(false);
+        return;
+      }
+      final visible = ref.read(appWindowVisibleProvider) && enabled;
+      _syncTimer(visible);
+      if (visible) {
+        unawaited(_recompute());
+      }
+    }
+  }
+
+  @override
   void didUpdateWidget(covariant TotpCodePreview oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.rawValue != widget.rawValue) {
@@ -61,7 +81,7 @@ class _TotpCodePreviewState extends ConsumerState<TotpCodePreview> {
       _cachedCounter = -1;
       _code = null;
       _parseRaw(widget.rawValue);
-      final visible = ref.read(appWindowVisibleProvider);
+      final visible = ref.read(appWindowVisibleProvider) && _tickerEnabled;
       if (_cachedConfig == null) {
         _syncTimer(false);
       } else {
@@ -75,6 +95,7 @@ class _TotpCodePreviewState extends ConsumerState<TotpCodePreview> {
 
   @override
   void dispose() {
+    _generation++;
     _timer?.cancel();
     _timer = null;
     super.dispose();
@@ -82,7 +103,11 @@ class _TotpCodePreviewState extends ConsumerState<TotpCodePreview> {
 
   void _parseRaw(String raw) {
     _cachedRaw = raw;
-    _cachedConfig = raw.trim().isEmpty ? null : TotpConfig.parse(raw);
+    final trimmed = raw.trim();
+    _cachedConfig = trimmed.isEmpty ? null : TotpConfig.parse(raw);
+    _isMultiMigration = _cachedConfig == null &&
+        trimmed.toLowerCase().startsWith('otpauth-migration://') &&
+        ((TotpService.parseImportPayload(trimmed)?.configs.length ?? 0) > 1);
     if (_cachedConfig != null) {
       _period = _cachedConfig!.period;
       _remaining = TotpService.remainingSeconds(_cachedConfig!);
@@ -106,7 +131,7 @@ class _TotpCodePreviewState extends ConsumerState<TotpCodePreview> {
   Future<void> _recompute({bool force = false}) async {
     final cfg = _cachedConfig;
     if (cfg == null) return;
-    final visible = ref.read(appWindowVisibleProvider);
+    final visible = ref.read(appWindowVisibleProvider) && _tickerEnabled;
     _syncTimer(visible);
     if (!visible) return;
 
@@ -168,15 +193,6 @@ class _TotpCodePreviewState extends ConsumerState<TotpCodePreview> {
     );
   }
 
-  bool _isMultiAccountMigration(String raw) {
-    final trimmed = raw.trim();
-    if (!trimmed.toLowerCase().startsWith('otpauth-migration://')) {
-      return false;
-    }
-    final res = TotpService.parseImportPayload(trimmed);
-    return res != null && res.configs.length > 1;
-  }
-
   @override
   Widget build(BuildContext context) {
     ref.listen<bool>(appWindowVisibleProvider, (_, visible) {
@@ -184,8 +200,9 @@ class _TotpCodePreviewState extends ConsumerState<TotpCodePreview> {
         _syncTimer(false);
         return;
       }
-      _syncTimer(visible);
-      if (visible) {
+      final shouldRun = visible && _tickerEnabled;
+      _syncTimer(shouldRun);
+      if (shouldRun) {
         unawaited(_recompute());
       }
     });
@@ -198,7 +215,7 @@ class _TotpCodePreviewState extends ConsumerState<TotpCodePreview> {
       if (!widget.showInvalidHint || widget.rawValue.trim().isEmpty) {
         return const SizedBox.shrink();
       }
-      final isMultiMigration = _isMultiAccountMigration(widget.rawValue);
+      final isMultiMigration = _isMultiMigration;
       final bgColor = isMultiMigration
           ? cs.secondaryContainer.withValues(alpha: 0.65)
           : cs.errorContainer.withValues(alpha: 0.65);
@@ -265,9 +282,11 @@ class _TotpCodePreviewState extends ConsumerState<TotpCodePreview> {
             child: Stack(
               alignment: Alignment.center,
               children: [
-                CircularProgressIndicator(
-                  value: (_remaining / _period).clamp(0.0, 1.0),
-                  strokeWidth: widget.compact ? 3.0 : 3.5,
+                RepaintBoundary(
+                  child: CircularProgressIndicator(
+                    value: (_remaining / _period).clamp(0.0, 1.0),
+                    strokeWidth: widget.compact ? 3.0 : 3.5,
+                  ),
                 ),
                 Text(
                   '$_remaining',

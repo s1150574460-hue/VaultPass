@@ -293,7 +293,7 @@ class ItemAvatar extends StatelessWidget {
   }
 }
 
-class PasswordStrengthMeter extends StatelessWidget {
+class PasswordStrengthMeter extends StatefulWidget {
   const PasswordStrengthMeter({
     super.key,
     required this.password,
@@ -302,9 +302,37 @@ class PasswordStrengthMeter extends StatelessWidget {
   final String password;
 
   @override
+  State<PasswordStrengthMeter> createState() => _PasswordStrengthMeterState();
+}
+
+class _PasswordStrengthMeterState extends State<PasswordStrengthMeter> {
+  PasswordStrengthReport? _report;
+
+  @override
+  void initState() {
+    super.initState();
+    _report = PasswordGenerator.evaluateStrength(widget.password);
+  }
+
+  @override
+  void didUpdateWidget(covariant PasswordStrengthMeter oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.password != widget.password) {
+      _report = PasswordGenerator.evaluateStrength(widget.password);
+    }
+  }
+
+  @override
+  void dispose() {
+    _report = null;
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final report = PasswordGenerator.evaluateStrength(password);
+    final password = widget.password;
+    final report = _report ??= PasswordGenerator.evaluateStrength(password);
     final score = report.level.score;
     final progress = (score + 1) / 5.0;
     final color = switch (score) {
@@ -318,15 +346,12 @@ class PasswordStrengthMeter extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        ClipRRect(
+        LinearProgressIndicator(
+          value: password.isEmpty ? 0 : progress,
+          minHeight: 6,
           borderRadius: BorderRadius.circular(4),
-          child: LinearProgressIndicator(
-            value: password.isEmpty ? 0 : progress,
-            minHeight: 6,
-            backgroundColor:
-                Theme.of(context).colorScheme.surfaceContainerHighest,
-            valueColor: AlwaysStoppedAnimation<Color>(color),
-          ),
+          backgroundColor: Theme.of(context).colorScheme.surfaceContainerHighest,
+          valueColor: AlwaysStoppedAnimation<Color>(color),
         ),
         const SizedBox(height: 6),
         Row(

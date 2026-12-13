@@ -55,6 +55,7 @@ class _VaultPassAppState extends ConsumerState<VaultPassApp>
   final Stopwatch _pausedStopwatch = Stopwatch();
   DateTime? _pausedAtWall;
   DateTime _lastKeyboardPing = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastPointerSignalPing = DateTime.fromMillisecondsSinceEpoch(0);
   bool _pairingDialogOpen = false;
   Locale? _lastSyncedTrayLocale;
 
@@ -171,8 +172,13 @@ class _VaultPassAppState extends ConsumerState<VaultPassApp>
       behavior: HitTestBehavior.translucent,
       onPointerDown: (_) =>
           ref.read(vaultSessionProvider.notifier).recordUserActivity(),
-      onPointerSignal: (_) =>
-          ref.read(vaultSessionProvider.notifier).recordUserActivity(),
+      onPointerSignal: (_) {
+        final now = DateTime.now();
+        if (now.difference(_lastPointerSignalPing).inMilliseconds >= 1000) {
+          _lastPointerSignalPing = now;
+          ref.read(vaultSessionProvider.notifier).recordUserActivity();
+        }
+      },
       child: MaterialApp(
         navigatorKey: _navigatorKey,
         title: 'VaultPass',

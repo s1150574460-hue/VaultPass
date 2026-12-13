@@ -43,6 +43,23 @@ class WindowsClipboard {
   static const String fmtCanIncludeHistory = 'CanIncludeInClipboardHistory';
   static const String fmtCanUploadCloud = 'CanUploadToCloudClipboard';
 
+  static final Map<String, int> _formatIdCache = {};
+
+  static int _cachedFormatId(String name) {
+    final cached = _formatIdCache[name];
+    if (cached != null && cached != 0) return cached;
+    final id = _registerFormatByName(name);
+    if (id != 0) {
+      _formatIdCache[name] = id;
+    }
+    return id;
+  }
+
+  static int get _fmtExcludeMonitorId => _cachedFormatId(fmtExcludeMonitor);
+  static int get _fmtCanIncludeHistoryId =>
+      _cachedFormatId(fmtCanIncludeHistory);
+  static int get _fmtCanUploadCloudId => _cachedFormatId(fmtCanUploadCloud);
+
   static final DynamicLibrary? _user32 =
       Platform.isWindows ? DynamicLibrary.open('user32.dll') : null;
   static final DynamicLibrary? _kernel32 =
@@ -180,9 +197,9 @@ class WindowsClipboard {
       }
 
       // Set all three Windows privacy exclusion flags to DWORD(0)
-      final f1 = _setDwordFormat(_registerFormatByName(fmtExcludeMonitor), 0);
-      final f2 = _setDwordFormat(_registerFormatByName(fmtCanIncludeHistory), 0);
-      final f3 = _setDwordFormat(_registerFormatByName(fmtCanUploadCloud), 0);
+      final f1 = _setDwordFormat(_fmtExcludeMonitorId, 0);
+      final f2 = _setDwordFormat(_fmtCanIncludeHistoryId, 0);
+      final f3 = _setDwordFormat(_fmtCanUploadCloudId, 0);
       if (!f1 || !f2 || !f3) {
         AppDiagnostics.record(
           'platform.win32_clipboard',

@@ -8,6 +8,7 @@ import 'package:vaultpass/core/platform/platform_bridge.dart';
 import 'package:vaultpass/core/storage/vault_repository.dart';
 import 'package:vaultpass/state/app_providers.dart';
 import 'package:vaultpass/ui/screens/home_shell.dart';
+import 'package:vaultpass/ui/widgets/desktop_menu_bar.dart';
 
 class _TestSettingsNotifier extends SettingsNotifier {
   @override
@@ -352,10 +353,10 @@ void main() {
         final itemFinder = find.ancestor(
           of: find.text(label),
           matching: find.byWidgetPredicate(
-            (w) => w is PopupMenuItem,
+            (w) => w is DesktopMenuItemWidget,
           ),
         );
-        return tester.widget<PopupMenuItem>(itemFinder).enabled;
+        return tester.widget<DesktopMenuItemWidget>(itemFinder).enabled;
       }
 
       expect(isMenuItemEnabled('复制'), isTrue);

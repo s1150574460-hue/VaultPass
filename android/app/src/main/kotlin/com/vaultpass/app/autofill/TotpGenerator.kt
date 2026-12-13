@@ -19,6 +19,9 @@ import javax.crypto.spec.SecretKeySpec
  * Pure-Kotlin RFC 6238 TOTP generator for instant post-autofill 2FA clipboard copy.
  */
 object TotpGenerator {
+    private val ALGO_CLEAN_REGEX = Regex("[\\s\\-_]")
+    private val BASE32_CLEAN_REGEX = Regex("[\\s=-]")
+
     fun generateCode(rawInput: String, timestampMillis: Long = System.currentTimeMillis()): String? {
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty()) return null
@@ -43,7 +46,7 @@ object TotpGenerator {
             val normalizedAlgo = (queryParams["algorithm"] ?: "SHA1")
                 .trim()
                 .uppercase(Locale.ROOT)
-                .replace(Regex("[\\s\\-_]"), "")
+                .replace(ALGO_CLEAN_REGEX, "")
                 .removePrefix("HMAC")
             algo = when (normalizedAlgo) {
                 "SHA1" -> "HmacSHA1"
@@ -93,7 +96,7 @@ object TotpGenerator {
     private fun decodeBase32(input: String): ByteArray? {
         val clean = input
             .uppercase(Locale.ROOT)
-            .replace(Regex("[\\s=-]"), "")
+            .replace(BASE32_CLEAN_REGEX, "")
         if (clean.isEmpty()) return null
         val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
         val out = ArrayList<Byte>(clean.length * 5 / 8)
@@ -119,33 +122,73 @@ object TotpGenerator {
 object SensitiveClipboardHelper {
     private val handler = Handler(Looper.getMainLooper())
     private var clearRunnable: Runnable? = null
+    private var activeClipboard: ClipboardManager? = null
+    private var clipListener: ClipboardManager.OnPrimaryClipChangedListener? = null
+    private var externalChangeDetected = false
+    private var ignoreNextClipChange = false
+
+    private fun unregisterListener() {
+        val cb = activeClipboard
+        val listener = clipListener
+        if (cb != null && listener != null) {
+            try {
+                cb.removePrimaryClipChangedListener(listener)
+            } catch (_: Throwable) {}
+        }
+        activeClipboard = null
+        clipListener = null
+        ignoreNextClipChange = false
+    }
 
     fun copy(context: Context, text: String, clearAfterSeconds: Int) {
         val appContext = context.applicationContext
         val clipboard = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+
+        clearRunnable?.let { handler.removeCallbacks(it) }
+        clearRunnable = null
+        unregisterListener()
+
         val clip = ClipData.newPlainText("VaultPass", text)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             clip.description.extras = PersistableBundle().apply {
                 putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
             }
         }
-        clipboard.setPrimaryClip(clip)
 
-        clearRunnable?.let { handler.removeCallbacks(it) }
-        clearRunnable = null
+        if (clearAfterSeconds > 0 && text.isNotEmpty()) {
+            externalChangeDetected = false
+            ignoreNextClipChange = true
+            lateinit var listener: ClipboardManager.OnPrimaryClipChangedListener
+            listener = ClipboardManager.OnPrimaryClipChangedListener {
+                if (ignoreNextClipChange) {
+                    ignoreNextClipChange = false
+                    return@OnPrimaryClipChangedListener
+                }
+                externalChangeDetected = true
+                unregisterListener()
+            }
+            activeClipboard = clipboard
+            clipListener = listener
+            clipboard.addPrimaryClipChangedListener(listener)
+        }
+
+        clipboard.setPrimaryClip(clip)
+        ignoreNextClipChange = false
 
         if (clearAfterSeconds > 0 && text.isNotEmpty()) {
             val runnable = Runnable {
-                val primary = clipboard.primaryClip
-                val current = if (primary != null && primary.itemCount > 0) {
-                    primary.getItemAt(0)?.text?.toString()
+                unregisterListener()
+                if (externalChangeDetected) return@Runnable
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    clipboard.clearPrimaryClip()
                 } else {
-                    null
-                }
-                if (current == text) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                        clipboard.clearPrimaryClip()
+                    val primary = clipboard.primaryClip
+                    val current = if (primary != null && primary.itemCount > 0) {
+                        primary.getItemAt(0)?.text?.toString()
                     } else {
+                        null
+                    }
+                    if (current == text) {
                         clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
                     }
                 }
@@ -158,5 +201,6 @@ object SensitiveClipboardHelper {
     fun cancelScheduledClear() {
         clearRunnable?.let { handler.removeCallbacks(it) }
         clearRunnable = null
+        unregisterListener()
     }
 }

@@ -245,6 +245,10 @@ class _AddItemDialogState extends State<_AddItemDialog> {
   final TextEditingController _searchCtrl = TextEditingController();
   ItemCategory _selectedCategory = ItemCategory.login;
   String _query = '';
+  String? _cachedLocale;
+  String? _cachedQuery;
+  ItemCategory? _cachedCategory;
+  List<_GridEntry> _cachedEntries = const [];
 
   @override
   void dispose() {
@@ -310,6 +314,13 @@ class _AddItemDialogState extends State<_AddItemDialog> {
     AppLocalizations l10n,
     String trimmedQuery,
   ) {
+    final effectiveCategory = trimmedQuery.isNotEmpty ? null : _selectedCategory;
+    if (_cachedLocale == l10n.localeName &&
+        _cachedQuery == trimmedQuery &&
+        _cachedCategory == effectiveCategory) {
+      return _cachedEntries;
+    }
+
     final entries = <_GridEntry>[];
     if (trimmedQuery.isNotEmpty) {
       final qLower = trimmedQuery.toLowerCase();
@@ -329,35 +340,36 @@ class _AddItemDialogState extends State<_AddItemDialog> {
       for (final tpl in matchedTemplates) {
         entries.add(_GridEntry.template(tpl));
       }
-      return entries;
-    }
-
-    if (_selectedCategory == ItemCategory.login) {
+    } else if (_selectedCategory == ItemCategory.login) {
       entries.add(
         const _GridEntry.defaultLogin(),
       );
       for (final tpl in _orderedLoginTemplates) {
         entries.add(_GridEntry.template(tpl));
       }
-      return entries;
-    }
-
-    final categoryPresets = ItemPresetTemplates.forCategory(_selectedCategory);
-    if (categoryPresets.isNotEmpty) {
-      for (final preset in categoryPresets) {
-        entries.add(_GridEntry.preset(preset));
+    } else {
+      final categoryPresets = ItemPresetTemplates.forCategory(_selectedCategory);
+      if (categoryPresets.isNotEmpty) {
+        for (final preset in categoryPresets) {
+          entries.add(_GridEntry.preset(preset));
+        }
+      } else {
+        entries.add(
+          _GridEntry.category(
+            _selectedCategory,
+            label: l10n.addItemDefault,
+            highlighted: true,
+          ),
+        );
       }
-      return entries;
     }
 
-    entries.add(
-      _GridEntry.category(
-        _selectedCategory,
-        label: l10n.addItemDefault,
-        highlighted: true,
-      ),
-    );
-    return entries;
+    final frozen = List<_GridEntry>.unmodifiable(entries);
+    _cachedLocale = l10n.localeName;
+    _cachedQuery = trimmedQuery;
+    _cachedCategory = effectiveCategory;
+    _cachedEntries = frozen;
+    return frozen;
   }
 
   Widget _buildTile(BuildContext context, _GridEntry entry) {
@@ -489,6 +501,7 @@ class _AddItemDialogState extends State<_AddItemDialog> {
                       child: ListView.builder(
                         padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
                         itemCount: ItemCategory.values.length,
+                        itemExtent: 39.0,
                         itemBuilder: (ctx, idx) {
                           final cat = ItemCategory.values[idx];
                           final selected =

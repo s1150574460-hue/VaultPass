@@ -12,6 +12,7 @@ import 'package:vaultpass/ui/screens/home_shell.dart';
 import 'package:vaultpass/ui/screens/totp_screen.dart';
 import 'package:vaultpass/ui/theme/app_theme.dart';
 import 'package:vaultpass/ui/widgets/dashboard_pane.dart';
+import 'package:vaultpass/ui/widgets/desktop_menu_bar.dart';
 import 'package:vaultpass/ui/widgets/item_list_pane.dart';
 import 'package:vaultpass/ui/widgets/sidebar_nav.dart';
 
@@ -231,6 +232,11 @@ void main() {
   });
 
   group('Desktop View (查看) menu', () {
+    Finder menuItemText(String label) => find.descendant(
+          of: find.byWidgetPredicate((w) => w is DesktopMenuItemWidget),
+          matching: find.text(label),
+        );
+
     testWidgets('displays all 9 reference items in exact order with shortcuts',
         (tester) async {
       await pumpDesktopHome(
@@ -258,10 +264,10 @@ void main() {
       expect(find.text('Ctrl+up'), findsOneWidget);
       expect(find.text('Ctrl+down'), findsOneWidget);
 
-      // Verify vertical ordering in the popup menu (the popup route is topmost, so .last).
+      // Verify vertical ordering inside the open dropdown menu.
       var prevDy = -1.0;
       for (final label in expectedLabels) {
-        final dy = tester.getTopLeft(find.text(label).last).dy;
+        final dy = tester.getTopLeft(menuItemText(label)).dy;
         expect(dy, greaterThan(prevDy), reason: '$label ordering');
         prevDy = dy;
       }
@@ -331,7 +337,7 @@ void main() {
       );
       await tester.tap(find.text('查看'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('类别').last);
+      await tester.tap(menuItemText('类别'));
       await tester.pumpAndSettle();
       expect(
         find.descendant(of: sidebarFinder, matching: find.text('类别')),
@@ -344,7 +350,7 @@ void main() {
       );
       await tester.tap(find.text('查看'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('标签').last);
+      await tester.tap(menuItemText('标签'));
       await tester.pumpAndSettle();
       expect(
         find.descendant(of: sidebarFinder, matching: find.text('标签')),
@@ -391,7 +397,7 @@ void main() {
 
       await tester.tap(find.text('查看'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('其他').last);
+      await tester.tap(menuItemText('其他'));
       await tester.pumpAndSettle();
       expect(
         find.descendant(of: sidebarFinder, matching: find.text('其他')),
@@ -434,7 +440,7 @@ void main() {
       for (final label in ['类别', '标签', '在侧栏审计']) {
         await tester.tap(find.text('查看'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text(label).last);
+        await tester.tap(menuItemText(label));
         await tester.pumpAndSettle();
       }
 

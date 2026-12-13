@@ -14,6 +14,10 @@ if (hasReleaseKeystore) {
     FileInputStream(keystorePropertiesFile).use { keystoreProperties.load(it) }
 }
 
+val compressNativeLibs =
+    (project.findProperty("compressNativeLibs") as String?)?.toBoolean()
+        ?: (System.getenv("VP_COMPRESS_NATIVE_LIBS")?.toBoolean() ?: false)
+
 android {
     namespace = "com.vaultpass.app"
     compileSdk = flutter.compileSdkVersion
@@ -32,6 +36,12 @@ android {
         versionName = flutter.versionName
     }
 
+    packaging {
+        jniLibs {
+            useLegacyPackaging = compressNativeLibs
+        }
+    }
+
     signingConfigs {
         if (hasReleaseKeystore) {
             create("release") {
@@ -45,6 +55,12 @@ android {
 
     buildTypes {
         release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             // Use release keystore from key.properties when provided (e.g. in CI),
             // otherwise fall back to debug keys so local `flutter build apk --release` works.
             signingConfig = if (hasReleaseKeystore) {

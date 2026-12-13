@@ -47,7 +47,9 @@ build_ios_crypto() {
   ensure_rust_target "aarch64-apple-ios"
 
   pushd "$CRATE_DIR" >/dev/null
-  IPHONEOS_DEPLOYMENT_TARGET=15.0 cargo build --release --target aarch64-apple-ios
+  IPHONEOS_DEPLOYMENT_TARGET=15.0 \
+    CARGO_TARGET_AARCH64_APPLE_IOS_RUSTFLAGS="--cfg aes_armv8 --cfg polyval_armv8" \
+    cargo build --release --locked --target aarch64-apple-ios
   popd >/dev/null
 
   local src_dylib="$CRATE_DIR/target/aarch64-apple-ios/release/libvaultpass_crypto.dylib"
@@ -112,8 +114,10 @@ build_macos_crypto() {
   ensure_rust_target "x86_64-apple-darwin"
 
   pushd "$CRATE_DIR" >/dev/null
-  MACOSX_DEPLOYMENT_TARGET=12.0 cargo build --release --target aarch64-apple-darwin
-  MACOSX_DEPLOYMENT_TARGET=12.0 cargo build --release --target x86_64-apple-darwin
+  MACOSX_DEPLOYMENT_TARGET=12.0 \
+    CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS="--cfg aes_armv8 --cfg polyval_armv8" \
+    cargo build --release --locked --target aarch64-apple-darwin
+  MACOSX_DEPLOYMENT_TARGET=12.0 cargo build --release --locked --target x86_64-apple-darwin
   popd >/dev/null
 
   local arm_dylib="$CRATE_DIR/target/aarch64-apple-darwin/release/libvaultpass_crypto.dylib"

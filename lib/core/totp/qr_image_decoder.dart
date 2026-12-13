@@ -1,12 +1,13 @@
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
-import 'package:image/image.dart' as img;
 import 'package:zxing2/qrcode.dart';
 
-/// Offline QR code image decoder backed by `image` + `zxing2`.
-/// Runs decoding inside an Isolate so UI remains smooth on large screenshots.
+/// Offline QR code image decoder backed by Flutter's native `dart:ui` image
+/// codec (Skia/Impeller) for decoding/downscaling and `zxing2` inside an
+/// Isolate for QR binarization and symbol decoding.
 class QrImageDecoder {
   static Future<String?> decodeFromFile(String path) async {
     final file = File(path);
@@ -17,39 +18,74 @@ class QrImageDecoder {
 
   static Future<String?> decodeFromBytes(Uint8List bytes) async {
     if (bytes.isEmpty) return null;
-    return Isolate.run(() => _decodeSync(bytes));
-  }
 
-  static String? _decodeSync(Uint8List bytes) {
-    img.Image? image;
+    ui.ImmutableBuffer? buffer;
+    ui.ImageDescriptor? descriptor;
+    ui.Codec? codec;
+    ui.FrameInfo? frame;
     try {
-      image = img.decodeImage(bytes);
-    } on Exception {
+      buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+      descriptor = await ui.ImageDescriptor.encoded(buffer);
+      final srcW = descriptor.width;
+      final srcH = descriptor.height;
+      if (srcW <= 0 || srcH <= 0) {
+        return null;
+      }
+
+      int? targetWidth;
+      int? targetHeight;
+      if (srcW > 1400 || srcH > 1400) {
+        if (srcW >= srcH) {
+          targetWidth = 1400;
+        } else {
+          targetHeight = 1400;
+        }
+      }
+
+      codec = await descriptor.instantiateCodec(
+        targetWidth: targetWidth,
+        targetHeight: targetHeight,
+      );
+      frame = await codec.getNextFrame();
+      final decodedImage = frame.image;
+      final width = decodedImage.width;
+      final height = decodedImage.height;
+      final byteData = await decodedImage.toByteData(
+        format: ui.ImageByteFormat.rawRgba,
+      );
+      if (byteData == null || width <= 0 || height <= 0) {
+        return null;
+      }
+      final rgbaBytes = Uint8List.sublistView(byteData);
+      return await Isolate.run(() => decodeRgbaSync(rgbaBytes, width, height));
+    } catch (_) {
       // T7 untrusted image input boundary: malformed image bytes return null cleanly.
       return null;
+    } finally {
+      frame?.image.dispose();
+      codec?.dispose();
+      descriptor?.dispose();
+      buffer?.dispose();
     }
-    if (image == null || image.width <= 0 || image.height <= 0) {
+  }
+
+  /// Decodes a QR code from raw RGBA8888 pixel bytes.
+  static String? decodeRgbaSync(Uint8List rgbaBytes, int width, int height) {
+    final pixelCount = width * height;
+    if (width <= 0 || height <= 0 || rgbaBytes.length < pixelCount * 4) {
       return null;
     }
 
-    if (image.width > 1400 || image.height > 1400) {
-      image = image.width >= image.height
-          ? img.copyResize(image, width: 1400)
-          : img.copyResize(image, height: 1400);
-    }
-
-    final width = image.width;
-    final height = image.height;
-    final pixels = Int32List(width * height);
-    var idx = 0;
-    for (var y = 0; y < height; y++) {
-      for (var x = 0; x < width; x++) {
-        final p = image.getPixel(x, y);
-        final alpha = p.a.toInt();
-        final r = alpha < 128 ? 255 : p.r.toInt();
-        final g = alpha < 128 ? 255 : p.g.toInt();
-        final b = alpha < 128 ? 255 : p.b.toInt();
-        pixels[idx++] = 0xFF000000 | (r << 16) | (g << 8) | b;
+    final pixels = Int32List(pixelCount);
+    for (var i = 0, p = 0; p < pixelCount; i += 4, p++) {
+      final alpha = rgbaBytes[i + 3];
+      if (alpha < 128) {
+        pixels[p] = 0xFFFFFFFF;
+      } else {
+        final r = rgbaBytes[i];
+        final g = rgbaBytes[i + 1];
+        final b = rgbaBytes[i + 2];
+        pixels[p] = 0xFF000000 | (r << 16) | (g << 8) | b;
       }
     }
 
@@ -57,13 +93,12 @@ class QrImageDecoder {
     final reader = QRCodeReader();
     final hints = DecodeHints()..put(DecodeHintType.tryHarder);
 
-    final candidates = [
-      BinaryBitmap(HybridBinarizer(source)),
-      BinaryBitmap(GlobalHistogramBinarizer(source)),
-      BinaryBitmap(HybridBinarizer(InvertedLuminanceSource(source))),
-    ];
-
-    for (final bitmap in candidates) {
+    for (var attempt = 0; attempt < 3; attempt++) {
+      final bitmap = switch (attempt) {
+        0 => BinaryBitmap(HybridBinarizer(source)),
+        1 => BinaryBitmap(GlobalHistogramBinarizer(source)),
+        _ => BinaryBitmap(HybridBinarizer(InvertedLuminanceSource(source))),
+      };
       try {
         final result = reader.decode(bitmap, hints: hints);
         if (result.text.isNotEmpty) {

@@ -52,8 +52,6 @@ class AuditScreen extends ConsumerWidget {
     final report = ref.watch(
       vaultSessionProvider.select((s) => s.auditReport),
     );
-    final reusedItems =
-        report.reusedGroups.values.expand((list) => list).toList();
 
     final scoreColor = report.healthScore >= 80
         ? Colors.green
@@ -133,8 +131,11 @@ class AuditScreen extends ConsumerWidget {
             title: l10n.auditCardReusedTitle,
             subtitle: l10n.auditCardReusedSubtitle(report.reusedGroups.length),
             count: report.reusedCount,
-            onTap: () =>
-                _openGroup(context, l10n.auditCardReusedGroup, reusedItems),
+            onTap: () => _openGroup(
+              context,
+              l10n.auditCardReusedGroup,
+              report.reusedGroups.values.expand((list) => list).toList(),
+            ),
           ),
           _AuditTile(
             icon: Icons.schedule_rounded,

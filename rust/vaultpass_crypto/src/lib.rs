@@ -81,21 +81,23 @@ impl LockedSecretBuf {
 
 impl Drop for LockedSecretBuf {
     fn drop(&mut self) {
-        self.data.zeroize();
-        if self.locked && !self.data.is_empty() {
+        let len = self.data.len();
+        self.data.as_mut_slice().zeroize();
+        if self.locked && len > 0 {
             #[cfg(windows)]
             unsafe {
                 windows_sys::Win32::System::Memory::VirtualUnlock(
                     self.data.as_ptr().cast(),
-                    self.data.len(),
+                    len,
                 );
             }
             #[cfg(unix)]
             unsafe {
-                libc::munlock(self.data.as_ptr().cast(), self.data.len());
+                libc::munlock(self.data.as_ptr().cast(), len);
             }
             self.locked = false;
         }
+        self.data.zeroize();
     }
 }
 
@@ -126,13 +128,16 @@ pub extern "C" fn vp_crypto_abi_version() -> u32 {
     ABI_VERSION
 }
 
-/// Allocates [len] zeroed bytes for FFI transfers. Must be released with [vp_free_zeroize].
+const VP_ALLOC_ALIGN: usize = std::mem::align_of::<u64>();
+
+/// Allocates [len] zeroed bytes for FFI transfers with 8-byte alignment.
+/// Must be released with [vp_free_zeroize].
 #[no_mangle]
 pub extern "C" fn vp_alloc(len: usize) -> *mut u8 {
-    if len == 0 || len > isize::MAX as usize {
+    if len == 0 || len > (isize::MAX as usize) - VP_ALLOC_ALIGN {
         return std::ptr::null_mut();
     }
-    let Ok(layout) = Layout::from_size_align(len, 1) else {
+    let Ok(layout) = Layout::from_size_align(len, VP_ALLOC_ALIGN) else {
         return std::ptr::null_mut();
     };
     unsafe { alloc_zeroed(layout) }
@@ -141,12 +146,12 @@ pub extern "C" fn vp_alloc(len: usize) -> *mut u8 {
 /// Volatile-zeroizes [len] bytes at [ptr] and frees the allocation created by [vp_alloc].
 #[no_mangle]
 pub extern "C" fn vp_free_zeroize(ptr: *mut u8, len: usize) {
-    if ptr.is_null() || len == 0 || len > isize::MAX as usize {
+    if ptr.is_null() || len == 0 || len > (isize::MAX as usize) - VP_ALLOC_ALIGN {
         return;
     }
     unsafe {
         slice::from_raw_parts_mut(ptr, len).zeroize();
-        if let Ok(layout) = Layout::from_size_align(len, 1) {
+        if let Ok(layout) = Layout::from_size_align(len, VP_ALLOC_ALIGN) {
             dealloc(ptr, layout);
         }
     }
@@ -208,11 +213,19 @@ pub extern "C" fn vp_derive_kek_argon2id(
     let Ok(params) = Params::new(memory_kib, iterations, parallelism, Some(out_len)) else {
         return VP_ERR_INVALID_ARG;
     };
+    let block_count = params.block_count();
     let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
-    if argon2
-        .hash_password_into(password.as_slice(), salt_raw, derived.as_mut_slice())
-        .is_err()
-    {
+    let mut blocks = vec![argon2::Block::new(); block_count];
+    let res = argon2.hash_password_into_with_memory(
+        password.as_slice(),
+        salt_raw,
+        derived.as_mut_slice(),
+        &mut blocks,
+    );
+    for block in &mut blocks {
+        block.zeroize();
+    }
+    if res.is_err() {
         return VP_ERR_KDF_FAILED;
     }
 
@@ -264,18 +277,16 @@ pub extern "C" fn vp_aes256_gcm_encrypt(
         Err(e) => return e,
     };
 
-    let key_buf = LockedSecretBuf::from_slice(key_raw);
-    let mut work_buf = LockedSecretBuf::from_slice(plaintext_raw);
-
-    let Ok(cipher) = Aes256Gcm::new_from_slice(key_buf.as_slice()) else {
+    let Ok(cipher) = Aes256Gcm::new_from_slice(key_raw) else {
         return VP_ERR_INVALID_ARG;
     };
+    out_ciphertext.copy_from_slice(plaintext_raw);
     let nonce = Nonce::<Aes256Gcm>::from_slice(nonce_raw);
-    let Ok(tag) = cipher.encrypt_in_place_detached(nonce, aad, work_buf.as_mut_slice()) else {
+    let Ok(tag) = cipher.encrypt_in_place_detached(nonce, aad, out_ciphertext) else {
+        out_ciphertext.zeroize();
         return VP_ERR_CRYPTO_FAILED;
     };
 
-    out_ciphertext.copy_from_slice(work_buf.as_slice());
     out_tag.copy_from_slice(tag.as_slice());
     VP_OK
 }
@@ -325,10 +336,9 @@ pub extern "C" fn vp_aes256_gcm_decrypt(
         Err(e) => return e,
     };
 
-    let key_buf = LockedSecretBuf::from_slice(key_raw);
     let mut work_buf = LockedSecretBuf::from_slice(ciphertext_raw);
 
-    let Ok(cipher) = Aes256Gcm::new_from_slice(key_buf.as_slice()) else {
+    let Ok(cipher) = Aes256Gcm::new_from_slice(key_raw) else {
         return VP_ERR_INVALID_ARG;
     };
     let nonce = Nonce::<Aes256Gcm>::from_slice(nonce_raw);
@@ -363,12 +373,11 @@ pub extern "C" fn vp_totp_generate(
         Ok(s) => s,
         Err(e) => return e,
     };
-    let secret_buf = LockedSecretBuf::from_slice(secret_raw);
     let msg = counter.to_be_bytes();
 
     let code = match algorithm {
         1 => {
-            let Ok(mut mac) = <HmacSha1 as Mac>::new_from_slice(secret_buf.as_slice()) else {
+            let Ok(mut mac) = <HmacSha1 as Mac>::new_from_slice(secret_raw) else {
                 return VP_ERR_CRYPTO_FAILED;
             };
             mac.update(&msg);
@@ -378,7 +387,7 @@ pub extern "C" fn vp_totp_generate(
             c
         }
         256 => {
-            let Ok(mut mac) = <HmacSha256 as Mac>::new_from_slice(secret_buf.as_slice()) else {
+            let Ok(mut mac) = <HmacSha256 as Mac>::new_from_slice(secret_raw) else {
                 return VP_ERR_CRYPTO_FAILED;
             };
             mac.update(&msg);
@@ -388,7 +397,7 @@ pub extern "C" fn vp_totp_generate(
             c
         }
         512 => {
-            let Ok(mut mac) = <HmacSha512 as Mac>::new_from_slice(secret_buf.as_slice()) else {
+            let Ok(mut mac) = <HmacSha512 as Mac>::new_from_slice(secret_raw) else {
                 return VP_ERR_CRYPTO_FAILED;
             };
             mac.update(&msg);
@@ -493,8 +502,7 @@ pub extern "C" fn vp_zxcvbn_evaluate(
         Err(e) => return e,
     };
 
-    let pwd_buf = LockedSecretBuf::from_slice(password_raw);
-    let Ok(password_str) = std::str::from_utf8(pwd_buf.as_slice()) else {
+    let Ok(password_str) = std::str::from_utf8(password_raw) else {
         return VP_ERR_INVALID_ARG;
     };
 
@@ -544,8 +552,14 @@ mod tests {
     #[test]
     fn abi_version_and_zeroize_alloc() {
         assert_eq!(vp_crypto_abi_version(), ABI_VERSION);
+        let ptr1 = vp_alloc(1);
+        assert!(!ptr1.is_null());
+        assert_eq!((ptr1 as usize) % std::mem::align_of::<u64>(), 0);
+        vp_free_zeroize(ptr1, 1);
+
         let ptr = vp_alloc(64);
         assert!(!ptr.is_null());
+        assert_eq!((ptr as usize) % std::mem::align_of::<u64>(), 0);
         unsafe {
             let s = slice::from_raw_parts_mut(ptr, 64);
             s.fill(0xAB);

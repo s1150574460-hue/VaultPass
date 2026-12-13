@@ -47,15 +47,10 @@ class ItemDetailPane extends ConsumerStatefulWidget {
 }
 
 class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
+  static final DateFormat _dateTimeFmt = DateFormat('yyyy-MM-dd HH:mm');
+  static final DateFormat _dateFmt = DateFormat('yyyy-MM-dd');
+
   final Map<String, bool> _fieldRevealOverrides = {};
-  Timer? _totpTimer;
-  String? _totpCode;
-  String? _cachedTotpRaw;
-  TotpConfig? _cachedTotpConfig;
-  int _cachedTotpCounter = -1;
-  int _totpRemaining = 30;
-  int _totpPeriod = 30;
-  String? _lastObservedPrimaryTotp;
 
   @override
   void initState() {
@@ -67,9 +62,6 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
         widget.revealPasswords,
       );
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _refreshTotp();
-    });
   }
 
   @override
@@ -84,13 +76,6 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
           widget.revealPasswords,
         );
       }
-      _totpCode = null;
-      _cachedTotpRaw = null;
-      _cachedTotpConfig = null;
-      _cachedTotpCounter = -1;
-      _lastObservedPrimaryTotp = null;
-      _syncTotpTimer(false);
-      _refreshTotp();
     } else if (oldWidget.revealPasswords != widget.revealPasswords) {
       _applyExternalReveal(
         _findItem(ref.read(vaultSessionProvider)),
@@ -118,91 +103,8 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
     }
   }
 
-  @override
-  void dispose() {
-    _totpTimer?.cancel();
-    super.dispose();
-  }
-
-  void _syncTotpTimer(bool shouldRun) {
-    if (!shouldRun) {
-      _totpTimer?.cancel();
-      _totpTimer = null;
-      return;
-    }
-    if (_totpTimer == null || !_totpTimer!.isActive) {
-      _totpTimer = Timer.periodic(
-        const Duration(seconds: 1),
-        (_) => _refreshTotp(),
-      );
-    }
-  }
-
   VaultItem? _findItem(VaultSessionState session) {
     return session.findUnlockedItemById(widget.itemId);
-  }
-
-  Future<void> _refreshTotp() async {
-    final visible = ref.read(appWindowVisibleProvider);
-    final session = ref.read(vaultSessionProvider);
-    final item = _findItem(session);
-    final rawTotp = item?.primaryTotp;
-    _lastObservedPrimaryTotp = rawTotp;
-    final TotpConfig? cfg = (rawTotp == null || rawTotp.trim().isEmpty)
-        ? null
-        : ((_cachedTotpRaw == rawTotp && _cachedTotpConfig != null)
-            ? _cachedTotpConfig
-            : TotpConfig.parse(rawTotp));
-    if (cfg == null) {
-      _cachedTotpRaw = null;
-      _cachedTotpConfig = null;
-      _cachedTotpCounter = -1;
-      _syncTotpTimer(false);
-      if (mounted && _totpCode != null) {
-        setState(() => _totpCode = null);
-      }
-      return;
-    }
-
-    _syncTotpTimer(visible);
-    if (!visible) return;
-
-    final nowUtc = DateTime.now().toUtc();
-    final counter = (nowUtc.millisecondsSinceEpoch ~/ 1000) ~/ cfg.period;
-    final String code;
-    if (_totpCode != null &&
-        _cachedTotpRaw == rawTotp &&
-        _cachedTotpCounter == counter) {
-      code = _totpCode!;
-    } else {
-      try {
-        code = await TotpService.generateCode(cfg, now: nowUtc);
-      } catch (e) {
-        AppDiagnostics.record(
-          'totp.detail',
-          'Failed to generate TOTP code for ${widget.itemId}',
-          error: e,
-        );
-        if (mounted && _totpCode != null) {
-          setState(() => _totpCode = null);
-        }
-        return;
-      }
-      _cachedTotpRaw = rawTotp;
-      _cachedTotpConfig = cfg;
-      _cachedTotpCounter = counter;
-    }
-    final rem = TotpService.remainingSeconds(cfg, now: nowUtc);
-    if (mounted &&
-        (_totpCode != code ||
-            _totpRemaining != rem ||
-            _totpPeriod != cfg.period)) {
-      setState(() {
-        _totpCode = code;
-        _totpRemaining = rem;
-        _totpPeriod = cfg.period;
-      });
-    }
   }
 
   Future<void> _copy(String label, String value) async {
@@ -477,8 +379,7 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
                                 style: const TextStyle(fontFamily: 'monospace'),
                               ),
                               subtitle: Text(
-                                DateFormat('yyyy-MM-dd HH:mm')
-                                    .format(h.changedAt.toLocal()),
+                                _dateTimeFmt.format(h.changedAt.toLocal()),
                               ),
                               trailing: Row(
                                 mainAxisSize: MainAxisSize.min,
@@ -562,7 +463,6 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
                 builder: (_) => ItemEditorScreen(existingItem: item),
               ),
             );
-            _refreshTotp();
           },
         ),
       PopupMenuButton<String>(
@@ -630,13 +530,6 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    ref.listen<bool>(appWindowVisibleProvider, (_, visible) {
-      if (visible) {
-        _refreshTotp();
-      } else {
-        _syncTotpTimer(false);
-      }
-    });
     ref.listen<bool>(settingsProvider.select((s) => s.hideSensitive),
         (prev, next) {
       if (prev != next && _fieldRevealOverrides.isNotEmpty) {
@@ -675,13 +568,6 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
     final pendingAutofill = ref.watch(
       vaultSessionProvider.select((s) => s.pendingAutofill),
     );
-    final currentPrimaryTotp = item.primaryTotp;
-    if (currentPrimaryTotp != _lastObservedPrimaryTotp) {
-      _lastObservedPrimaryTotp = currentPrimaryTotp;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _refreshTotp();
-      });
-    }
     final primaryTotpField = item.firstFieldOfType(FieldType.totp) ??
         item.fields.where((f) {
           final t = f.value.trim();
@@ -821,47 +707,11 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
           ),
         ),
         const SizedBox(height: 12),
-        if (_totpCode != null) ...[
-          Card(
-            child: ListTile(
-              leading: SizedBox(
-                width: 36,
-                height: 36,
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    CircularProgressIndicator(
-                      value: _totpRemaining / _totpPeriod,
-                      strokeWidth: 3.5,
-                    ),
-                    Text(
-                      '$_totpRemaining',
-                      style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              title: Text(
-                TotpService.formatCode(_totpCode!),
-                style: const TextStyle(
-                  fontFamily: 'monospace',
-                  fontSize: 24,
-                  fontWeight: FontWeight.bold,
-                  letterSpacing: 2,
-                ),
-              ),
-              subtitle: Text(l10n.detailTotpSubtitle),
-              trailing: IconButton(
-                icon: const Icon(Icons.copy_rounded),
-                onPressed: () => _copy(l10n.detailTotpCopyLabel, _totpCode!),
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-        ],
+        _PrimaryTotpCard(
+          itemId: item.id,
+          rawTotp: item.primaryTotp,
+          onCopy: (code) => _copy(l10n.detailTotpCopyLabel, code),
+        ),
         for (final secField in secondaryValidTotpFields) ...[
           TotpCodePreview(
             rawValue: secField.value,
@@ -1012,7 +862,7 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
                         ),
                         subtitle: Text(
                           '${l10n.detailAttChunkMeta(_formatAttachmentSize(att.sizeBytes), att.chunkCount)}'
-                          '${DateFormat('yyyy-MM-dd').format(att.createdAt.toLocal())}',
+                          '${_dateFmt.format(att.createdAt.toLocal())}',
                         ),
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
@@ -1054,7 +904,7 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
         const SizedBox(height: 16),
         Text(
           l10n.detailLastUpdated(
-            DateFormat('yyyy-MM-dd HH:mm').format(item.updatedAt.toLocal()),
+            _dateTimeFmt.format(item.updatedAt.toLocal()),
           ),
           style: Theme.of(context).textTheme.bodySmall,
           textAlign: TextAlign.center,
@@ -1118,6 +968,218 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
           ),
           Expanded(child: body),
         ],
+      ),
+    );
+  }
+}
+
+class _PrimaryTotpCard extends ConsumerStatefulWidget {
+  const _PrimaryTotpCard({
+    required this.itemId,
+    required this.rawTotp,
+    required this.onCopy,
+  });
+
+  final String itemId;
+  final String? rawTotp;
+  final ValueChanged<String> onCopy;
+
+  @override
+  ConsumerState<_PrimaryTotpCard> createState() => _PrimaryTotpCardState();
+}
+
+class _PrimaryTotpCardState extends ConsumerState<_PrimaryTotpCard> {
+  Timer? _totpTimer;
+  String? _totpCode;
+  String? _cachedTotpRaw;
+  TotpConfig? _cachedTotpConfig;
+  int _cachedTotpCounter = -1;
+  int _totpRemaining = 30;
+  int _totpPeriod = 30;
+  int _generation = 0;
+  bool _tickerEnabled = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _refreshTotp();
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final enabled = TickerMode.of(context);
+    if (enabled != _tickerEnabled) {
+      _tickerEnabled = enabled;
+      if (!enabled) {
+        _syncTotpTimer(false);
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _refreshTotp();
+        });
+      }
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _PrimaryTotpCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.itemId != widget.itemId ||
+        oldWidget.rawTotp != widget.rawTotp) {
+      _generation++;
+      if (oldWidget.itemId != widget.itemId) {
+        _totpCode = null;
+      }
+      _cachedTotpRaw = null;
+      _cachedTotpConfig = null;
+      _cachedTotpCounter = -1;
+      _syncTotpTimer(false);
+      _refreshTotp();
+    }
+  }
+
+  @override
+  void dispose() {
+    _generation++;
+    _totpTimer?.cancel();
+    super.dispose();
+  }
+
+  void _syncTotpTimer(bool shouldRun) {
+    if (!shouldRun) {
+      _totpTimer?.cancel();
+      _totpTimer = null;
+      return;
+    }
+    if (_totpTimer == null || !_totpTimer!.isActive) {
+      _totpTimer = Timer.periodic(
+        const Duration(seconds: 1),
+        (_) => _refreshTotp(),
+      );
+    }
+  }
+
+  Future<void> _refreshTotp() async {
+    final visible = ref.read(appWindowVisibleProvider) &&
+        (!mounted || TickerMode.of(context));
+    final rawTotp = widget.rawTotp;
+    final TotpConfig? cfg = (rawTotp == null || rawTotp.trim().isEmpty)
+        ? null
+        : ((_cachedTotpRaw == rawTotp && _cachedTotpConfig != null)
+            ? _cachedTotpConfig
+            : TotpConfig.parse(rawTotp));
+    if (cfg == null) {
+      _cachedTotpRaw = null;
+      _cachedTotpConfig = null;
+      _cachedTotpCounter = -1;
+      _syncTotpTimer(false);
+      if (mounted && _totpCode != null) {
+        setState(() => _totpCode = null);
+      }
+      return;
+    }
+
+    _syncTotpTimer(visible);
+    if (!visible) return;
+
+    final gen = ++_generation;
+    final nowUtc = DateTime.now().toUtc();
+    final counter = (nowUtc.millisecondsSinceEpoch ~/ 1000) ~/ cfg.period;
+    final String code;
+    if (_totpCode != null &&
+        _cachedTotpRaw == rawTotp &&
+        _cachedTotpCounter == counter) {
+      code = _totpCode!;
+    } else {
+      try {
+        code = await TotpService.generateCode(cfg, now: nowUtc);
+      } catch (e) {
+        AppDiagnostics.record(
+          'totp.detail',
+          'Failed to generate TOTP code for ${widget.itemId}',
+          error: e,
+        );
+        if (mounted && gen == _generation && _totpCode != null) {
+          setState(() => _totpCode = null);
+        }
+        return;
+      }
+      if (!mounted || gen != _generation) return;
+      _cachedTotpRaw = rawTotp;
+      _cachedTotpConfig = cfg;
+      _cachedTotpCounter = counter;
+    }
+    final rem = TotpService.remainingSeconds(cfg, now: nowUtc);
+    if (mounted &&
+        gen == _generation &&
+        (_totpCode != code ||
+            _totpRemaining != rem ||
+            _totpPeriod != cfg.period)) {
+      setState(() {
+        _totpCode = code;
+        _totpRemaining = rem;
+        _totpPeriod = cfg.period;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    ref.listen<bool>(appWindowVisibleProvider, (_, visible) {
+      if (visible && TickerMode.of(context)) {
+        _refreshTotp();
+      } else {
+        _syncTotpTimer(false);
+      }
+    });
+
+    final code = _totpCode;
+    if (code == null) return const SizedBox.shrink();
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Card(
+        child: ListTile(
+          leading: SizedBox(
+            width: 36,
+            height: 36,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                RepaintBoundary(
+                  child: CircularProgressIndicator(
+                    value: _totpRemaining / _totpPeriod,
+                    strokeWidth: 3.5,
+                  ),
+                ),
+                Text(
+                  '$_totpRemaining',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          title: Text(
+            TotpService.formatCode(code),
+            style: const TextStyle(
+              fontFamily: 'monospace',
+              fontSize: 24,
+              fontWeight: FontWeight.bold,
+              letterSpacing: 2,
+            ),
+          ),
+          subtitle: Text(l10n.detailTotpSubtitle),
+          trailing: IconButton(
+            icon: const Icon(Icons.copy_rounded),
+            onPressed: () => widget.onCopy(code),
+          ),
+        ),
       ),
     );
   }

@@ -46,10 +46,11 @@ class VaultPassIpcPipeServer {
     int64_t id = 0;
     HANDLE pipe = INVALID_HANDLE_VALUE;
     HANDLE write_ev = nullptr;
+    std::vector<BYTE> write_buf;
     std::mutex write_mutex;
   };
 
-  void AcceptLoop(HANDLE initial_pipe);
+  void AcceptLoop(HANDLE initial_pipe, PSECURITY_DESCRIPTOR sd);
   void ClientReaderLoop(std::shared_ptr<ClientEntry> client);
   void PushEvent(IpcPipeEvent ev);
   static bool QueryCurrentUserSid(std::wstring& out_sid);
@@ -65,6 +66,7 @@ class VaultPassIpcPipeServer {
   std::wstring pipe_name_;
 
   std::atomic<bool> running_{false};
+  std::atomic<bool> notify_pending_{false};
   HANDLE stop_event_ = nullptr;
   std::thread accept_thread_;
 

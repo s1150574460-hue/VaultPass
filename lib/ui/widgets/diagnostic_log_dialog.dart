@@ -24,12 +24,32 @@ String _formatLogBytes(int bytes) {
 }
 
 int _countLines(String text) {
-  final trimmed = text.trim();
-  if (trimmed.isEmpty) return 0;
-  return trimmed
-      .split(RegExp(r'\r\n|\r|\n'))
-      .where((l) => l.trim().isNotEmpty)
-      .length;
+  var count = 0;
+  var hasNonWhitespace = false;
+  for (var i = 0; i < text.length; i++) {
+    final c = text.codeUnitAt(i);
+    if (c == 0x0A || c == 0x0D) {
+      if (hasNonWhitespace) {
+        count++;
+        hasNonWhitespace = false;
+      }
+      if (c == 0x0D && i + 1 < text.length && text.codeUnitAt(i + 1) == 0x0A) {
+        i++;
+      }
+    } else if (c > 0x20) {
+      hasNonWhitespace = true;
+    }
+  }
+  if (hasNonWhitespace) count++;
+  return count;
+}
+
+int _countNonEmptyLines(List<String> lines) {
+  var count = 0;
+  for (final line in lines) {
+    if (line.trim().isNotEmpty) count++;
+  }
+  return count;
 }
 
 Future<void> _exportDiagnosticReport(
@@ -140,6 +160,8 @@ class _DiagnosticLogViewerDialogState
   bool _loading = true;
   DiagnosticLogStats? _stats;
   String _logs = '';
+  List<String> _logLines = const [];
+  int _cachedNonEmptyLines = 0;
 
   @override
   void initState() {
@@ -154,10 +176,16 @@ class _DiagnosticLogViewerDialogState
     try {
       final stats = await DiagnosticLogService.instance.getStats();
       final logs = await DiagnosticLogService.instance.readCombinedLogs();
+      final logLines = logs.trim().isEmpty
+          ? const <String>[]
+          : const LineSplitter().convert(logs);
+      final nonEmptyCount = _countNonEmptyLines(logLines);
       if (!mounted) return;
       setState(() {
         _stats = stats;
         _logs = logs;
+        _logLines = logLines;
+        _cachedNonEmptyLines = nonEmptyCount;
         _loading = false;
       });
     } catch (e) {
@@ -258,7 +286,7 @@ class _DiagnosticLogViewerDialogState
                   children: [
                     Text(
                       l10n.diagLogStatsSummary(
-                        _stats?.entryCount ?? _countLines(_logs),
+                        _stats?.entryCount ?? _cachedNonEmptyLines,
                         _formatLogBytes(_stats?.totalBytes ?? 0),
                       ),
                       style: TextStyle(
@@ -299,13 +327,17 @@ class _DiagnosticLogViewerDialogState
                                   ),
                                 ),
                               )
-                            : SingleChildScrollView(
-                                child: SelectableText(
-                                  _logs,
-                                  style: const TextStyle(
-                                    fontFamily: 'monospace',
-                                    fontSize: 12,
-                                    height: 1.4,
+                            : SelectionArea(
+                                child: ListView.builder(
+                                  primary: false,
+                                  itemCount: _logLines.length,
+                                  itemBuilder: (_, idx) => Text(
+                                    _logLines[idx],
+                                    style: const TextStyle(
+                                      fontFamily: 'monospace',
+                                      fontSize: 12,
+                                      height: 1.4,
+                                    ),
                                   ),
                                 ),
                               ),

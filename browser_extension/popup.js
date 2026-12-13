@@ -59,9 +59,12 @@
         entry.periodMs > 0
           ? Math.min(1, Math.max(0, remMs / entry.periodMs))
           : 0;
-      entry.timerEl.textContent = leftSec > 0 ? `${leftSec}s` : '刷新中';
-      entry.barEl.style.width = `${(ratio * 100).toFixed(1)}%`;
-      entry.boxEl.classList.toggle('is-urgent', leftSec <= 5);
+      if (leftSec !== entry.lastLeftSec) {
+        entry.lastLeftSec = leftSec;
+        entry.timerEl.textContent = leftSec > 0 ? `${leftSec}s` : '刷新中';
+        entry.boxEl.classList.toggle('is-urgent', leftSec <= 5);
+      }
+      entry.barEl.style.transform = `scaleX(${ratio.toFixed(4)})`;
       if (now >= entry.expiresAtMs + 150) {
         needsRefresh = true;
       }
@@ -173,6 +176,7 @@
       return;
     }
 
+    const fragment = document.createDocumentFragment();
     for (const item of items) {
       const card = document.createElement('div');
       card.className = 'cred-item';
@@ -258,6 +262,7 @@
           code: String(item.totp),
           periodMs,
           expiresAtMs,
+          lastLeftSec: null,
           boxEl: totpBox,
           codeEl: totpCodeEl,
           timerEl: totpTimerEl,
@@ -424,8 +429,9 @@
       if (actions.childElementCount > 0) {
         card.appendChild(actions);
       }
-      credentialsListEl.appendChild(card);
+      fragment.appendChild(card);
     }
+    credentialsListEl.appendChild(fragment);
 
     if (totpEntries.length > 0) {
       updateTotpCountdowns();

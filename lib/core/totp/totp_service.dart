@@ -54,11 +54,14 @@ class TotpConfig {
     ).toString();
   }
 
+  static final RegExp _zeroWidthRegex = RegExp(r'[\uFEFF\u200B-\u200D]');
+  static final RegExp _algoSepRegex = RegExp(r'[\s\-_]');
+  static final RegExp _algoHmacPrefixRegex = RegExp(r'^HMAC');
+
   /// Parses either a raw Base32 secret, an `otpauth://totp/...` URI,
   /// or a single-entry Google Authenticator `otpauth-migration://` URI.
   static TotpConfig? parse(String rawInput) {
-    final trimmed =
-        rawInput.replaceAll(RegExp(r'[\uFEFF\u200B-\u200D]'), '').trim();
+    final trimmed = rawInput.replaceAll(_zeroWidthRegex, '').trim();
     if (trimmed.isEmpty) return null;
 
     if (trimmed.toLowerCase().startsWith('otpauth-migration://')) {
@@ -144,8 +147,8 @@ class TotpConfig {
       } else {
         final normalizedAlgo = algoParam
             .toUpperCase()
-            .replaceAll(RegExp(r'[\s\-_]'), '')
-            .replaceFirst(RegExp(r'^HMAC'), '');
+            .replaceAll(_algoSepRegex, '')
+            .replaceFirst(_algoHmacPrefixRegex, '');
         switch (normalizedAlgo) {
           case 'SHA1':
             algorithm = TotpAlgorithm.sha1;
@@ -205,6 +208,9 @@ class TotpImportResult {
 /// and Google Authenticator `otpauth-migration://` batch import.
 class TotpService {
   static const _base32Alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  static final Hmac _hmacSha1 = Hmac.sha1();
+  static final Hmac _hmacSha256 = Hmac.sha256();
+  static final Hmac _hmacSha512 = Hmac.sha512();
 
   static String encodeBase32(Uint8List bytes) {
     if (bytes.isEmpty) return '';
@@ -235,8 +241,13 @@ class TotpService {
     final out = <int>[];
 
     for (var i = 0; i < clean.length; i++) {
-      final val = _base32Alphabet.indexOf(clean[i]);
-      if (val < 0) {
+      final code = clean.codeUnitAt(i);
+      final int val;
+      if (code >= 65 && code <= 90) {
+        val = code - 65; // 'A'..'Z' -> 0..25
+      } else if (code >= 50 && code <= 55) {
+        val = code - 24; // '2'..'7' -> 26..31
+      } else {
         throw FormatException('Invalid Base32 character: ${clean[i]}');
       }
       buffer = (buffer << 5) | val;
@@ -287,9 +298,9 @@ class TotpService {
       }
 
       final hmac = switch (config.algorithm) {
-        TotpAlgorithm.sha1 => Hmac.sha1(),
-        TotpAlgorithm.sha256 => Hmac.sha256(),
-        TotpAlgorithm.sha512 => Hmac.sha512(),
+        TotpAlgorithm.sha1 => _hmacSha1,
+        TotpAlgorithm.sha256 => _hmacSha256,
+        TotpAlgorithm.sha512 => _hmacSha512,
       };
 
       final mac = await hmac.calculateMac(

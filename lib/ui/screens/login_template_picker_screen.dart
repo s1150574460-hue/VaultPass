@@ -26,6 +26,27 @@ class _LoginTemplatePickerScreenState extends State<LoginTemplatePickerScreen> {
   String _query = '';
   bool _popularOnly = false;
   LoginTemplateGroup? _selectedGroup;
+  String? _cachedQuery;
+  bool? _cachedPopularOnly;
+  LoginTemplateGroup? _cachedGroup;
+  List<LoginTemplate> _cachedResults = const [];
+
+  List<LoginTemplate> _searchResults() {
+    if (_cachedQuery == _query &&
+        _cachedPopularOnly == _popularOnly &&
+        _cachedGroup == _selectedGroup) {
+      return _cachedResults;
+    }
+    _cachedQuery = _query;
+    _cachedPopularOnly = _popularOnly;
+    _cachedGroup = _selectedGroup;
+    _cachedResults = LoginTemplates.search(
+      query: _query,
+      group: _selectedGroup,
+      popularOnly: _popularOnly,
+    );
+    return _cachedResults;
+  }
 
   @override
   void dispose() {
@@ -64,11 +85,7 @@ class _LoginTemplatePickerScreenState extends State<LoginTemplatePickerScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final results = LoginTemplates.search(
-      query: _query,
-      group: _selectedGroup,
-      popularOnly: _popularOnly,
-    );
+    final results = _searchResults();
     final showBlankRow = !widget.pickOnly;
     final totalCount = results.length + (showBlankRow ? 1 : 0);
 

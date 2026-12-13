@@ -67,6 +67,7 @@ class SettingsScreen extends ConsumerStatefulWidget {
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _autofillEnabled = false;
+  bool _nmhAvailable = false;
   bool _syncing = false;
   Future<String>? _backingFuture;
   String? _backingVaultId;
@@ -91,6 +92,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   void initState() {
     super.initState();
     _refreshAutofillStatus();
+    Future.microtask(_refreshNmhStatus);
+  }
+
+  void _refreshNmhStatus() {
+    if (!mounted) return;
+    final available =
+        BrowserExtensionRegistrar.resolveNmhExecutablePath() != null;
+    if (available != _nmhAvailable) {
+      setState(() => _nmhAvailable = available);
+    }
   }
 
   Future<void> _refreshAutofillStatus() async {
@@ -498,6 +509,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           .read(vaultSessionProvider.notifier)
           .registerBrowserExtensions(ctrl.text);
       if (!mounted) return;
+      _refreshNmhStatus();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(res.message)),
       );
@@ -1098,9 +1110,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             _SettingsActionCard(
               title: l10n.settingsNmhTitle,
               subtitle:
-                  BrowserExtensionRegistrar.resolveNmhExecutablePath() != null
-                      ? l10n.settingsNmhReady
-                      : l10n.settingsNmhMissing,
+                  _nmhAvailable ? l10n.settingsNmhReady : l10n.settingsNmhMissing,
               trailing: FilledButton.tonal(
                 onPressed: _registerBrowserHostDialog,
                 child: Text(l10n.settingsNmhButton),
@@ -1909,8 +1919,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     leading: const Icon(Icons.extension_outlined),
                     title: Text(l10n.settingsNmhTitle),
                     subtitle: Text(
-                      BrowserExtensionRegistrar.resolveNmhExecutablePath() !=
-                              null
+                      _nmhAvailable
                           ? l10n.settingsNmhReady
                           : l10n.settingsNmhMissing,
                     ),

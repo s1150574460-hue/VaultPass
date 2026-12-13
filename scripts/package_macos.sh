@@ -27,7 +27,7 @@ bash "$SCRIPT_DIR/build_apple_crypto.sh" macos
 
 pushd "$REPO_ROOT" >/dev/null
 flutter pub get
-flutter build macos --release
+flutter build macos --release --split-debug-info="$WORK_DIR/symbols-macos"
 popd >/dev/null
 
 RELEASE_DIR="$REPO_ROOT/build/macos/Build/Products/Release"
@@ -60,7 +60,7 @@ create_dmg_with_retry() {
   local attempt
   for attempt in 1 2 3; do
     rm -f "$out_dmg"
-    if hdiutil create -volname "VaultPass" -srcfolder "$src_dir" -ov -format UDZO "$out_dmg"; then
+    if hdiutil create -volname "VaultPass" -srcfolder "$src_dir" -ov -format ULFO "$out_dmg"; then
       return 0
     fi
     echo "hdiutil create attempt $attempt failed, retrying in 3s..." >&2

@@ -36,24 +36,44 @@ class _TotpCacheEntry {
 class _TotpScreenState extends ConsumerState<TotpScreen> {
   Timer? _timer;
   final Map<String, _TotpCacheEntry> _cache = {};
-  Map<String, ({String code, int remaining, int period})> _codes = {};
+  final Map<String, String?> _attemptedRawById = {};
+  final ValueNotifier<Map<String, ({String code, int remaining, int period})>>
+      _codesNotifier = ValueNotifier(const {});
   bool _recomputing = false;
   bool _recomputePending = false;
+  bool _tickerEnabled = true;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final visible = ref.read(appWindowVisibleProvider);
+      final visible = ref.read(appWindowVisibleProvider) && _tickerEnabled;
       _syncTimer(visible);
       if (visible) _recompute();
     });
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final enabled = TickerMode.of(context);
+    if (enabled != _tickerEnabled) {
+      _tickerEnabled = enabled;
+      final visible = ref.read(appWindowVisibleProvider) && enabled;
+      _syncTimer(visible);
+      if (visible) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _recompute();
+        });
+      }
+    }
+  }
+
+  @override
   void dispose() {
     _timer?.cancel();
+    _codesNotifier.dispose();
     super.dispose();
   }
 
@@ -80,9 +100,12 @@ class _TotpScreenState extends ConsumerState<TotpScreen> {
       final items = ref.read(vaultSessionProvider).totpItems;
       final next = <String, ({String code, int remaining, int period})>{};
       final activeIds = <String>{};
+      final attemptedIds = <String>{};
 
       for (final item in items) {
         final raw = item.primaryTotp;
+        attemptedIds.add(item.id);
+        _attemptedRawById[item.id] = raw;
         if (raw == null || raw.trim().isEmpty) continue;
         final cached = _cache[item.id];
         final TotpConfig? cfg = (cached != null && cached.raw == raw)
@@ -121,8 +144,9 @@ class _TotpScreenState extends ConsumerState<TotpScreen> {
         next[item.id] = (code: code, remaining: rem, period: cfg.period);
       }
       _cache.removeWhere((key, _) => !activeIds.contains(key));
+      _attemptedRawById.removeWhere((key, _) => !attemptedIds.contains(key));
       if (mounted) {
-        setState(() => _codes = next);
+        _codesNotifier.value = next;
       }
     } finally {
       _recomputing = false;
@@ -139,20 +163,22 @@ class _TotpScreenState extends ConsumerState<TotpScreen> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     ref.listen<bool>(appWindowVisibleProvider, (_, visible) {
-      _syncTimer(visible);
-      if (visible) {
+      final shouldRun = visible && _tickerEnabled;
+      _syncTimer(shouldRun);
+      if (shouldRun) {
         _recompute();
       }
     });
     final totpItems = ref.watch(
       vaultSessionProvider.select((s) => s.totpItems),
     );
-    final needsSync = _codes.length != totpItems.length ||
-        totpItems.any((item) {
-          final raw = item.primaryTotp;
-          return !_codes.containsKey(item.id) || _cache[item.id]?.raw != raw;
-        });
-    if (needsSync && ref.read(appWindowVisibleProvider)) {
+    final needsSync = _attemptedRawById.length != totpItems.length ||
+        totpItems.any(
+          (item) =>
+              !_attemptedRawById.containsKey(item.id) ||
+              _attemptedRawById[item.id] != item.primaryTotp,
+        );
+    if (needsSync && ref.read(appWindowVisibleProvider) && _tickerEnabled) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _recompute();
       });
@@ -219,73 +245,84 @@ class _TotpScreenState extends ConsumerState<TotpScreen> {
               itemCount: totpItems.length,
               itemBuilder: (context, index) {
                 final item = totpItems[index];
-                final entry = _codes[item.id];
-                return Card(
-                  margin: const EdgeInsets.only(bottom: 10),
-                  child: ListTile(
-                    leading: ItemAvatar(item: item),
-                    title: Text(item.title),
-                    subtitle: Text(item.localizedDerivedSubtitle(l10n)),
-                    trailing: entry == null
-                        ? Text(
-                            l10n.totpComputingPlaceholder,
-                            style: Theme.of(context).textTheme.bodySmall,
-                          )
-                        : Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                crossAxisAlignment: CrossAxisAlignment.end,
+                return ValueListenableBuilder<
+                    Map<String, ({String code, int remaining, int period})>>(
+                  valueListenable: _codesNotifier,
+                  child: ItemAvatar(item: item),
+                  builder: (context, codes, avatar) {
+                    final entry = codes[item.id];
+                    return Card(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      child: ListTile(
+                        leading: avatar,
+                        title: Text(item.title),
+                        subtitle: Text(item.localizedDerivedSubtitle(l10n)),
+                        trailing: entry == null
+                            ? Text(
+                                l10n.totpComputingPlaceholder,
+                                style: Theme.of(context).textTheme.bodySmall,
+                              )
+                            : Row(
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Text(
-                                    TotpService.formatCode(entry.code),
-                                    style: const TextStyle(
-                                      fontFamily: 'monospace',
-                                      fontSize: 18,
-                                      fontWeight: FontWeight.bold,
-                                    ),
+                                  Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    children: [
+                                      Text(
+                                        TotpService.formatCode(entry.code),
+                                        style: const TextStyle(
+                                          fontFamily: 'monospace',
+                                          fontSize: 18,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                      Text(
+                                        '${entry.remaining}s',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall,
+                                      ),
+                                    ],
                                   ),
-                                  Text(
-                                    '${entry.remaining}s',
-                                    style:
-                                        Theme.of(context).textTheme.bodySmall,
+                                  const SizedBox(width: 8),
+                                  SizedBox(
+                                    width: 24,
+                                    height: 24,
+                                    child: RepaintBoundary(
+                                      child: CircularProgressIndicator(
+                                        value: entry.remaining / entry.period,
+                                        strokeWidth: 3,
+                                      ),
+                                    ),
                                   ),
                                 ],
                               ),
-                              const SizedBox(width: 8),
-                              SizedBox(
-                                width: 24,
-                                height: 24,
-                                child: CircularProgressIndicator(
-                                  value: entry.remaining / entry.period,
-                                  strokeWidth: 3,
-                                ),
-                              ),
-                            ],
-                          ),
-                    onTap: entry == null
-                        ? null
-                        : () async {
-                            await ref
-                                .read(vaultSessionProvider.notifier)
-                                .copySensitive(entry.code);
-                            if (!context.mounted) return;
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(l10n.totpCopiedToast(item.title)),
-                              ),
-                            );
-                          },
-                    onLongPress: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => ItemDetailScreen(itemId: item.id),
-                        ),
-                      );
-                    },
-                  ),
+                        onTap: entry == null
+                            ? null
+                            : () async {
+                                await ref
+                                    .read(vaultSessionProvider.notifier)
+                                    .copySensitive(entry.code);
+                                if (!context.mounted) return;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content:
+                                        Text(l10n.totpCopiedToast(item.title)),
+                                  ),
+                                );
+                              },
+                        onLongPress: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => ItemDetailScreen(itemId: item.id),
+                            ),
+                          );
+                        },
+                      ),
+                    );
+                  },
                 );
               },
             ),

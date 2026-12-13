@@ -45,6 +45,9 @@ class BootSessionService {
   final Future<SharedPreferences> Function()? _prefsProvider;
 
   static _GetTickCount64Dart? _cachedGetTickCount64;
+  static _SysctlByNameDart? _cachedSysctlByName;
+  static _MallocDart? _cachedMalloc;
+  static _FreeDart? _cachedFree;
 
   static int _readWindowsUptimeMs() {
     final fn = _cachedGetTickCount64 ??= DynamicLibrary.open('kernel32.dll')
@@ -55,13 +58,17 @@ class BootSessionService {
   }
 
   static int? _readDarwinBootEpochSec() {
-    final proc = DynamicLibrary.process();
-    final sysctlbyname =
-        proc.lookupFunction<_SysctlByNameNative, _SysctlByNameDart>(
+    final proc = _cachedSysctlByName == null ? DynamicLibrary.process() : null;
+    final sysctlbyname = _cachedSysctlByName ??=
+        proc!.lookupFunction<_SysctlByNameNative, _SysctlByNameDart>(
       'sysctlbyname',
     );
-    final malloc = proc.lookupFunction<_MallocNative, _MallocDart>('malloc');
-    final free = proc.lookupFunction<_FreeNative, _FreeDart>('free');
+    final malloc = _cachedMalloc ??=
+        (proc ?? DynamicLibrary.process())
+            .lookupFunction<_MallocNative, _MallocDart>('malloc');
+    final free = _cachedFree ??=
+        (proc ?? DynamicLibrary.process())
+            .lookupFunction<_FreeNative, _FreeDart>('free');
 
     const nameBytes = <int>[
       0x6b, 0x65, 0x72, 0x6e, 0x2e, 0x62, 0x6f, // "kern.bo"

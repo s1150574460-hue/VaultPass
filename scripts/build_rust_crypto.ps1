@@ -29,7 +29,9 @@ try {
   $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER = Join-Path $NdkBin 'aarch64-linux-android26-clang.cmd'
   $env:CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER = Join-Path $NdkBin 'armv7a-linux-androideabi26-clang.cmd'
   $env:CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER = Join-Path $NdkBin 'x86_64-linux-android26-clang.cmd'
-  $env:RUSTFLAGS = '-C link-arg=-Wl,-z,max-page-size=16384'
+  $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS = '--cfg aes_armv8 --cfg polyval_armv8 -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--as-needed'
+  $env:CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_RUSTFLAGS = '-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--as-needed'
+  $env:CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS = '-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--as-needed'
 
   $Targets = @(
     @{ Triple = 'aarch64-linux-android'; Abi = 'arm64-v8a' },
@@ -51,5 +53,8 @@ try {
   }
 } finally {
   Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
+  Remove-Item Env:CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS -ErrorAction SilentlyContinue
+  Remove-Item Env:CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_RUSTFLAGS -ErrorAction SilentlyContinue
+  Remove-Item Env:CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS -ErrorAction SilentlyContinue
   Pop-Location
 }

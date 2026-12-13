@@ -59,6 +59,8 @@ class _WebDavRestoreDialogState extends ConsumerState<_WebDavRestoreDialog> {
     super.dispose();
   }
 
+  static final DateFormat _modifiedFmt = DateFormat('yyyy-MM-dd HH:mm');
+
   WebDavConfig _buildConfig() => WebDavConfig(
         serverUrl: _urlCtrl.text.trim(),
         username: _userCtrl.text.trim(),
@@ -255,8 +257,7 @@ class _WebDavRestoreDialogState extends ConsumerState<_WebDavRestoreDialog> {
                         if (file.contentLength != null)
                           '${(file.contentLength! / 1024).toStringAsFixed(1)} KB',
                         if (file.lastModified != null)
-                          DateFormat('yyyy-MM-dd HH:mm')
-                              .format(file.lastModified!.toLocal()),
+                          _modifiedFmt.format(file.lastModified!.toLocal()),
                       ].join(' · ');
                       return RadioListTile<String>(
                         contentPadding: EdgeInsets.zero,

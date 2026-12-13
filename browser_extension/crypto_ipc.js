@@ -169,11 +169,17 @@
     if (typeof Buffer !== 'undefined') {
       return Buffer.from(bytes).toString('base64');
     }
-    let binary = '';
-    for (let i = 0; i < bytes.length; i++) {
-      binary += String.fromCharCode(bytes[i]);
+    const chunkSize = 0x8000;
+    if (bytes.length <= chunkSize) {
+      return btoa(String.fromCharCode.apply(null, bytes));
     }
-    return btoa(binary);
+    const chunks = [];
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      chunks.push(
+        String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize))
+      );
+    }
+    return btoa(chunks.join(''));
   }
 
   function fromBase64(str) {
@@ -226,14 +232,35 @@
     return new Uint8Array(bits);
   }
 
+  const hmacKeyCache = new WeakMap();
+  const aesEncryptKeyCache = new WeakMap();
+  const aesDecryptKeyCache = new WeakMap();
+
+  function getCachedCryptoKey(cache, rawKeyBytes, factory) {
+    if (rawKeyBytes && typeof rawKeyBytes === 'object') {
+      let promise = cache.get(rawKeyBytes);
+      if (!promise) {
+        promise = factory().catch((err) => {
+          cache.delete(rawKeyBytes);
+          throw err;
+        });
+        cache.set(rawKeyBytes, promise);
+      }
+      return promise;
+    }
+    return factory();
+  }
+
   async function hmacSha256(keyBytes, messageStr) {
     if (!subtle) throw new Error('Web Crypto subtle 不可用');
-    const cryptoKey = await subtle.importKey(
-      'raw',
-      keyBytes,
-      { name: 'HMAC', hash: 'SHA-256' },
-      false,
-      ['sign']
+    const cryptoKey = await getCachedCryptoKey(hmacKeyCache, keyBytes, () =>
+      subtle.importKey(
+        'raw',
+        keyBytes,
+        { name: 'HMAC', hash: 'SHA-256' },
+        false,
+        ['sign']
+      )
     );
     const sig = await subtle.sign('HMAC', cryptoKey, encoder.encode(messageStr));
     return new Uint8Array(sig);
@@ -244,12 +271,17 @@
     const nonce = randomBytes(12);
     const aad = encoder.encode(`vp-ipc:1|${clientId}|${direction}|${seq}`);
     const plaintext = encoder.encode(JSON.stringify(payload));
-    const cryptoKey = await subtle.importKey(
-      'raw',
+    const cryptoKey = await getCachedCryptoKey(
+      aesEncryptKeyCache,
       sessionKey,
-      { name: 'AES-GCM' },
-      false,
-      ['encrypt']
+      () =>
+        subtle.importKey(
+          'raw',
+          sessionKey,
+          { name: 'AES-GCM' },
+          false,
+          ['encrypt']
+        )
     );
     const encrypted = new Uint8Array(
       await subtle.encrypt(
@@ -289,12 +321,17 @@
     }
     const aad = encoder.encode(`vp-ipc:1|${clientId}|${direction}|${expectedSeq}`);
     const combined = concatBytes(ct, tag);
-    const cryptoKey = await subtle.importKey(
-      'raw',
+    const cryptoKey = await getCachedCryptoKey(
+      aesDecryptKeyCache,
       sessionKey,
-      { name: 'AES-GCM' },
-      false,
-      ['decrypt']
+      () =>
+        subtle.importKey(
+          'raw',
+          sessionKey,
+          { name: 'AES-GCM' },
+          false,
+          ['decrypt']
+        )
     );
     const decrypted = await subtle.decrypt(
       {

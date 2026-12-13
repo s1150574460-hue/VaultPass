@@ -60,7 +60,7 @@ class AppDiagnostics {
     caseSensitive: false,
   );
   static final RegExp _secretKvRegex = RegExp(
-    r'''["']?(?:password|passwd|pwd|secret|token|dek|kek|pin|passphrase|authorization|cookie|private_key|seed_phrase)["']?\s*[:=]\s*["']?[^\s,;}"']+["']?''',
+    r'''["']?(?:password|passwd|pwd|secret|token|dek|kek|hexkey|pin|passphrase|authorization|cookie|private_key|seed_phrase)["']?\s*[:=]\s*["']?[^\s,;}"']+["']?''',
     caseSensitive: false,
   );
   static final RegExp _emailRegex = RegExp(
@@ -73,6 +73,7 @@ class AppDiagnostics {
   static final RegExp _macosUserPathRegex = RegExp(r'(/Users/)[^/\s]+');
   static final RegExp _linuxUserPathRegex = RegExp(r'(/home/)[^/\s]+');
   static final RegExp _longTokenRegex = RegExp(r'[A-Za-z0-9+/=_-]{32,}');
+  static final RegExp _newlineRegex = RegExp(r'[\r\n]+');
 
   static void setEntryListener(
     void Function(DiagnosticEntry entry)? listener,
@@ -82,7 +83,7 @@ class AppDiagnostics {
 
   /// Redacts sensitive material from a single log string without truncating it.
   static String redactSecrets(String input) {
-    var out = input.replaceAll(RegExp(r'[\r\n]+'), ' ');
+    var out = input.replaceAll(_newlineRegex, ' ');
     out = out.replaceAll(_otpUriRegex, '[REDACTED_OTP]');
     out = out.replaceAll(_httpUrlRegex, '[REDACTED_URL]');
     out = out.replaceAll(_authHeaderRegex, '[REDACTED_AUTH]');

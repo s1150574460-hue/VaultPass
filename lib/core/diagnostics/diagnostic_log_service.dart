@@ -44,6 +44,7 @@ class DiagnosticLogService {
   static const int maxGitHubUrlLength = 3600;
   static const int maxExternalLines = 1000;
   static const int maxExternalChars = 256 * 1024;
+  static final RegExp _lineBreakRegex = RegExp(r'\r\n|\r|\n');
 
   int _maxFileBytes = defaultMaxFileBytes;
   FutureOr<Directory> Function()? _dirProviderOverride;
@@ -212,7 +213,7 @@ class DiagnosticLogService {
   Future<DiagnosticLogStats> getStats() async {
     String? filePath;
     var totalBytes = 0;
-    final diskLines = <String>[];
+    var diskLineCount = 0;
 
     try {
       final dir = _tryResolveSync() ?? await _resolveLogsDirectory();
@@ -222,13 +223,13 @@ class DiagnosticLogService {
         filePath = current.path;
         if (prev.existsSync()) {
           totalBytes += prev.lengthSync();
-          final content = prev.readAsStringSync(encoding: utf8);
-          diskLines.addAll(_splitNonEmptyLines(content));
+          diskLineCount += _countNonEmptyLines(prev.readAsStringSync(encoding: utf8));
         }
         if (current.existsSync()) {
           totalBytes += current.lengthSync();
-          final content = current.readAsStringSync(encoding: utf8);
-          diskLines.addAll(_splitNonEmptyLines(content));
+          diskLineCount += _countNonEmptyLines(
+            current.readAsStringSync(encoding: utf8),
+          );
         }
       }
     } catch (_) {
@@ -244,7 +245,7 @@ class DiagnosticLogService {
 
     return DiagnosticLogStats(
       enabled: _enabled,
-      entryCount: diskLines.length + unpersistedCount,
+      entryCount: diskLineCount + unpersistedCount,
       totalBytes: totalBytes,
       logFilePath: filePath,
     );
@@ -316,7 +317,7 @@ class DiagnosticLogService {
 
   /// Sanitizes an externally imported log file line-by-line and caps its size.
   String sanitizeExternalLogContent(String raw) {
-    final rawLines = raw.split(RegExp(r'\r\n|\r|\n'));
+    final rawLines = raw.split(_lineBreakRegex);
     final sanitized = <String>[];
     var totalChars = 0;
     for (final rawLine in rawLines) {
@@ -514,9 +515,27 @@ class DiagnosticLogService {
     );
   }
 
+  int _countNonEmptyLines(String content) {
+    var count = 0;
+    var hasNonWhitespace = false;
+    for (var i = 0; i < content.length; i++) {
+      final c = content.codeUnitAt(i);
+      if (c == 0x0A || c == 0x0D) {
+        if (hasNonWhitespace) {
+          count++;
+          hasNonWhitespace = false;
+        }
+      } else if (c != 0x20 && c != 0x09) {
+        hasNonWhitespace = true;
+      }
+    }
+    if (hasNonWhitespace) count++;
+    return count;
+  }
+
   List<String> _splitNonEmptyLines(String content) {
     return content
-        .split(RegExp(r'\r\n|\r|\n'))
+        .split(_lineBreakRegex)
         .where((line) => line.trim().isNotEmpty)
         .toList(growable: false);
   }

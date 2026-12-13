@@ -64,6 +64,13 @@ class WebDavConfig {
     return folder;
   }
 
+  static final RegExp _remoteFolderSplitPattern = RegExp(r'[/\\]');
+  static final RegExp _safeIdPattern = RegExp(r'^[a-zA-Z0-9_-]+$');
+  static final RegExp _vpxExtPattern = RegExp(r'\.vpx$', caseSensitive: false);
+  static final RegExp _v2DirSuffixPattern = RegExp(r'_v2$', caseSensitive: false);
+  static final RegExp _vpxFilePattern = RegExp(r'^([a-zA-Z0-9_-]+)\.vpx$');
+  static final RegExp _v2DirPattern = RegExp(r'^([a-zA-Z0-9_-]+)_v2$');
+
   void validate() {
     final uri = Uri.tryParse(_normalizedBaseUrl);
     if (uri == null || uri.host.isEmpty) {
@@ -78,7 +85,7 @@ class WebDavConfig {
     } else if (uri.scheme != 'https') {
       throw WebDavSyncException('WebDAV 服务器地址必须使用 HTTPS 或局域网 HTTP');
     }
-    if (remoteFolder.split(RegExp(r'[/\\]')).contains('..')) {
+    if (remoteFolder.split(_remoteFolderSplitPattern).contains('..')) {
       throw WebDavSyncException('远程目录路径非法');
     }
   }
@@ -108,7 +115,7 @@ class WebDavConfig {
   Uri folderUri() => Uri.parse('$_normalizedBaseUrl$_normalizedFolder/');
 
   Uri vaultFileUri(String vaultId) {
-    if (!RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(vaultId)) {
+    if (!_safeIdPattern.hasMatch(vaultId)) {
       throw WebDavSyncException('无效的保险库 ID');
     }
     return Uri.parse('$_normalizedBaseUrl$_normalizedFolder/$vaultId.vpx');
@@ -157,7 +164,7 @@ class WebDavConfig {
   }
 
   static void _validateSafeId(String id, String label) {
-    if (!RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(id)) {
+    if (!_safeIdPattern.hasMatch(id)) {
       throw WebDavSyncException('无效的$label');
     }
   }
@@ -414,7 +421,9 @@ class RestoredRemoteVault {
 }
 
 class WebDavSyncService {
-  WebDavSyncService({http.Client? client}) : _client = client ?? http.Client();
+  WebDavSyncService({http.Client? client})
+      : _client = client ?? http.Client(),
+        _ownsClient = client == null;
 
   static const int maxResponseBytes = 50 * 1024 * 1024;
   static const int maxXmlResponseBytes = 10 * 1024 * 1024;
@@ -426,6 +435,13 @@ class WebDavSyncService {
   );
 
   final http.Client _client;
+  final bool _ownsClient;
+
+  void close() {
+    if (_ownsClient) {
+      _client.close();
+    }
+  }
 
   static int _effectivePort(Uri uri) {
     if (uri.hasPort) return uri.port;
@@ -484,6 +500,7 @@ class WebDavSyncService {
               status == 308)) {
         final location = _findHeaderIgnoreCase(streamed.headers, 'location')?.trim();
         if (location != null && location.isNotEmpty) {
+          await _abortStream(streamed.stream);
           if (redirectCount >= _maxRedirects) {
             throw WebDavSyncException('WebDAV 重定向次数过多');
           }
@@ -507,6 +524,7 @@ class WebDavSyncService {
 
       final declaredLen = streamed.contentLength;
       if (declaredLen != null && declaredLen > maxBytes) {
+        await _abortStream(streamed.stream);
         throw WebDavSyncException('远端响应体大小超出安全上限');
       }
 
@@ -532,6 +550,11 @@ class WebDavSyncService {
     }
 
     throw WebDavSyncException('WebDAV 重定向次数过多');
+  }
+
+  static Future<void> _abortStream(Stream<List<int>> stream) async {
+    final sub = stream.listen((_) {}, onError: (_) {});
+    await sub.cancel().catchError((_) {});
   }
 
   /// Decodes an HTTP response body as UTF-8 regardless of whether the server
@@ -654,8 +677,8 @@ class WebDavSyncService {
     }
 
     final found = <String, RemoteVaultFile>{};
-    final vpxFilePattern = RegExp(r'^([a-zA-Z0-9_-]+)\.vpx$');
-    final v2DirPattern = RegExp(r'^([a-zA-Z0-9_-]+)_v2$');
+    final vpxFilePattern = WebDavConfig._vpxFilePattern;
+    final v2DirPattern = WebDavConfig._v2DirPattern;
     final folderSegs = config
         .folderUri()
         .path
@@ -773,7 +796,8 @@ class WebDavSyncService {
     String vaultId,
   ) async {
     config.validate();
-    final cleanId = vaultId.trim().replaceFirst(RegExp(r'\.vpx$', caseSensitive: false), '');
+    final cleanId =
+        vaultId.trim().replaceFirst(WebDavConfig._vpxExtPattern, '');
     final fileUri = config.vaultFileUri(cleanId);
     final resp = await _sendBounded(
       method: 'GET',
@@ -807,8 +831,8 @@ class WebDavSyncService {
     config.validate();
     final cleanId = vaultId
         .trim()
-        .replaceFirst(RegExp(r'\.vpx$', caseSensitive: false), '')
-        .replaceFirst(RegExp(r'_v2$', caseSensitive: false), '');
+        .replaceFirst(WebDavConfig._vpxExtPattern, '')
+        .replaceFirst(WebDavConfig._v2DirSuffixPattern, '');
 
     final manifestResp = await _sendBounded(
       method: 'GET',
@@ -918,7 +942,7 @@ class WebDavSyncService {
         if (attIds.isNotEmpty) {
           final entries = await _runWorkerPool<String, MapEntry<String, Uint8List>>(
             items: attIds,
-            concurrency: 4,
+            concurrency: 2,
             worker: (attId) async {
               final ref = referencedAtts[attId];
               if (ref == null) {
@@ -936,7 +960,7 @@ class WebDavSyncService {
                   '下载附件 $attId.vpa 失败: HTTP ${resp.statusCode}',
                 );
               }
-              final vpaBytes = Uint8List.fromList(resp.bodyBytes);
+              final vpaBytes = resp.bodyBytes;
               await AttachmentStore.verifyEncryptedBytes(
                 vpaBytes: vpaBytes,
                 vaultId: cleanId,
@@ -1193,33 +1217,20 @@ class WebDavSyncService {
     Duration Function(int attempt)? retryDelay,
   }) async {
     config.validate();
-    await ensureRemoteFolder(config);
 
     final vaultId = localData.vaultId;
-    final v2Ok = await _tryEnsureCollection(config, config.v2FolderUri(vaultId));
-    final itemsDirOk =
-        v2Ok && await _tryEnsureCollection(config, config.v2ItemsFolderUri(vaultId));
-    if (!v2Ok || !itemsDirOk) {
-      return syncVault(
-        localData: localData,
-        header: header,
-        dek: dek,
-        config: config,
-        maxRetries: maxRetries,
-        retryDelay: retryDelay,
-      );
-    }
-
+    final auth = config.authHeaders();
     final manifestUri = config.v2ManifestUri(vaultId);
     var retries = 0;
     var skipIfNoneMatch = false;
+    var ensuredV2Collections = false;
     var ensuredAttachmentsDir = false;
 
     for (var attempt = 0; attempt <= maxRetries; attempt++) {
       final getManifest = await _sendBounded(
         method: 'GET',
         uri: manifestUri,
-        headers: config.authHeaders(),
+        headers: auth,
         timeout: const Duration(seconds: 20),
         maxBytes: maxResponseBytes,
       );
@@ -1232,6 +1243,7 @@ class WebDavSyncService {
 
       final manifestBodyText = _decodeUtf8Body(getManifest);
       if (getManifest.statusCode == 200 && manifestBodyText.trim().isNotEmpty) {
+        ensuredV2Collections = true;
         etag = _extractEtag(getManifest.headers);
         try {
           remoteManifest = RemoteSyncManifest.fromJson(
@@ -1260,12 +1272,33 @@ class WebDavSyncService {
           throw WebDavSyncException('远端同步清单与本地保险库 ID 不匹配');
         }
       } else if (getManifest.statusCode == 404) {
+        if (!ensuredV2Collections) {
+          await ensureRemoteFolder(config);
+          final v2Ok =
+              await _tryEnsureCollection(config, config.v2FolderUri(vaultId));
+          final itemsDirOk = v2Ok &&
+              await _tryEnsureCollection(
+                config,
+                config.v2ItemsFolderUri(vaultId),
+              );
+          if (!v2Ok || !itemsDirOk) {
+            return syncVault(
+              localData: localData,
+              header: header,
+              dek: dek,
+              config: config,
+              maxRetries: maxRetries,
+              retryDelay: retryDelay,
+            );
+          }
+          ensuredV2Collections = true;
+        }
         remoteMissing = true;
         // Bootstrap v2 from legacy `<vaultId>.vpx` if present on server.
         final legacyGet = await _sendBounded(
           method: 'GET',
           uri: config.vaultFileUri(vaultId),
-          headers: config.authHeaders(),
+          headers: auth,
           timeout: const Duration(seconds: 20),
           maxBytes: maxResponseBytes,
         );
@@ -1314,7 +1347,7 @@ class WebDavSyncService {
           final resp = await _sendBounded(
             method: 'GET',
             uri: config.v2ItemUri(vaultId, itemId),
-            headers: config.authHeaders(),
+            headers: auth,
             timeout: const Duration(seconds: 20),
             maxBytes: maxResponseBytes,
           );
@@ -1334,7 +1367,9 @@ class WebDavSyncService {
       );
 
       final mergedMap = Map<String, VaultItem>.from(localMap);
+      final downloadedOrMergedIds = <String>{};
       for (final remoteItem in downloadedItems) {
+        downloadedOrMergedIds.add(remoteItem.id);
         final localItem = mergedMap[remoteItem.id];
         if (localItem == null) {
           mergedMap[remoteItem.id] = remoteItem;
@@ -1357,7 +1392,14 @@ class WebDavSyncService {
       for (final it in mergedItems) {
         final hlc = HlcMergeEngine.effectiveItemHlc(it).toString();
         final stamped = it.itemHlc == hlc ? it : it.copyWith(itemHlc: hlc);
-        final hash = await HlcMergeEngine.computeItemHash(stamped);
+        final String hash;
+        if (identical(stamped, it) &&
+            !downloadedOrMergedIds.contains(it.id) &&
+            localHashes.containsKey(it.id)) {
+          hash = localHashes[it.id]!;
+        } else {
+          hash = await HlcMergeEngine.computeItemHash(stamped);
+        }
         nextManifestItems[stamped.id] = RemoteManifestItemEntry(
           hlc: hlc,
           hash: hash,
@@ -1370,6 +1412,10 @@ class WebDavSyncService {
       }
 
       if (toUploadItems.isNotEmpty) {
+        final putItemHeaders = {
+          ...auth,
+          'Content-Type': 'application/json; charset=utf-8',
+        };
         await _runWorkerPool<VaultItem, void>(
           items: toUploadItems,
           concurrency: 6,
@@ -1378,10 +1424,7 @@ class WebDavSyncService {
             final resp = await _sendBounded(
               method: 'PUT',
               uri: config.v2ItemUri(vaultId, item.id),
-              headers: {
-                ...config.authHeaders(),
-                'Content-Type': 'application/json; charset=utf-8',
-              },
+              headers: putItemHeaders,
               bodyBytes: utf8.encode(env),
               timeout: const Duration(seconds: 25),
               maxBytes: 1024 * 1024,
@@ -1425,13 +1468,13 @@ class WebDavSyncService {
         if (toDownloadAttIds.isNotEmpty) {
           await _runWorkerPool<String, void>(
             items: toDownloadAttIds,
-            concurrency: 4,
+            concurrency: 2,
             worker: (attId) async {
               final ref = referencedAtts[attId]!;
               final resp = await _sendBounded(
                 method: 'GET',
                 uri: config.v2AttachmentUri(vaultId, attId),
-                headers: config.authHeaders(),
+                headers: auth,
                 timeout: const Duration(seconds: 45),
                 maxBytes: maxVpaWireBytes,
               );
@@ -1440,7 +1483,7 @@ class WebDavSyncService {
                   '下载加密附件 $attId.vpa 失败: HTTP ${resp.statusCode}',
                 );
               }
-              final vpaBytes = Uint8List.fromList(resp.bodyBytes);
+              final vpaBytes = resp.bodyBytes;
               await AttachmentStore.verifyEncryptedBytes(
                 vpaBytes: vpaBytes,
                 vaultId: vaultId,
@@ -1478,19 +1521,20 @@ class WebDavSyncService {
               config.v2AttachmentsFolderUri(vaultId),
             );
           }
+          final putAttHeaders = {
+            ...auth,
+            'Content-Type': 'application/octet-stream',
+          };
           await _runWorkerPool<String, void>(
             items: toUploadAttIds,
-            concurrency: 4,
+            concurrency: 2,
             worker: (attId) async {
               final f = await attachmentStore.attachmentFile(vaultId, attId);
               final bytes = await f.readAsBytes();
               final resp = await _sendBounded(
                 method: 'PUT',
                 uri: config.v2AttachmentUri(vaultId, attId),
-                headers: {
-                  ...config.authHeaders(),
-                  'Content-Type': 'application/octet-stream',
-                },
+                headers: putAttHeaders,
                 bodyBytes: bytes,
                 timeout: const Duration(seconds: 45),
                 maxBytes: 1024 * 1024,
@@ -1540,8 +1584,48 @@ class WebDavSyncService {
         attachments: nextManifestAttachments,
       );
 
+      final headerUnchanged = remoteManifest != null &&
+          remoteManifest.header.vaultName == sanitizedHeader.vaultName &&
+          remoteManifest.header.formatVersion == sanitizedHeader.formatVersion &&
+          remoteManifest.header.wrappedDek.ciphertextBase64 ==
+              sanitizedHeader.wrappedDek.ciphertextBase64 &&
+          remoteManifest.items.length == nextManifestItems.length &&
+          remoteManifest.attachments.length == nextManifestAttachments.length;
+
+      if (!remoteMissing &&
+          toUploadItems.isEmpty &&
+          uploadedAtt == 0 &&
+          downloadedCount == 0 &&
+          downloadedAtt == 0 &&
+          headerUnchanged) {
+        final finalItems = nextManifestItems.isEmpty
+            ? mergedItems
+            : mergedItems
+                .map(
+                  (it) => it.itemHlc == nextManifestItems[it.id]?.hlc
+                      ? it
+                      : it.copyWith(itemHlc: nextManifestItems[it.id]!.hlc),
+                )
+                .toList();
+        return WebDavSyncResult(
+          mergedData: workingLocalData.copyWith(
+            items: finalItems,
+            updatedAt: latestUpdatedAt,
+          ),
+          downloadedItems: 0,
+          uploadedItems: 0,
+          downloadedAttachments: 0,
+          uploadedAttachments: 0,
+          syncedAt: DateTime.now().toUtc(),
+          optimisticLockUsed: false,
+          retryCount: retries,
+          incrementalUsed: true,
+          updatedHeader: nextManifest.header,
+        );
+      }
+
       final putHeaders = <String, String>{
-        ...config.authHeaders(),
+        ...auth,
         'Content-Type': 'application/json; charset=utf-8',
       };
       var optimisticLockUsed = false;
@@ -1573,7 +1657,7 @@ class WebDavSyncService {
           method: 'PUT',
           uri: manifestUri,
           headers: {
-            ...config.authHeaders(),
+            ...auth,
             'Content-Type': 'application/json; charset=utf-8',
           },
           bodyBytes: manifestBytes,

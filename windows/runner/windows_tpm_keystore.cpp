@@ -102,6 +102,7 @@ std::string Base64Encode(const uint8_t* data, size_t len) {
 
 bool Base64Decode(const std::string& input, std::vector<uint8_t>* out) {
   out->clear();
+  out->reserve((input.size() * 3) / 4 + 3);
   uint32_t val = 0;
   int valb = -8;
   for (unsigned char c : input) {
@@ -131,18 +132,15 @@ bool Base64Decode(const std::string& input, std::vector<uint8_t>* out) {
   return !out->empty();
 }
 
-SECURITY_STATUS SealWithProvider(LPCWSTR provider_name,
-                                 const std::wstring& key_name,
-                                 std::vector<uint8_t>* dek_bytes,
-                                 std::vector<uint8_t>* out_cipher) {
-  ScopedProv prov;
-  SECURITY_STATUS st = ::NCryptOpenStorageProvider(&prov.handle, provider_name, 0);
-  if (st != ERROR_SUCCESS) return st;
-
+SECURITY_STATUS SealWithProviderHandle(NCRYPT_PROV_HANDLE prov_handle,
+                                       bool is_tpm_provider,
+                                       const std::wstring& key_name,
+                                       std::vector<uint8_t>* dek_bytes,
+                                       std::vector<uint8_t>* out_cipher) {
   ScopedKey key;
-  st = ::NCryptCreatePersistedKey(prov.handle, &key.handle,
-                                  BCRYPT_RSA_ALGORITHM, key_name.c_str(), 0,
-                                  NCRYPT_OVERWRITE_KEY_FLAG);
+  SECURITY_STATUS st = ::NCryptCreatePersistedKey(
+      prov_handle, &key.handle, BCRYPT_RSA_ALGORITHM, key_name.c_str(), 0,
+      NCRYPT_OVERWRITE_KEY_FLAG);
   if (st != ERROR_SUCCESS) return st;
 
   DWORD key_bits = 2048;
@@ -155,8 +153,6 @@ SECURITY_STATUS SealWithProvider(LPCWSTR provider_name,
   st = ::NCryptSetProperty(key.handle, NCRYPT_EXPORT_POLICY_PROPERTY,
                            reinterpret_cast<PBYTE>(&export_policy),
                            sizeof(export_policy), 0);
-  const bool is_tpm_provider =
-      (::wcscmp(provider_name, MS_PLATFORM_CRYPTO_PROVIDER) == 0);
   if (st != ERROR_SUCCESS && !(is_tpm_provider && st == NTE_NOT_SUPPORTED)) {
     return st;
   }
@@ -289,13 +285,12 @@ SealResult SealDek(const std::string& vault_id, const std::string& dek_base64) {
   const std::wstring key_name = BuildKeyName(vault_id);
   std::vector<uint8_t> cipher_bytes;
 
-  ScopedProv tpm_probe;
+  ScopedProv tpm_prov;
   const SECURITY_STATUS tpm_open_st = ::NCryptOpenStorageProvider(
-      &tpm_probe.handle, MS_PLATFORM_CRYPTO_PROVIDER, 0);
+      &tpm_prov.handle, MS_PLATFORM_CRYPTO_PROVIDER, 0);
   if (tpm_open_st == ERROR_SUCCESS) {
-    const SECURITY_STATUS st = SealWithProvider(
-        MS_PLATFORM_CRYPTO_PROVIDER, key_name, &dek_secret.bytes,
-        &cipher_bytes);
+    const SECURITY_STATUS st = SealWithProviderHandle(
+        tpm_prov.handle, true, key_name, &dek_secret.bytes, &cipher_bytes);
     if (st == ERROR_SUCCESS) {
       res.ok = true;
       res.backing = "tpm_cng";
@@ -312,8 +307,13 @@ SealResult SealDek(const std::string& vault_id, const std::string& dek_base64) {
       FormatNtStatus("VaultPass: TPM provider unavailable; using software CNG",
                      tpm_open_st)
           .c_str());
-  const SECURITY_STATUS st = SealWithProvider(
-      MS_KEY_STORAGE_PROVIDER, key_name, &dek_secret.bytes, &cipher_bytes);
+  ScopedProv ksp_prov;
+  SECURITY_STATUS st = ::NCryptOpenStorageProvider(
+      &ksp_prov.handle, MS_KEY_STORAGE_PROVIDER, 0);
+  if (st == ERROR_SUCCESS) {
+    st = SealWithProviderHandle(ksp_prov.handle, false, key_name,
+                                &dek_secret.bytes, &cipher_bytes);
+  }
   if (st == ERROR_SUCCESS) {
     res.ok = true;
     res.backing = "software_cng";

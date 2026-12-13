@@ -52,15 +52,14 @@ bool ReadBoolArg(const flutter::EncodableMap* args, const char* key,
   return fallback;
 }
 
-std::string ReadStringArg(const flutter::EncodableMap* args, const char* key) {
-  if (!args) return "";
+const std::string* FindStringArg(const flutter::EncodableMap* args,
+                                 const char* key) {
+  if (!args) return nullptr;
   auto it = args->find(flutter::EncodableValue(key));
   if (it != args->end()) {
-    if (const auto* s = std::get_if<std::string>(&it->second)) {
-      return *s;
-    }
+    return std::get_if<std::string>(&it->second);
   }
-  return "";
+  return nullptr;
 }
 
 }  // namespace
@@ -847,6 +846,7 @@ bool FlutterWindow::OnCreate() {
           PopImeMode();
           result->Success();
         } else if (call.method_name() == "sendIpcMessage") {
+          static const std::string kEmptyString;
           int64_t conn_id = 0;
           if (args) {
             auto it = args->find(flutter::EncodableValue("connectionId"));
@@ -854,8 +854,9 @@ bool FlutterWindow::OnCreate() {
               conn_id = it->second.LongValue();
             }
           }
-          const std::string payload = ReadStringArg(args, "payload");
-          const bool sent = ipc_pipe_.SendMessageToClient(conn_id, payload);
+          const std::string* payload = FindStringArg(args, "payload");
+          const bool sent = ipc_pipe_.SendMessageToClient(
+              conn_id, payload ? *payload : kEmptyString);
           if (sent) {
             result->Success();
           } else {
@@ -871,15 +872,12 @@ bool FlutterWindow::OnCreate() {
               flutter::EncodableValue(cap.backing);
           result->Success(flutter::EncodableValue(reply));
         } else if (call.method_name() == "sealDekHardware") {
-          const std::string vault_id = ReadStringArg(args, "vaultId");
-          std::string dek_base64 = ReadStringArg(args, "dekBase64");
-          const auto sealed =
-              VaultPassTpmKeystore::SealDek(vault_id, dek_base64);
-          // Scrub local copy of Base64 DEK; Flutter's immutable EncodableValue
-          // buffer cannot be mutated in place and is freed when call returns.
-          if (!dek_base64.empty()) {
-            ::SecureZeroMemory(dek_base64.data(), dek_base64.size());
-          }
+          static const std::string kEmptyString;
+          const std::string* vault_id = FindStringArg(args, "vaultId");
+          const std::string* dek_base64 = FindStringArg(args, "dekBase64");
+          const auto sealed = VaultPassTpmKeystore::SealDek(
+              vault_id ? *vault_id : kEmptyString,
+              dek_base64 ? *dek_base64 : kEmptyString);
           if (sealed.ok) {
             flutter::EncodableMap reply;
             reply[flutter::EncodableValue("wrappedBase64")] =
@@ -893,11 +891,15 @@ bool FlutterWindow::OnCreate() {
             result->Error(sealed.error_code, sealed.error_message);
           }
         } else if (call.method_name() == "unsealDekHardware") {
-          const std::string vault_id = ReadStringArg(args, "vaultId");
-          const std::string wrapped_base64 = ReadStringArg(args, "wrappedBase64");
-          const std::string backing = ReadStringArg(args, "backing");
+          static const std::string kEmptyString;
+          const std::string* vault_id = FindStringArg(args, "vaultId");
+          const std::string* wrapped_base64 =
+              FindStringArg(args, "wrappedBase64");
+          const std::string* backing = FindStringArg(args, "backing");
           auto unsealed = VaultPassTpmKeystore::UnsealDek(
-              vault_id, wrapped_base64, backing);
+              vault_id ? *vault_id : kEmptyString,
+              wrapped_base64 ? *wrapped_base64 : kEmptyString,
+              backing ? *backing : kEmptyString);
           if (unsealed.ok) {
             flutter::EncodableMap reply;
             reply[flutter::EncodableValue("dekBase64")] =
@@ -911,8 +913,10 @@ bool FlutterWindow::OnCreate() {
             result->Error(unsealed.error_code, unsealed.error_message);
           }
         } else if (call.method_name() == "deleteHardwareKey") {
-          const auto del =
-              VaultPassTpmKeystore::DeleteKey(ReadStringArg(args, "vaultId"));
+          static const std::string kEmptyString;
+          const std::string* vault_id = FindStringArg(args, "vaultId");
+          const auto del = VaultPassTpmKeystore::DeleteKey(
+              vault_id ? *vault_id : kEmptyString);
           if (del.ok) {
             result->Success();
           } else {
@@ -935,20 +939,27 @@ bool FlutterWindow::OnCreate() {
               ReadBoolArg(args, "enabled", false));
           result->Success(flutter::EncodableValue(ok));
         } else if (call.method_name() == "setTrayMenuLabels") {
+          static const std::string kEmptyString;
+          const std::string* s_show = FindStringArg(args, "showMain");
+          const std::string* s_asst = FindStringArg(args, "assistant");
+          const std::string* s_lock = FindStringArg(args, "lock");
+          const std::string* s_exit = FindStringArg(args, "exit");
           const std::wstring show_main =
-              Utf8ToWide(ReadStringArg(args, "showMain"));
+              Utf8ToWide(s_show ? *s_show : kEmptyString);
           const std::wstring assistant =
-              Utf8ToWide(ReadStringArg(args, "assistant"));
-          const std::wstring lock = Utf8ToWide(ReadStringArg(args, "lock"));
+              Utf8ToWide(s_asst ? *s_asst : kEmptyString);
+          const std::wstring lock = Utf8ToWide(s_lock ? *s_lock : kEmptyString);
           const std::wstring exit_label =
-              Utf8ToWide(ReadStringArg(args, "exit"));
+              Utf8ToWide(s_exit ? *s_exit : kEmptyString);
           if (!show_main.empty()) tray_label_show_main_ = show_main;
           if (!assistant.empty()) tray_label_assistant_ = assistant;
           if (!lock.empty()) tray_label_lock_ = lock;
           if (!exit_label.empty()) tray_label_exit_ = exit_label;
           result->Success();
         } else if (call.method_name() == "launchExternalUrl") {
-          const std::string url = ReadStringArg(args, "url");
+          static const std::string kEmptyString;
+          const std::string* url_ptr = FindStringArg(args, "url");
+          const std::string& url = url_ptr ? *url_ptr : kEmptyString;
           const bool is_http =
               url.rfind("http://", 0) == 0 || url.rfind("https://", 0) == 0;
           bool has_unsafe_char = url.empty() || url.size() > 4096;

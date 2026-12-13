@@ -1,6 +1,6 @@
 ﻿; VaultPass Windows x64 Installer Script (Inno Setup 6)
 #define MyAppName "VaultPass"
-#define MyAppVersion "2.4.0"
+#define MyAppVersion "2.4.1"
 #define MyAppPublisher "VaultPass"
 #define MyAppExeName "vaultpass.exe"
 
@@ -19,7 +19,8 @@ PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=..\..\dist\windows
 OutputBaseFilename=VaultPass-{#MyAppVersion}-Setup-x64
 SetupIconFile=..\..\windows\runner\resources\app_icon.ico
-Compression=lzma2/max
+Compression=lzma2/ultra64
+LZMAUseSeparateProcess=yes
 SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayIcon={app}\{#MyAppExeName}

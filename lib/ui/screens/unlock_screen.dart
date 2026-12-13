@@ -178,13 +178,10 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
               : (hasTopOverlay ? 60.0 : 24.0);
           final hasSwitchers = isPinMode || canUsePin || canUseBiometric;
 
-          return SingleChildScrollView(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                minWidth: constraints.maxWidth,
-                minHeight: constraints.maxHeight,
-              ),
-              child: IntrinsicHeight(
+          return CustomScrollView(
+            slivers: [
+              SliverFillRemaining(
+                hasScrollBody: false,
                 child: Stack(
                   children: [
                     Column(
@@ -643,7 +640,7 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                   ],
                 ),
               ),
-            ),
+            ],
           );
         },
       ),

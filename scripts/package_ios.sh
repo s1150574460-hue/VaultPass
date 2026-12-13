@@ -27,7 +27,7 @@ bash "$SCRIPT_DIR/build_apple_crypto.sh" ios
 
 pushd "$REPO_ROOT" >/dev/null
 flutter pub get
-flutter build ios --release --no-codesign
+flutter build ios --release --no-codesign --split-debug-info="$WORK_DIR/symbols-ios"
 popd >/dev/null
 
 BUILT_APP="$REPO_ROOT/build/ios/iphoneos/Runner.app"
@@ -109,7 +109,7 @@ fi
 
 rm -f "$OUT_IPA" "${OUT_IPA}.sha256"
 pushd "$WORK_DIR" >/dev/null
-zip -r -y -q "$OUT_IPA" Payload
+zip -9 -r -y -q "$OUT_IPA" Payload
 popd >/dev/null
 
 (cd "$DIST_DIR" && shasum -a 256 "$(basename "$OUT_IPA")" > "$(basename "$OUT_IPA").sha256")

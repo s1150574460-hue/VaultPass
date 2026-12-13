@@ -179,14 +179,17 @@ object AutofillSessionStore {
         return lastTwo
     }
 
-    private fun isStrictDomainMatch(requestDomain: String, entryDomain: String): Boolean {
-        val cleanReq = normalizeHost(requestDomain)
-        val cleanEntry = normalizeHost(entryDomain)
+    private fun isStrictDomainMatchWithPrecomputed(
+        cleanReq: String,
+        reqIsIp: Boolean,
+        reqBase: String?,
+        cleanEntry: String,
+    ): Boolean {
         if (cleanReq.isEmpty() || cleanEntry.isEmpty()) return false
         if (cleanReq == cleanEntry) return true
         // IPv4/IPv6 literals never match across different addresses or suffix rules.
-        if (isIpLiteral(cleanReq) || isIpLiteral(cleanEntry)) return false
-        val reqBase = registrableBase(cleanReq) ?: return false
+        if (reqIsIp || isIpLiteral(cleanEntry)) return false
+        if (reqBase == null) return false
         val entryBase = registrableBase(cleanEntry) ?: return false
         return reqBase == entryBase
     }
@@ -200,20 +203,27 @@ object AutofillSessionStore {
             return emptyList()
         }
 
+        val reqIsIp = domain.isNotEmpty() && isIpLiteral(domain)
+        val reqBase = if (domain.isNotEmpty() && !reqIsIp) registrableBase(domain) else null
+        val pkgParts = if (domain.isEmpty() && pkg.isNotEmpty()) {
+            pkg.split('.').filter {
+                it.length >= 4 && !ignoredPackageSegments.contains(it)
+            }
+        } else {
+            emptyList()
+        }
+
         val scored = entries.mapNotNull { entry ->
             val eDomain = normalizeHost(entry.domain)
-            val eTitle = entry.title.lowercase().trim()
             if (domain.isNotEmpty() && eDomain.isNotEmpty()) {
-                if (isStrictDomainMatch(domain, eDomain)) {
+                if (isStrictDomainMatchWithPrecomputed(domain, reqIsIp, reqBase, eDomain)) {
                     val score = if (domain == eDomain) 12 else 10
                     Triple(score, true, entry)
                 } else {
                     null
                 }
-            } else if (domain.isEmpty() && pkg.isNotEmpty()) {
-                val pkgParts = pkg.split('.').filter {
-                    it.length >= 4 && !ignoredPackageSegments.contains(it)
-                }
+            } else if (pkgParts.isNotEmpty()) {
+                val eTitle = entry.title.lowercase().trim()
                 if (pkgParts.any { eTitle.contains(it) || eDomain.contains(it) }) {
                     Triple(4, false, entry)
                 } else {

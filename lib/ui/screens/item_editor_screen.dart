@@ -220,137 +220,72 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
         .toList();
   }
 
+  final List<_EditableField> _fieldsPendingDispose = [];
+
+  void _disposeFieldControllerIfSensitive(_EditableField f) {
+    if (f.isSensitive ||
+        f.type == FieldType.password ||
+        f.type == FieldType.pin ||
+        f.type == FieldType.totp ||
+        f.type == FieldType.passkey ||
+        f.type == FieldType.cardNumber) {
+      f.controller.clear();
+    }
+    f.dispose();
+  }
+
+  void _deferDisposeField(_EditableField field) {
+    if (field.isSensitive ||
+        field.type == FieldType.password ||
+        field.type == FieldType.pin ||
+        field.type == FieldType.totp ||
+        field.type == FieldType.passkey ||
+        field.type == FieldType.cardNumber) {
+      field.controller.clear();
+    }
+    _fieldsPendingDispose.add(field);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_fieldsPendingDispose.remove(field)) {
+        field.dispose();
+      }
+    });
+  }
+
   @override
   void dispose() {
     _titleCtrl.dispose();
     _tagsCtrl.dispose();
     for (final f in _fields) {
-      if (f.isSensitive ||
-          f.type == FieldType.password ||
-          f.type == FieldType.pin ||
-          f.type == FieldType.totp ||
-          f.type == FieldType.passkey ||
-          f.type == FieldType.cardNumber) {
-        f.controller.clear();
-      }
+      _disposeFieldControllerIfSensitive(f);
+    }
+    for (final f in _fieldsPendingDispose) {
       f.dispose();
     }
+    _fieldsPendingDispose.clear();
     super.dispose();
   }
 
   Future<void> _addCustomField() async {
-    final labelCtrl = TextEditingController();
-    var type = FieldType.text;
-    var sensitive = false;
-
-    try {
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => StatefulBuilder(
-          builder: (ctx, setDialogState) {
-            final l10n = ctx.l10n;
-            return AlertDialog(
-              title: Text(l10n.editorAddCustomField),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextField(
-                    controller: labelCtrl,
-                    decoration: InputDecoration(
-                      labelText: l10n.editorCustomFieldName,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<FieldType>(
-                    initialValue: type,
-                    decoration: InputDecoration(
-                      labelText: l10n.editorCustomFieldType,
-                    ),
-                    items: [
-                      DropdownMenuItem(
-                        value: FieldType.text,
-                        child: Text(l10n.fieldTypeText),
-                      ),
-                      DropdownMenuItem(
-                        value: FieldType.email,
-                        child: Text(l10n.fieldTypeEmail),
-                      ),
-                      DropdownMenuItem(
-                        value: FieldType.phone,
-                        child: Text(l10n.fieldTypePhone),
-                      ),
-                      DropdownMenuItem(
-                        value: FieldType.password,
-                        child: Text(l10n.fieldTypePassword),
-                      ),
-                      DropdownMenuItem(
-                        value: FieldType.url,
-                        child: Text(l10n.fieldTypeUrl),
-                      ),
-                      DropdownMenuItem(
-                        value: FieldType.totp,
-                        child: Text(l10n.fieldTypeTotp),
-                      ),
-                      DropdownMenuItem(
-                        value: FieldType.passkey,
-                        child: Text(l10n.fieldTypePasskey),
-                      ),
-                      DropdownMenuItem(
-                        value: FieldType.note,
-                        child: Text(l10n.fieldTypeNote),
-                      ),
-                    ],
-                    onChanged: (v) {
-                      if (v == null) return;
-                      setDialogState(() {
-                        type = v;
-                        sensitive = v == FieldType.password ||
-                            v == FieldType.totp ||
-                            v == FieldType.passkey;
-                      });
-                    },
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    value: sensitive,
-                    title: Text(l10n.editorCustomFieldSensitive),
-                    onChanged: (v) => setDialogState(() => sensitive = v),
-                  ),
-                ],
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx, false),
-                  child: Text(l10n.actionCancel),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.pop(ctx, true),
-                  child: Text(l10n.editorAddBtn),
-                ),
-              ],
-            );
-          },
+    final result = await showDialog<
+        ({String label, FieldType type, bool isSensitive})>(
+      context: context,
+      builder: (_) => const _AddCustomFieldDialog(),
+    );
+    if (!mounted || result == null) return;
+    final customLabel = result.label.trim();
+    if (customLabel.isEmpty) return;
+    setState(() {
+      _fields.add(
+        _EditableField(
+          id: 'custom_${DateTime.now().millisecondsSinceEpoch}',
+          label: customLabel,
+          value: '',
+          type: result.type,
+          isSensitive: result.isSensitive,
+          isCustom: true,
         ),
       );
-
-      final customLabel = labelCtrl.text.trim();
-      if (ok == true && customLabel.isNotEmpty) {
-        setState(() {
-          _fields.add(
-            _EditableField(
-              id: 'custom_${DateTime.now().millisecondsSinceEpoch}',
-              label: customLabel,
-              value: '',
-              type: type,
-              isSensitive: sensitive,
-              isCustom: true,
-            ),
-          );
-        });
-      }
-    } finally {
-      labelCtrl.dispose();
-    }
+    });
   }
 
   String _formatSize(int bytes) {
@@ -396,16 +331,37 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
       return;
     }
 
-    setState(() => _saving = true);
     final notifier = ref.read(vaultSessionProvider.notifier);
-    final now = DateTime.now().toUtc();
+    final unlockedVaults = ref.read(vaultSessionProvider).unlockedVaults;
     final existing = widget.existingItem;
+    final String? targetVaultId;
+    if (existing != null) {
+      targetVaultId = unlockedVaults.containsKey(_vaultId) ? _vaultId : null;
+    } else if (unlockedVaults.containsKey(_vaultId)) {
+      targetVaultId = _vaultId;
+    } else if (unlockedVaults.isNotEmpty) {
+      targetVaultId = unlockedVaults.values.first.summary.id;
+    } else {
+      targetVaultId = null;
+    }
+    if (targetVaultId == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.l10n.editorSaveFailed('保险库已锁定'))),
+      );
+      return;
+    }
+
+    setState(() {
+      _vaultId = targetVaultId!;
+      _saving = true;
+    });
+    final now = DateTime.now().toUtc();
 
     final encryptedNewAttachments = <VaultAttachment>[];
     try {
       for (final pending in _pendingAttachments) {
         final meta = await notifier.encryptAttachmentFile(
-          vaultId: _vaultId,
+          vaultId: targetVaultId,
           itemId: _draftItemId,
           sourceFile: pending.file,
           overrideFileName: pending.name,
@@ -417,7 +373,7 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
 
       final item = VaultItem(
         id: _draftItemId,
-        vaultId: _vaultId,
+        vaultId: targetVaultId,
         category: _category,
         title: title,
         fields: _fields
@@ -446,7 +402,7 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
       await notifier.saveItem(item);
       for (final removed in _removedAttachments) {
         try {
-          await notifier.deleteLocalAttachment(_vaultId, removed.id);
+          await notifier.deleteLocalAttachment(targetVaultId, removed.id);
         } on Exception catch (e) {
           AppDiagnostics.record(
             'ui.editor_cleanup',
@@ -464,7 +420,7 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
     } catch (e) {
       for (final orphan in encryptedNewAttachments) {
         try {
-          await notifier.deleteLocalAttachment(_vaultId, orphan.id);
+          await notifier.deleteLocalAttachment(targetVaultId, orphan.id);
         } on Exception catch (cleanupErr) {
           AppDiagnostics.record(
             'ui.editor_cleanup',
@@ -651,13 +607,6 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final unlockedVaults = ref.watch(
-      vaultSessionProvider.select((s) => s.unlockedVaults),
-    );
-    final unlockedList = unlockedVaults.values.toList(growable: false);
-    final effectiveVaultId = unlockedVaults.containsKey(_vaultId)
-        ? _vaultId
-        : (unlockedList.isNotEmpty ? unlockedList.first.summary.id : _vaultId);
     final activeTemplate = LoginTemplates.byId(_iconName);
     final isNew = widget.existingItem == null;
     final headerTitle = isNew
@@ -753,27 +702,50 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
                             ),
                           ),
                         ],
-                        if (isNew && unlockedList.length > 1) ...[
-                          const SizedBox(height: 14),
-                          DropdownButtonFormField<String>(
-                            initialValue: effectiveVaultId,
-                            decoration: InputDecoration(
-                              labelText: l10n.editorTargetVaultLabel,
-                              prefixIcon: const Icon(Icons.folder_outlined),
-                            ),
-                            items: unlockedList
-                                .map(
-                                  (v) => DropdownMenuItem(
-                                    value: v.summary.id,
-                                    child: Text(v.summary.name),
+                        if (isNew)
+                          Consumer(
+                            builder: (ctx, cRef, _) {
+                              final unlockedVaults = cRef.watch(
+                                vaultSessionProvider
+                                    .select((s) => s.unlockedVaults),
+                              );
+                              if (unlockedVaults.length <= 1) {
+                                return const SizedBox.shrink();
+                              }
+                              final unlockedList =
+                                  unlockedVaults.values.toList(growable: false);
+                              final effectiveVaultId =
+                                  unlockedVaults.containsKey(_vaultId)
+                                      ? _vaultId
+                                      : unlockedList.first.summary.id;
+                              return Column(
+                                children: [
+                                  const SizedBox(height: 14),
+                                  DropdownButtonFormField<String>(
+                                    initialValue: effectiveVaultId,
+                                    decoration: InputDecoration(
+                                      labelText: l10n.editorTargetVaultLabel,
+                                      prefixIcon:
+                                          const Icon(Icons.folder_outlined),
+                                    ),
+                                    items: unlockedList
+                                        .map(
+                                          (v) => DropdownMenuItem(
+                                            value: v.summary.id,
+                                            child: Text(v.summary.name),
+                                          ),
+                                        )
+                                        .toList(),
+                                    onChanged: (v) {
+                                      if (v != null) {
+                                        setState(() => _vaultId = v);
+                                      }
+                                    },
                                   ),
-                                )
-                                .toList(),
-                            onChanged: (v) {
-                              if (v != null) setState(() => _vaultId = v);
+                                ],
+                              );
                             },
                           ),
-                        ],
                       ],
                     ),
                   ),
@@ -851,8 +823,8 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
                                 onPressed: () {
                                   setState(() {
                                     _fields.remove(field);
-                                    field.dispose();
                                   });
+                                  _deferDisposeField(field);
                                 },
                               ),
                           ];
@@ -1157,6 +1129,113 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
         ],
       ),
       body: bodyContent,
+    );
+  }
+}
+
+class _AddCustomFieldDialog extends StatefulWidget {
+  const _AddCustomFieldDialog();
+
+  @override
+  State<_AddCustomFieldDialog> createState() => _AddCustomFieldDialogState();
+}
+
+class _AddCustomFieldDialogState extends State<_AddCustomFieldDialog> {
+  final TextEditingController _labelCtrl = TextEditingController();
+  FieldType _type = FieldType.text;
+  bool _sensitive = false;
+
+  @override
+  void dispose() {
+    _labelCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return AlertDialog(
+      title: Text(l10n.editorAddCustomField),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _labelCtrl,
+            decoration: InputDecoration(
+              labelText: l10n.editorCustomFieldName,
+            ),
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<FieldType>(
+            initialValue: _type,
+            decoration: InputDecoration(
+              labelText: l10n.editorCustomFieldType,
+            ),
+            items: [
+              DropdownMenuItem(
+                value: FieldType.text,
+                child: Text(l10n.fieldTypeText),
+              ),
+              DropdownMenuItem(
+                value: FieldType.email,
+                child: Text(l10n.fieldTypeEmail),
+              ),
+              DropdownMenuItem(
+                value: FieldType.phone,
+                child: Text(l10n.fieldTypePhone),
+              ),
+              DropdownMenuItem(
+                value: FieldType.password,
+                child: Text(l10n.fieldTypePassword),
+              ),
+              DropdownMenuItem(
+                value: FieldType.url,
+                child: Text(l10n.fieldTypeUrl),
+              ),
+              DropdownMenuItem(
+                value: FieldType.totp,
+                child: Text(l10n.fieldTypeTotp),
+              ),
+              DropdownMenuItem(
+                value: FieldType.passkey,
+                child: Text(l10n.fieldTypePasskey),
+              ),
+              DropdownMenuItem(
+                value: FieldType.note,
+                child: Text(l10n.fieldTypeNote),
+              ),
+            ],
+            onChanged: (v) {
+              if (v == null) return;
+              setState(() {
+                _type = v;
+                _sensitive = v == FieldType.password ||
+                    v == FieldType.totp ||
+                    v == FieldType.passkey;
+              });
+            },
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            value: _sensitive,
+            title: Text(l10n.editorCustomFieldSensitive),
+            onChanged: (v) => setState(() => _sensitive = v),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(l10n.actionCancel),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(
+            context,
+            (label: _labelCtrl.text, type: _type, isSensitive: _sensitive),
+          ),
+          child: Text(l10n.editorAddBtn),
+        ),
+      ],
     );
   }
 }
