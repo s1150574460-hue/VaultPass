@@ -5,6 +5,7 @@
 #include <wtsapi32.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <optional>
 
 #include <flutter/standard_method_codec.h>
@@ -39,6 +40,49 @@ constexpr UINT_PTR kTrayCmdExit = 1004;
 constexpr UINT_PTR kTrayRetryTimerId = 2001;
 constexpr UINT_PTR kPendingShowFallbackTimerId = 2002;
 constexpr int kMaxTrayRetryCount = 20;
+constexpr const wchar_t kWindowPlacementRegKey[] = L"Software\\VaultPass";
+constexpr const wchar_t kRegValMainLeft[] = L"MainWindowLeft";
+constexpr const wchar_t kRegValMainTop[] = L"MainWindowTop";
+constexpr const wchar_t kRegValMainRight[] = L"MainWindowRight";
+constexpr const wchar_t kRegValMainBottom[] = L"MainWindowBottom";
+constexpr const wchar_t kRegValMainMaximized[] = L"MainWindowMaximized";
+constexpr int kMinPersistedWidth = 480;
+constexpr int kMinPersistedHeight = 360;
+constexpr int kMinPersistedCoord = -32768;
+constexpr int kMaxPersistedCoord = 32768;
+constexpr int kMaxPersistedDimension = 32768;
+
+bool ReadRegInt32(HKEY hkey, const wchar_t* name, int32_t* out_value) {
+  DWORD type = 0;
+  DWORD raw = 0;
+  DWORD size = sizeof(raw);
+  const LSTATUS status = ::RegQueryValueExW(
+      hkey, name, nullptr, &type, reinterpret_cast<BYTE*>(&raw), &size);
+  if (status != ERROR_SUCCESS || type != REG_DWORD || size != sizeof(raw)) {
+    return false;
+  }
+  *out_value = static_cast<int32_t>(raw);
+  return true;
+}
+
+void WriteRegInt32(HKEY hkey, const wchar_t* name, int32_t value) {
+  const DWORD raw = static_cast<DWORD>(value);
+  ::RegSetValueExW(hkey, name, 0, REG_DWORD,
+                   reinterpret_cast<const BYTE*>(&raw), sizeof(raw));
+}
+
+void FillMonitorWorkArea(HMONITOR monitor, RECT* out_work) {
+  MONITORINFO mi{};
+  mi.cbSize = sizeof(MONITORINFO);
+  if (monitor != nullptr && ::GetMonitorInfoW(monitor, &mi)) {
+    *out_work = mi.rcWork;
+    return;
+  }
+  if (!::SystemParametersInfoW(SPI_GETWORKAREA, 0, out_work, 0)) {
+    *out_work = {0, 0, std::max(800, ::GetSystemMetrics(SM_CXSCREEN)),
+                 std::max(600, ::GetSystemMetrics(SM_CYSCREEN))};
+  }
+}
 
 bool ReadBoolArg(const flutter::EncodableMap* args, const char* key,
                  bool fallback) {
@@ -160,9 +204,21 @@ void FlutterWindow::CompleteFirstFrameOrPendingShow() {
     TrimWorkingSet();
   } else {
     allow_window_show_ = true;
-    this->Show();
-    if (hwnd && (::IsIconic(hwnd) || !::IsWindowVisible(hwnd))) {
-      ::ShowWindow(hwnd, SW_SHOWNORMAL);
+    const int show_cmd =
+        (!has_ever_shown_ && start_maximized_) ? SW_SHOWMAXIMIZED
+                                               : SW_SHOWNORMAL;
+    start_maximized_ = false;
+    if (show_cmd == SW_SHOWMAXIMIZED) {
+      if (hwnd) {
+        ::ShowWindow(hwnd, SW_SHOWMAXIMIZED);
+      } else {
+        this->Show();
+      }
+    } else {
+      this->Show();
+      if (hwnd && (::IsIconic(hwnd) || !::IsWindowVisible(hwnd))) {
+        ::ShowWindow(hwnd, SW_SHOWNORMAL);
+      }
     }
     has_ever_shown_ = true;
     SyncScreenCaptureProtection();
@@ -269,9 +325,185 @@ void FlutterWindow::TrimWorkingSet() {
                              static_cast<SIZE_T>(-1));
 }
 
+bool FlutterWindow::LoadPersistedNormalPlacement(RECT* out_rect,
+                                                 bool* out_maximized) {
+  if (!out_rect || !out_maximized) return false;
+  HKEY hkey = nullptr;
+  const LSTATUS status = ::RegOpenKeyExW(
+      HKEY_CURRENT_USER, kWindowPlacementRegKey, 0, KEY_QUERY_VALUE, &hkey);
+  if (status != ERROR_SUCCESS || hkey == nullptr) {
+    return false;
+  }
+
+  int32_t left = 0;
+  int32_t top = 0;
+  int32_t right = 0;
+  int32_t bottom = 0;
+  int32_t maximized = 0;
+  const bool ok = ReadRegInt32(hkey, kRegValMainLeft, &left) &&
+                  ReadRegInt32(hkey, kRegValMainTop, &top) &&
+                  ReadRegInt32(hkey, kRegValMainRight, &right) &&
+                  ReadRegInt32(hkey, kRegValMainBottom, &bottom);
+  ReadRegInt32(hkey, kRegValMainMaximized, &maximized);
+  ::RegCloseKey(hkey);
+
+  if (!ok) return false;
+  if (left < kMinPersistedCoord || left > kMaxPersistedCoord ||
+      top < kMinPersistedCoord || top > kMaxPersistedCoord ||
+      right < kMinPersistedCoord || right > kMaxPersistedCoord ||
+      bottom < kMinPersistedCoord || bottom > kMaxPersistedCoord) {
+    return false;
+  }
+  const int64_t w = static_cast<int64_t>(right) - static_cast<int64_t>(left);
+  const int64_t h = static_cast<int64_t>(bottom) - static_cast<int64_t>(top);
+  if (w < kMinPersistedWidth || h < kMinPersistedHeight ||
+      w > kMaxPersistedDimension || h > kMaxPersistedDimension) {
+    return false;
+  }
+
+  out_rect->left = static_cast<LONG>(left);
+  out_rect->top = static_cast<LONG>(top);
+  out_rect->right = static_cast<LONG>(right);
+  out_rect->bottom = static_cast<LONG>(bottom);
+  *out_maximized = (maximized != 0);
+  return true;
+}
+
+void FlutterWindow::PersistNormalPlacement() {
+  if (!has_ever_shown_ || !has_normal_screen_rect_) return;
+  const int64_t w = static_cast<int64_t>(last_normal_screen_rect_.right) -
+                    static_cast<int64_t>(last_normal_screen_rect_.left);
+  const int64_t h = static_cast<int64_t>(last_normal_screen_rect_.bottom) -
+                    static_cast<int64_t>(last_normal_screen_rect_.top);
+  if (w < kMinPersistedWidth || h < kMinPersistedHeight ||
+      w > kMaxPersistedDimension || h > kMaxPersistedDimension) {
+    return;
+  }
+  if (!has_persisted_placement_ && !normal_maximized_ &&
+      ::EqualRect(&last_normal_screen_rect_, &initial_centered_rect_)) {
+    return;
+  }
+  if (has_persisted_placement_ &&
+      normal_maximized_ == last_persisted_maximized_ &&
+      ::EqualRect(&last_normal_screen_rect_, &last_persisted_rect_)) {
+    return;
+  }
+
+  HKEY hkey = nullptr;
+  const LSTATUS status = ::RegCreateKeyExW(
+      HKEY_CURRENT_USER, kWindowPlacementRegKey, 0, nullptr,
+      REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, nullptr, &hkey, nullptr);
+  if (status != ERROR_SUCCESS || hkey == nullptr) {
+    return;
+  }
+  WriteRegInt32(hkey, kRegValMainLeft,
+                static_cast<int32_t>(last_normal_screen_rect_.left));
+  WriteRegInt32(hkey, kRegValMainTop,
+                static_cast<int32_t>(last_normal_screen_rect_.top));
+  WriteRegInt32(hkey, kRegValMainRight,
+                static_cast<int32_t>(last_normal_screen_rect_.right));
+  WriteRegInt32(hkey, kRegValMainBottom,
+                static_cast<int32_t>(last_normal_screen_rect_.bottom));
+  WriteRegInt32(hkey, kRegValMainMaximized, normal_maximized_ ? 1 : 0);
+  ::RegCloseKey(hkey);
+
+  last_persisted_rect_ = last_normal_screen_rect_;
+  last_persisted_maximized_ = normal_maximized_;
+  has_persisted_placement_ = true;
+}
+
+void FlutterWindow::ApplyInitialMainWindowPlacement() {
+  HWND hwnd = GetHandle();
+  if (!hwnd) return;
+
+  int x = 0;
+  int y = 0;
+  int width = 1280;
+  int height = 720;
+  RECT saved_rect{};
+  bool saved_max = false;
+
+  if (LoadPersistedNormalPlacement(&saved_rect, &saved_max)) {
+    HMONITOR monitor =
+        ::MonitorFromRect(&saved_rect, MONITOR_DEFAULTTONEAREST);
+    RECT work{};
+    FillMonitorWorkArea(monitor, &work);
+    const int work_w = std::max(1, static_cast<int>(work.right - work.left));
+    const int work_h = std::max(1, static_cast<int>(work.bottom - work.top));
+    const int min_w = std::min(kMinPersistedWidth, work_w);
+    const int min_h = std::min(kMinPersistedHeight, work_h);
+    const int saved_w = static_cast<int>(saved_rect.right - saved_rect.left);
+    const int saved_h = static_cast<int>(saved_rect.bottom - saved_rect.top);
+    width = std::clamp(saved_w, min_w, work_w);
+    height = std::clamp(saved_h, min_h, work_h);
+    const int max_x =
+        std::max(static_cast<int>(work.left), static_cast<int>(work.right) - width);
+    const int max_y =
+        std::max(static_cast<int>(work.top), static_cast<int>(work.bottom) - height);
+    x = std::clamp(static_cast<int>(saved_rect.left),
+                   static_cast<int>(work.left), max_x);
+    y = std::clamp(static_cast<int>(saved_rect.top),
+                   static_cast<int>(work.top), max_y);
+    start_maximized_ = saved_max;
+    normal_maximized_ = saved_max;
+  } else {
+    POINT cursor{};
+    HMONITOR monitor = nullptr;
+    if (::GetCursorPos(&cursor)) {
+      monitor = ::MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
+    }
+    if (monitor == nullptr) {
+      const POINT origin{0, 0};
+      monitor = ::MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY);
+    }
+    RECT work{};
+    FillMonitorWorkArea(monitor, &work);
+    const UINT dpi =
+        (monitor != nullptr) ? FlutterDesktopGetDpiForMonitor(monitor) : 96;
+    const double scale = dpi > 0 ? static_cast<double>(dpi) / 96.0 : 1.0;
+
+    const int work_w = std::max(1, static_cast<int>(work.right - work.left));
+    const int work_h = std::max(1, static_cast<int>(work.bottom - work.top));
+    width = std::min(std::max(1, static_cast<int>(1280.0 * scale)), work_w);
+    height = std::min(std::max(1, static_cast<int>(720.0 * scale)), work_h);
+    x = static_cast<int>(work.left) + (work_w - width) / 2;
+    y = static_cast<int>(work.top) + (work_h - height) / 2;
+    start_maximized_ = false;
+    normal_maximized_ = false;
+  }
+
+  applying_initial_placement_ = true;
+  ::SetWindowPos(hwnd, nullptr, x, y, width, height,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+  applying_initial_placement_ = false;
+
+  last_normal_screen_rect_ = {static_cast<LONG>(x), static_cast<LONG>(y),
+                              static_cast<LONG>(x + width),
+                              static_cast<LONG>(y + height)};
+  has_normal_screen_rect_ = true;
+  if (saved_rect.right > saved_rect.left && saved_rect.bottom > saved_rect.top) {
+    has_persisted_placement_ = true;
+    last_persisted_rect_ = last_normal_screen_rect_;
+    last_persisted_maximized_ = saved_max;
+  } else {
+    has_persisted_placement_ = false;
+    initial_centered_rect_ = last_normal_screen_rect_;
+    last_persisted_maximized_ = false;
+  }
+
+  WINDOWPLACEMENT wp{};
+  wp.length = sizeof(WINDOWPLACEMENT);
+  if (::GetWindowPlacement(hwnd, &wp)) {
+    wp.showCmd = start_maximized_ ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
+    normal_placement_ = wp;
+    has_saved_placement_ = true;
+  }
+}
+
 void FlutterWindow::SaveNormalPlacement() {
   HWND hwnd = GetHandle();
   if (!hwnd || window_in_assistant_bounds_) return;
+  if (!has_ever_shown_ && has_saved_placement_) return;
   WINDOWPLACEMENT wp{};
   wp.length = sizeof(WINDOWPLACEMENT);
   if (::GetWindowPlacement(hwnd, &wp)) {
@@ -280,6 +512,14 @@ void FlutterWindow::SaveNormalPlacement() {
     }
     normal_placement_ = wp;
     has_saved_placement_ = true;
+    normal_maximized_ = (wp.showCmd == SW_SHOWMAXIMIZED);
+  }
+  if (!::IsZoomed(hwnd) && !::IsIconic(hwnd)) {
+    RECT rc{};
+    if (::GetWindowRect(hwnd, &rc)) {
+      last_normal_screen_rect_ = rc;
+      has_normal_screen_rect_ = true;
+    }
   }
 }
 
@@ -739,7 +979,9 @@ void FlutterWindow::ShowMainWindow() {
   if (::IsIconic(hwnd)) {
     ::ShowWindow(hwnd, SW_RESTORE);
   } else if (!has_ever_shown_) {
-    ::ShowWindow(hwnd, SW_SHOWNORMAL);
+    const int show_cmd = start_maximized_ ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
+    start_maximized_ = false;
+    ::ShowWindow(hwnd, show_cmd);
   } else {
     ::ShowWindow(hwnd, SW_SHOW);
   }
@@ -775,6 +1017,7 @@ void FlutterWindow::HideToTray() {
     SetAssistantMode(false, true);
   } else {
     SaveNormalPlacement();
+    PersistNormalPlacement();
     allow_window_show_ = false;
     SetWindowCloaked(true);
     if (::IsWindowVisible(hwnd)) {
@@ -792,6 +1035,8 @@ bool FlutterWindow::OnCreate() {
   if (start_minimized_) {
     SetWindowCloaked(true);
   }
+
+  ApplyInitialMainWindowPlacement();
 
   RECT frame = GetClientArea();
 
@@ -1088,6 +1333,11 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
+    case WM_DPICHANGED:
+      if (applying_initial_placement_) {
+        return 0;
+      }
+      break;
     case WM_WINDOWPOSCHANGING:
       if (!allow_window_show_) {
         auto* pos = reinterpret_cast<WINDOWPOS*>(lparam);
@@ -1115,7 +1365,18 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
         return 0;
       }
       break;
+    case WM_EXITSIZEMOVE:
+      if (!window_in_assistant_bounds_ && has_ever_shown_ &&
+          ::IsWindowVisible(hwnd)) {
+        SaveNormalPlacement();
+        PersistNormalPlacement();
+      }
+      break;
     case WM_CLOSE:
+      if (!window_in_assistant_bounds_ && has_ever_shown_) {
+        SaveNormalPlacement();
+        PersistNormalPlacement();
+      }
       if (minimize_to_tray_on_close_ && !allow_real_close_) {
         HideToTray();
         return 0;
@@ -1132,6 +1393,13 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
           was_minimized_ = false;
           if (flutter_controller_) {
             flutter_controller_->ForceRedraw();
+          }
+        }
+        if (!window_in_assistant_bounds_ && has_ever_shown_) {
+          const bool now_maximized = (wparam == SIZE_MAXIMIZED);
+          if (now_maximized != normal_maximized_) {
+            SaveNormalPlacement();
+            PersistNormalPlacement();
           }
         }
         NotifyWindowVisibility(true);
@@ -1154,6 +1422,10 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       return TRUE;
     case WM_ENDSESSION:
       if (wparam != FALSE) {
+        if (!window_in_assistant_bounds_ && has_ever_shown_) {
+          SaveNormalPlacement();
+          PersistNormalPlacement();
+        }
         allow_real_close_ = true;
         ::DestroyWindow(hwnd);
       }

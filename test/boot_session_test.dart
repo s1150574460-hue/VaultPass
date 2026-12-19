@@ -7,10 +7,10 @@ import 'package:vaultpass/state/app_providers.dart';
 
 void main() {
   group('AppInfo & BootSessionService security policy', () {
-    test('AppInfo version matches 2.4.1 release', () {
-      expect(AppInfo.version, '2.4.1');
-      expect(AppInfo.buildNumber, 18);
-      expect(AppInfo.fullVersion, '2.4.1+18');
+    test('AppInfo version matches 2.4.2 release', () {
+      expect(AppInfo.version, '2.4.2');
+      expect(AppInfo.buildNumber, 19);
+      expect(AppInfo.fullVersion, '2.4.2+19');
     });
 
     test(

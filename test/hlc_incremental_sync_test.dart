@@ -1,28 +1,40 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vaultpass/core/crypto/vault_crypto.dart';
+import 'package:vaultpass/core/ipc/browser_ipc_protocol.dart';
 import 'package:vaultpass/core/models/vault_models.dart';
 import 'package:vaultpass/core/storage/vault_repository.dart';
 import 'package:vaultpass/core/sync/hlc.dart';
 import 'package:vaultpass/core/sync/hlc_merge.dart';
 import 'package:vaultpass/core/sync/webdav_sync_service.dart';
 import 'package:vaultpass/core/utils/text_encoding_repair.dart';
+import 'package:vaultpass/state/app_providers.dart';
 
 class _MemDavServer {
   final Map<String, List<int>> files = {};
   final Map<String, String> etags = {};
+  final Map<String, String> lastModified = {};
   final Set<String> collections = {'/dav/VaultPass'};
   final List<(String method, String path)> log = [];
   int _etagCounter = 0;
   bool rejectNestedMkcol = false;
+  bool rejectHead = false;
+  bool sendEtags = true;
+  bool sendLastModified = false;
+  bool failAllRequests = false;
+  bool sendHeadersOnPut = true;
   int injectNextManifest412 = 0;
 
   Future<void> Function()? onBeforeNextManifestPut;
+  Future<void> Function()? onBeforeNextManifestGet;
 
   String nextEtag() => '"etag-${++_etagCounter}"';
 
@@ -31,6 +43,10 @@ class _MemDavServer {
       final method = req.method;
       var path = req.url.path;
       log.add((method, path));
+
+      if (failAllRequests) {
+        throw const SocketException('Simulated offline');
+      }
 
       if (method == 'MKCOL') {
         final clean = path.endsWith('/') && path.length > 1
@@ -84,12 +100,66 @@ ${entries.join('\n')}
         return http.Response(xml, 207);
       }
 
-      if (method == 'GET') {
+      if (method == 'HEAD') {
+        if (rejectHead) return http.Response('Method Not Allowed', 405);
         final data = files[path];
         if (data == null) return http.Response('', 404);
-        final headers = <String, String>{};
-        if (etags.containsKey(path)) {
+        final headers = <String, String>{
+          'content-length': '${data.length}',
+        };
+        if (sendEtags && etags.containsKey(path)) {
           headers['ETag'] = etags[path]!;
+        }
+        if (sendLastModified && lastModified.containsKey(path)) {
+          headers['Last-Modified'] = lastModified[path]!;
+        }
+        final ifNoneMatch = req.headers['If-None-Match'];
+        if (ifNoneMatch != null &&
+            sendEtags &&
+            etags[path] != null &&
+            ifNoneMatch == etags[path]) {
+          return http.Response('', 304, headers: headers);
+        }
+        final ifModifiedSince = req.headers['If-Modified-Since'];
+        if (ifModifiedSince != null &&
+            sendLastModified &&
+            lastModified[path] != null &&
+            ifModifiedSince == lastModified[path]) {
+          return http.Response('', 304, headers: headers);
+        }
+        return http.Response('', 200, headers: headers);
+      }
+
+      if (method == 'GET') {
+        if (path.endsWith('/manifest.json') && onBeforeNextManifestGet != null) {
+          final cb = onBeforeNextManifestGet!;
+          onBeforeNextManifestGet = null;
+          await cb();
+        }
+        final data = files[path];
+        if (data == null) return http.Response('', 404);
+        final headers = <String, String>{
+          'content-length': '${data.length}',
+        };
+        if (sendEtags && etags.containsKey(path)) {
+          headers['ETag'] = etags[path]!;
+        }
+        if (sendLastModified && lastModified.containsKey(path)) {
+          headers['Last-Modified'] = lastModified[path]!;
+        }
+        final ifNoneMatch = req.headers['If-None-Match'];
+        if (ifNoneMatch != null &&
+            sendEtags &&
+            etags[path] != null &&
+            ifNoneMatch == etags[path]) {
+          return http.Response('', 304, headers: headers);
+        }
+        final ifModifiedSince = req.headers['If-Modified-Since'];
+        if (ifModifiedSince != null &&
+            sendLastModified &&
+            lastModified[path] != null &&
+            ifModifiedSince == lastModified[path]) {
+          return http.Response('', 304, headers: headers);
         }
         return http.Response.bytes(data, 200, headers: headers);
       }
@@ -115,9 +185,18 @@ ${entries.join('\n')}
         if (ifMatch != null && currentEtag != null && ifMatch != currentEtag) {
           return http.Response('Precondition Failed', 412);
         }
+        final existed = files.containsKey(path);
         files[path] = req.bodyBytes;
         etags[path] = nextEtag();
-        return http.Response('', files.containsKey(path) ? 204 : 201);
+        lastModified[path] = HttpDate.format(DateTime.now().toUtc());
+        final respHeaders = <String, String>{};
+        if (sendHeadersOnPut) {
+          if (sendEtags) respHeaders['ETag'] = etags[path]!;
+          if (sendLastModified) {
+            respHeaders['Last-Modified'] = lastModified[path]!;
+          }
+        }
+        return http.Response('', existed ? 204 : 201, headers: respHeaders);
       }
 
       return http.Response('', 404);
@@ -126,10 +205,34 @@ ${entries.join('\n')}
 }
 
 class _MemKeyStore extends BiometricKeyStore {
+  final Map<String, WebDavConfig> _configs = {};
+
+  @override
+  Future<void> saveWebDavConfig(String vaultId, WebDavConfig config) async {
+    _configs[vaultId] = config;
+  }
+
+  @override
+  Future<WebDavConfig?> readWebDavConfig(String vaultId) async =>
+      _configs[vaultId];
+
   @override
   Future<void> deleteDek(String vaultId) async {}
   @override
-  Future<void> deleteWebDavConfig(String vaultId) async {}
+  Future<void> deleteWebDavConfig(String vaultId) async {
+    _configs.remove(vaultId);
+  }
+  @override
+  Future<void> deletePinEnvelope(String vaultId) async {}
+  @override
+  Future<List<PairedBrowserClient>> listPairedBrowsers() async => const [];
+  @override
+  Future<void> savePairedBrowsers(List<PairedBrowserClient> clients) async {}
+}
+
+class _TestSettingsNotifier extends SettingsNotifier {
+  @override
+  AppSettingsState build() => AppSettingsState(loaded: true);
 }
 
 void main() {
@@ -881,6 +984,758 @@ void main() {
       } finally {
         repoB.closeAllStores();
         if (await tmpDirB.exists()) await tmpDirB.delete(recursive: true);
+      }
+    });
+  });
+
+  group('Startup data-efficient cloud pull', () {
+    Future<List<VaultItem>> seedVaultOnServer({
+      required VaultRepository repo,
+      required UnlockedVault vault,
+      required WebDavSyncService service,
+      required HlcClock clock,
+      required int count,
+      required DateTime baseTime,
+    }) async {
+      final items = List.generate(count, (i) {
+        return HlcMergeEngine.stampItemChanges(
+          next: VaultItem(
+            id: 'item-${i + 1}',
+            vaultId: vault.summary.id,
+            category: ItemCategory.login,
+            title: 'Site ${i + 1}',
+            fields: [
+              ItemField(
+                id: 'password',
+                label: '密码',
+                value: 'Pwd#${i + 1}',
+                type: FieldType.password,
+                isSensitive: true,
+              ),
+            ],
+            createdAt: baseTime,
+            updatedAt: baseTime,
+          ),
+          hlc: clock.now(wallClock: baseTime),
+        );
+      });
+      await repo.saveItemsBatch(vault, items);
+      final res = await service.syncVaultIncremental(
+        localData: vault.data.copyWith(items: items, updatedAt: baseTime),
+        header: vault.header,
+        dek: vault.dek,
+        config: davCfg,
+      );
+      expect(res.incrementalUsed, isTrue);
+      expect(res.remoteValidator, isNotNull);
+      return res.mergedData.items;
+    }
+
+    test(
+        'pullVaultIncremental sends only HEAD when ETag matches, falls back to conditional GET on 405, and matches Last-Modified + Content-Length',
+        () async {
+      final tmpDir = await Directory.systemTemp.createTemp('vp_pull_head_');
+      final repo = VaultRepository(
+        keyStore: _MemKeyStore(),
+        rootDirProvider: () async => tmpDir,
+      );
+      try {
+        final server = _MemDavServer();
+        final service = WebDavSyncService(client: server.buildClient());
+        final clock = HlcClock(nodeId: 'dev_a');
+        final t0 = DateTime.utc(2026, 12, 10, 8, 0);
+        final vault = await repo.createVault(
+          name: 'Pull Head Test',
+          masterPassword: 'PullMaster#2026',
+        );
+        final items = await seedVaultOnServer(
+          repo: repo,
+          vault: vault,
+          service: service,
+          clock: clock,
+          count: 5,
+          baseTime: t0,
+        );
+        final localData = vault.data.copyWith(items: items, updatedAt: t0);
+
+        // First pull without cache populates validator
+        server.log.clear();
+        final first = await service.pullVaultIncremental(
+          localData: localData,
+          dek: vault.dek,
+          config: davCfg,
+        );
+        expect(first.downloadedItems, 0);
+        expect(first.uploadedItems, 0);
+        expect(first.notModified, isFalse);
+        expect(first.remoteValidator?.etag, isNotNull);
+
+        // 1. Subsequent pull with matching ETag sends ONLY HEAD manifest.json (0 GET, 0 PUT)
+        server.log.clear();
+        final unchanged = await service.pullVaultIncremental(
+          localData: localData,
+          dek: vault.dek,
+          config: davCfg,
+          cachedValidator: first.remoteValidator,
+        );
+        expect(unchanged.notModified, isTrue);
+        expect(unchanged.downloadedItems, 0);
+        expect(unchanged.uploadedItems, 0);
+        expect(server.log, [
+          ('HEAD', '/dav/VaultPass/${vault.summary.id}_v2/manifest.json'),
+        ]);
+
+        // 2. When server rejects HEAD with 405, falls back to conditional GET -> 304
+        server.rejectHead = true;
+        server.log.clear();
+        final condGet = await service.pullVaultIncremental(
+          localData: localData,
+          dek: vault.dek,
+          config: davCfg,
+          cachedValidator: first.remoteValidator,
+        );
+        expect(condGet.notModified, isTrue);
+        expect(server.log, [
+          ('HEAD', '/dav/VaultPass/${vault.summary.id}_v2/manifest.json'),
+          ('GET', '/dav/VaultPass/${vault.summary.id}_v2/manifest.json'),
+        ]);
+        server.rejectHead = false;
+
+        // 3. When server omits ETag, matches Last-Modified + Content-Length via HEAD
+        server.sendEtags = false;
+        server.sendLastModified = true;
+        final manifestPath = '/dav/VaultPass/${vault.summary.id}_v2/manifest.json';
+        server.lastModified[manifestPath] =
+            HttpDate.format(DateTime.utc(2026, 12, 10, 9, 0));
+        final lmSeed = await service.pullVaultIncremental(
+          localData: localData,
+          dek: vault.dek,
+          config: davCfg,
+        );
+        expect(lmSeed.remoteValidator?.etag, isNull);
+        expect(lmSeed.remoteValidator?.lastModified, isNotNull);
+        expect(lmSeed.remoteValidator?.contentLength, isNotNull);
+
+        server.log.clear();
+        final lmUnchanged = await service.pullVaultIncremental(
+          localData: localData,
+          dek: vault.dek,
+          config: davCfg,
+          cachedValidator: lmSeed.remoteValidator,
+        );
+        expect(lmUnchanged.notModified, isTrue);
+        expect(server.log, [('HEAD', manifestPath)]);
+
+        // 4. Config fingerprint change invalidates cached validator (forces GET)
+        final otherCfg = davCfg.copyWith(remoteFolder: '/OtherFolder');
+        server.sendEtags = true;
+        server.sendLastModified = false;
+        server.log.clear();
+        final mismatchFuture = service.pullVaultIncremental(
+          localData: localData,
+          dek: vault.dek,
+          config: otherCfg,
+          cachedValidator: first.remoteValidator,
+        );
+        final mismatch = await mismatchFuture;
+        expect(mismatch.notModified, isTrue); // 404 on manifest + 404 on legacy
+        expect(
+          server.log.any((e) => e.$1 == 'GET' && e.$2.endsWith('manifest.json')),
+          isTrue,
+        );
+        expect(
+          server.log.any((e) => e.$1 == 'HEAD'),
+          isFalse,
+        );
+
+        VaultCrypto.zeroize(vault.dek);
+      } finally {
+        repo.closeAllStores();
+        if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+      }
+    });
+
+    test(
+        'pullVaultIncremental downloads only the single changed .vpi item and performs zero uploads',
+        () async {
+      final tmpDir = await Directory.systemTemp.createTemp('vp_pull_delta_');
+      final repo = VaultRepository(
+        keyStore: _MemKeyStore(),
+        rootDirProvider: () async => tmpDir,
+      );
+      try {
+        final server = _MemDavServer();
+        final service = WebDavSyncService(client: server.buildClient());
+        final clockA = HlcClock(nodeId: 'dev_aaa');
+        final clockB = HlcClock(nodeId: 'dev_bbb');
+        final t0 = DateTime.utc(2026, 12, 10, 10, 0);
+        final vault = await repo.createVault(
+          name: 'Pull Delta Test',
+          masterPassword: 'DeltaMaster#2026',
+        );
+        final items = await seedVaultOnServer(
+          repo: repo,
+          vault: vault,
+          service: service,
+          clock: clockA,
+          count: 10,
+          baseTime: t0,
+        );
+        final initialSync = await service.syncVaultIncremental(
+          localData: vault.data.copyWith(items: items, updatedAt: t0),
+          header: vault.header,
+          dek: vault.dek,
+          config: davCfg,
+        );
+
+        // Device B updates ONLY item-3 on cloud
+        final t1 = t0.add(const Duration(minutes: 5));
+        final remoteItems = List<VaultItem>.from(initialSync.mergedData.items);
+        final targetIdx = remoteItems.indexWhere((e) => e.id == 'item-3');
+        remoteItems[targetIdx] = HlcMergeEngine.stampItemChanges(
+          previous: remoteItems[targetIdx],
+          next: remoteItems[targetIdx].copyWith(
+            title: 'Site 3 From Phone',
+            updatedAt: t1,
+          ),
+          hlc: clockB.now(wallClock: t1),
+        );
+        await service.syncVaultIncremental(
+          localData: vault.data.copyWith(items: remoteItems, updatedAt: t1),
+          header: vault.header,
+          dek: vault.dek,
+          config: davCfg,
+        );
+
+        // Device A also adds a local-only item-local (must NOT be uploaded by pull)
+        final localOnly = HlcMergeEngine.stampItemChanges(
+          next: VaultItem(
+            id: 'item-local',
+            vaultId: vault.summary.id,
+            category: ItemCategory.login,
+            title: 'Local Draft',
+            fields: const [],
+            createdAt: t1,
+            updatedAt: t1,
+          ),
+          hlc: clockA.now(wallClock: t1),
+        );
+        final localDataWithDraft = initialSync.mergedData.copyWith(
+          items: [...initialSync.mergedData.items, localOnly],
+        );
+
+        server.log.clear();
+        final pulled = await service.pullVaultIncremental(
+          localData: localDataWithDraft,
+          dek: vault.dek,
+          config: davCfg,
+          cachedValidator: initialSync.remoteValidator,
+        );
+        expect(pulled.notModified, isFalse);
+        expect(pulled.downloadedItems, 1);
+        expect(pulled.uploadedItems, 0);
+        expect(
+          pulled.mergedData.items.firstWhere((e) => e.id == 'item-3').title,
+          'Site 3 From Phone',
+        );
+        expect(
+          pulled.mergedData.items.any((e) => e.id == 'item-local'),
+          isTrue,
+        );
+        expect(server.log.where((e) => e.$1 == 'PUT'), isEmpty);
+        expect(server.log.where((e) => e.$1 == 'MKCOL'), isEmpty);
+        final getPaths = server.log
+            .where((e) => e.$1 == 'GET')
+            .map((e) => e.$2)
+            .toList();
+        expect(getPaths, [
+          '/dav/VaultPass/${vault.summary.id}_v2/manifest.json',
+          '/dav/VaultPass/${vault.summary.id}_v2/items/item-3.vpi',
+        ]);
+
+        VaultCrypto.zeroize(vault.dek);
+      } finally {
+        repo.closeAllStores();
+        if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+      }
+    });
+
+    test(
+        'pullVaultIncremental handles legacy .vpx HEAD 304 and pulls updates without uploading',
+        () async {
+      final tmpDir = await Directory.systemTemp.createTemp('vp_pull_legacy_');
+      final repo = VaultRepository(
+        keyStore: _MemKeyStore(),
+        rootDirProvider: () async => tmpDir,
+      );
+      try {
+        final server = _MemDavServer();
+        final service = WebDavSyncService(client: server.buildClient());
+        final t0 = DateTime.utc(2026, 12, 10, 12, 0);
+        final vault = await repo.createVault(
+          name: 'Legacy Pull Test',
+          masterPassword: 'LegacyPull#2026',
+        );
+        final initialRes = await service.syncVault(
+          localData: vault.data.copyWith(updatedAt: t0),
+          header: vault.header,
+          dek: vault.dek,
+          config: davCfg,
+        );
+        expect(initialRes.remoteValidator?.isV2, isFalse);
+
+        // Unchanged legacy .vpx -> HEAD 404 (v2 missing) + HEAD 304 (legacy)?
+        // First pull detects v2 404 and checks legacy with HEAD -> 304!
+        server.log.clear();
+        final unchanged = await service.pullVaultIncremental(
+          localData: vault.data,
+          dek: vault.dek,
+          config: davCfg,
+          cachedValidator: initialRes.remoteValidator,
+        );
+        expect(unchanged.notModified, isTrue);
+        expect(unchanged.incrementalUsed, isFalse);
+        expect(server.log, [
+          ('HEAD', '/dav/VaultPass/${vault.summary.id}_v2/manifest.json'),
+          ('HEAD', '/dav/VaultPass/${vault.summary.id}.vpx'),
+        ]);
+
+        // Another device updates legacy .vpx with 1 item
+        final t1 = t0.add(const Duration(minutes: 2));
+        final remoteItem = VaultItem(
+          id: 'legacy-remote-1',
+          vaultId: vault.summary.id,
+          category: ItemCategory.login,
+          title: 'From Legacy Phone',
+          fields: const [],
+          createdAt: t1,
+          updatedAt: t1,
+        );
+        await service.syncVault(
+          localData: vault.data.copyWith(items: [remoteItem], updatedAt: t1),
+          header: vault.header,
+          dek: vault.dek,
+          config: davCfg,
+        );
+
+        server.log.clear();
+        final pulled = await service.pullVaultIncremental(
+          localData: vault.data,
+          dek: vault.dek,
+          config: davCfg,
+          cachedValidator: initialRes.remoteValidator,
+        );
+        expect(pulled.notModified, isFalse);
+        expect(pulled.incrementalUsed, isFalse);
+        expect(pulled.downloadedItems, 1);
+        expect(pulled.uploadedItems, 0);
+        expect(
+          pulled.mergedData.items.single.title,
+          'From Legacy Phone',
+        );
+        expect(server.log.where((e) => e.$1 == 'PUT'), isEmpty);
+
+        VaultCrypto.zeroize(vault.dek);
+      } finally {
+        repo.closeAllStores();
+        if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+      }
+    });
+
+    test(
+        'VaultSessionNotifier triggers startup pull once on first unlock, persists validator, updates state, and handles offline gracefully',
+        () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      SharedPreferences.setMockInitialValues({});
+      final tmpDir = await Directory.systemTemp.createTemp('vp_session_pull_');
+      final keyStore = _MemKeyStore();
+      final repo = VaultRepository(
+        keyStore: keyStore,
+        rootDirProvider: () async => tmpDir,
+      );
+      final server = _MemDavServer();
+      final service = WebDavSyncService(client: server.buildClient());
+      final clock = HlcClock(nodeId: 'remote_phone');
+      const pwd = 'SessionPull#2026';
+
+      try {
+        // Seed local vault with WebDAV enabled + 1 item synced to cloud
+        final created = await repo.createVault(
+          name: 'Auto Pull Vault',
+          masterPassword: pwd,
+        );
+        final vaultId = created.summary.id;
+        await keyStore.saveWebDavConfig(vaultId, davCfg);
+        final updatedSummary = created.summary.copyWith(webDavEnabled: true);
+        await repo.updateSummary(updatedSummary);
+        final t0 = DateTime.utc(2026, 12, 11, 9, 0);
+        final initialItems = await seedVaultOnServer(
+          repo: repo,
+          vault: created,
+          service: service,
+          clock: clock,
+          count: 1,
+          baseTime: t0,
+        );
+
+        // Remote device pushes item-2 while desktop app is closed
+        final t1 = t0.add(const Duration(minutes: 10));
+        final remoteItem2 = HlcMergeEngine.stampItemChanges(
+          next: VaultItem(
+            id: 'item-2',
+            vaultId: vaultId,
+            category: ItemCategory.login,
+            title: 'Added On Mobile',
+            fields: const [],
+            createdAt: t1,
+            updatedAt: t1,
+          ),
+          hlc: clock.now(wallClock: t1),
+        );
+        await service.syncVaultIncremental(
+          localData: created.data.copyWith(
+            items: [...initialItems, remoteItem2],
+            updatedAt: t1,
+          ),
+          header: created.header,
+          dek: created.dek,
+          config: davCfg,
+        );
+        VaultCrypto.zeroize(created.dek);
+        repo.closeAllStores();
+
+        // Launch a fresh session notifier (simulates app startup)
+        final container = ProviderContainer(
+          overrides: [
+            settingsProvider.overrideWith(() => _TestSettingsNotifier()),
+            vaultSessionProvider.overrideWith(
+              () => VaultSessionNotifier(repository: repo, webDav: service),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        // Wait for _init() to load vault summary
+        final notifier = container.read(vaultSessionProvider.notifier);
+        for (var i = 0; i < 40; i++) {
+          if (container.read(vaultSessionProvider).vaults.isNotEmpty) break;
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+        final summary = container.read(vaultSessionProvider).vaults.single;
+        expect(summary.webDavEnabled, isTrue);
+
+        // 1. Offline first unlock must succeed and fail gracefully without marking pulled
+        server.failAllRequests = true;
+        server.log.clear();
+        expect(await notifier.unlockWithPassword(summary, pwd), isTrue);
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        expect(container.read(vaultSessionProvider).phase, VaultScreenPhase.unlocked);
+        expect(container.read(vaultSessionProvider).allUnlockedItems.length, 1);
+
+        // 2. Lock and unlock again while online -> pulls remote item-2 and saves validator!
+        await notifier.lockAll();
+        server.failAllRequests = false;
+        server.log.clear();
+        expect(await notifier.unlockWithPassword(summary, pwd), isTrue);
+        for (var i = 0; i < 60; i++) {
+          if (container.read(vaultSessionProvider).allUnlockedItems.length == 2) {
+            break;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+        final afterPullState = container.read(vaultSessionProvider);
+        expect(
+          afterPullState.allUnlockedItems.any((it) => it.title == 'Added On Mobile'),
+          isTrue,
+        );
+        expect(afterPullState.lastSyncMessage, contains('拉取 1 项'));
+        expect(repo.readWebDavSyncValidator(vaultId)?.etag, isNotNull);
+        expect(server.log.where((e) => e.$1 == 'PUT'), isEmpty);
+
+        // 3. Locking and unlocking again in the SAME app run must NOT re-pull
+        await notifier.lockAll();
+        server.log.clear();
+        expect(await notifier.unlockWithPassword(summary, pwd), isTrue);
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        expect(server.log, isEmpty);
+      } finally {
+        repo.closeAllStores();
+        if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+      }
+    });
+
+    test(
+        'RemoteSyncValidator matches weak ETag, suppresses compressed Content-Length, and HEAD keeps method on 303',
+        () async {
+      const weakCache = RemoteSyncValidator(
+        etag: 'W/"abc123"',
+        lastModified: 'Wed, 10 Dec 2026 08:00:00 GMT',
+        isV2: true,
+        configFingerprint: 'https://dav.example.com/dav/VaultPass/|alice',
+      );
+      expect(weakCache.matchesRemote(etag: '"abc123"'), isTrue);
+      expect(weakCache.matchesRemote(etag: 'w/"abc123"'), isTrue);
+      expect(weakCache.matchesRemote(etag: '"other"'), isFalse);
+
+      // Gzip Content-Encoding on GET must suppress compressed Content-Length so
+      // a subsequent uncompressed HEAD matches on Last-Modified.
+      final lastMod = HttpDate.format(DateTime.utc(2026, 12, 10, 8, 0));
+      final manifestJson = jsonEncode(
+        RemoteSyncManifest(
+          vaultId: 'gzip-v1',
+          header: (await VaultCrypto.createNewVaultKeys(
+            vaultId: 'gzip-v1',
+            vaultName: 'Gzip',
+            masterPassword: 'GzipPassword#2026',
+            useIsolate: false,
+            memoryKiB: 4096,
+            iterations: 1,
+          ))
+              .header,
+          updatedAt: DateTime.utc(2026, 12, 10, 8, 0),
+          items: const {},
+        ).toJson(),
+      );
+      final reqLog = <(String, String, String?)>[];
+      final client = MockClient((req) async {
+        reqLog.add((req.method, req.url.path, req.headers['If-Modified-Since']));
+        if (req.url.path.endsWith('/redirect-manifest.json')) {
+          return http.Response(
+            '',
+            303,
+            headers: {
+              'location': 'https://dav.example.com/dav/VaultPass/gzip-v1_v2/manifest.json',
+            },
+          );
+        }
+        if (req.method == 'HEAD') {
+          return http.Response(
+            '',
+            200,
+            headers: {
+              'last-modified': lastMod,
+              'content-length': '${utf8.encode(manifestJson).length}',
+            },
+          );
+        }
+        return http.Response.bytes(
+          utf8.encode(manifestJson),
+          200,
+          headers: {
+            'last-modified': lastMod,
+            'content-encoding': 'gzip',
+            'content-length': '42',
+          },
+        );
+      });
+      final service = WebDavSyncService(client: client);
+      final localData = VaultData(
+        vaultId: 'gzip-v1',
+        items: const [],
+        updatedAt: DateTime.utc(2026, 12, 10, 8, 0),
+      );
+      final first = await service.pullVaultIncremental(
+        localData: localData,
+        dek: Uint8List(32),
+        config: davCfg,
+      );
+      expect(first.remoteValidator?.contentLength, isNull);
+      expect(first.remoteValidator?.lastModified, lastMod);
+
+      // Subsequent HEAD returns uncompressed length != 42 -> must still be notModified!
+      reqLog.clear();
+      final second = await service.pullVaultIncremental(
+        localData: localData,
+        dek: Uint8List(32),
+        config: davCfg,
+        cachedValidator: first.remoteValidator,
+      );
+      expect(second.notModified, isTrue);
+      expect(reqLog.single.$1, 'HEAD');
+      expect(reqLog.single.$3, lastMod);
+
+      // HEAD receiving 303 must follow redirect using HEAD (not GET).
+      final redirectLog = <String>[];
+      final redirectClient = MockClient((req) async {
+        redirectLog.add(req.method);
+        if (req.url.path.endsWith('/gzip-v1_v2/manifest.json') &&
+            redirectLog.length == 1) {
+          return http.Response(
+            '',
+            303,
+            headers: {
+              'location':
+                  'https://dav.example.com/dav/VaultPass/gzip-v1_v2/manifest-final.json',
+            },
+          );
+        }
+        return http.Response(
+          '',
+          200,
+          headers: {'etag': '"final-etag"', 'content-length': '99999'},
+        );
+      });
+      final redirectSvc = WebDavSyncService(client: redirectClient);
+      final redirectRes = await redirectSvc.pullVaultIncremental(
+        localData: localData,
+        dek: Uint8List(32),
+        config: davCfg,
+        cachedValidator: RemoteSyncValidator(
+          etag: '"final-etag"',
+          lastModified: lastMod,
+          isV2: true,
+          configFingerprint: davCfg.syncFingerprint,
+        ),
+      );
+      expect(redirectRes.notModified, isTrue);
+      expect(redirectLog, ['HEAD', 'HEAD']);
+    });
+
+    test(
+        'Full sync omitting ETag clears stale validator; mid-flight lock allows retry; concurrent permanent delete is not resurrected',
+        () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      SharedPreferences.setMockInitialValues({});
+      final tmpDir = await Directory.systemTemp.createTemp('vp_audit_fixes_');
+      final keyStore = _MemKeyStore();
+      final repo = VaultRepository(
+        keyStore: keyStore,
+        rootDirProvider: () async => tmpDir,
+      );
+      final server = _MemDavServer();
+      final service = WebDavSyncService(client: server.buildClient());
+      final clock = HlcClock(nodeId: 'remote_dev');
+      const pwd = 'AuditFixPassword#2026';
+
+      try {
+        final created = await repo.createVault(
+          name: 'Audit Fixes Vault',
+          masterPassword: pwd,
+        );
+        final vaultId = created.summary.id;
+        await keyStore.saveWebDavConfig(vaultId, davCfg);
+        await repo.updateSummary(created.summary.copyWith(webDavEnabled: true));
+        final t0 = DateTime.utc(2026, 12, 12, 8, 0);
+        final seeded = await seedVaultOnServer(
+          repo: repo,
+          vault: created,
+          service: service,
+          clock: clock,
+          count: 1,
+          baseTime: t0,
+        );
+
+        // Remote adds item-2 and modifies item-1 while desktop is closed
+        final t1 = t0.add(const Duration(minutes: 5));
+        final remoteItem1 = HlcMergeEngine.stampItemChanges(
+          previous: seeded.single,
+          next: seeded.single.copyWith(title: 'Site 1 Remote', updatedAt: t1),
+          hlc: clock.now(wallClock: t1),
+        );
+        final remoteItem2 = HlcMergeEngine.stampItemChanges(
+          next: VaultItem(
+            id: 'item-2',
+            vaultId: vaultId,
+            category: ItemCategory.login,
+            title: 'Site 2 Remote',
+            fields: const [],
+            createdAt: t1,
+            updatedAt: t1,
+          ),
+          hlc: clock.now(wallClock: t1),
+        );
+        await service.syncVaultIncremental(
+          localData: created.data.copyWith(
+            items: [remoteItem1, remoteItem2],
+            updatedAt: t1,
+          ),
+          header: created.header,
+          dek: created.dek,
+          config: davCfg,
+        );
+        VaultCrypto.zeroize(created.dek);
+        repo.closeAllStores();
+
+        final container = ProviderContainer(
+          overrides: [
+            settingsProvider.overrideWith(() => _TestSettingsNotifier()),
+            vaultSessionProvider.overrideWith(
+              () => VaultSessionNotifier(repository: repo, webDav: service),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+        final notifier = container.read(vaultSessionProvider.notifier);
+        for (var i = 0; i < 40; i++) {
+          if (container.read(vaultSessionProvider).vaults.isNotEmpty) break;
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+        final summary = container.read(vaultSessionProvider).vaults.single;
+
+        // 1. Mid-flight lockAll() aborts startup pull cleanly AND allows retry on next unlock
+        final getStarted = Completer<void>();
+        final releaseGet = Completer<void>();
+        server.onBeforeNextManifestGet = () async {
+          if (!getStarted.isCompleted) getStarted.complete();
+          await releaseGet.future;
+        };
+        expect(await notifier.unlockWithPassword(summary, pwd), isTrue);
+        await getStarted.future.timeout(const Duration(seconds: 2));
+        await notifier.lockAll();
+        releaseGet.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+
+        // 2. Next unlock retries startup pull; concurrently permanently delete item-1 while in flight!
+        final retryGetStarted = Completer<void>();
+        final releaseRetryGet = Completer<void>();
+        server.onBeforeNextManifestGet = () async {
+          if (!retryGetStarted.isCompleted) retryGetStarted.complete();
+          await releaseRetryGet.future;
+        };
+        expect(await notifier.unlockWithPassword(summary, pwd), isTrue);
+        await retryGetStarted.future.timeout(const Duration(seconds: 2));
+        final localItem1 =
+            container.read(vaultSessionProvider).allUnlockedItems.firstWhere(
+                  (e) => e.id == 'item-1',
+                );
+        await notifier.deletePermanently(localItem1);
+        releaseRetryGet.complete();
+        for (var i = 0; i < 60; i++) {
+          if (container
+              .read(vaultSessionProvider)
+              .allUnlockedItems
+              .any((e) => e.id == 'item-2')) {
+            break;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+        final afterPullItems =
+            container.read(vaultSessionProvider).allUnlockedItems;
+        // item-2 pulled from cloud, item-1 NOT resurrected after permanent delete!
+        expect(afterPullItems.any((e) => e.id == 'item-2'), isTrue);
+        expect(afterPullItems.any((e) => e.id == 'item-1'), isFalse);
+        expect(repo.readWebDavSyncValidator(vaultId)?.etag, isNotNull);
+
+        // 3. Full sync PUT omitting ETag/Last-Modified must clear stale cached validator
+        server.sendHeadersOnPut = false;
+        await notifier.saveItem(
+          VaultItem(
+            id: 'item-local-3',
+            vaultId: vaultId,
+            category: ItemCategory.login,
+            title: 'Local Upload Item',
+            fields: const [],
+            createdAt: t1,
+            updatedAt: t1,
+          ),
+        );
+        final unlockedNow =
+            container.read(vaultSessionProvider).unlockedVaults[vaultId]!;
+        await notifier.syncVaultWithWebDav(unlockedNow);
+        expect(repo.readWebDavSyncValidator(vaultId), isNull);
+      } finally {
+        repo.closeAllStores();
+        if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
       }
     });
   });

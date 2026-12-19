@@ -178,6 +178,14 @@ class SqlcipherVaultStore {
     );
   }
 
+  void deleteMeta(String key) {
+    _checkOpen();
+    _db.execute(
+      'DELETE FROM vault_meta WHERE key = ?;',
+      [key],
+    );
+  }
+
   void storeHeaderAadHash(String sha256Hex) {
     setMeta('header_aad_sha256', sha256Hex);
   }

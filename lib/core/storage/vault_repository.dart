@@ -816,6 +816,51 @@ class VaultRepository {
     return opened;
   }
 
+  static const String _kWebDavRemoteValidatorMetaKey =
+      'webdav_remote_validator_v1';
+
+  RemoteSyncValidator? readWebDavSyncValidator(String vaultId) {
+    final store = _openStores[vaultId];
+    if (store == null || store.isClosed) return null;
+    final raw = store.getMeta(_kWebDavRemoteValidatorMetaKey);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) return null;
+      return RemoteSyncValidator.fromJson(decoded);
+    } on FormatException catch (e) {
+      AppDiagnostics.record(
+        'storage.webdav_validator',
+        'Corrupted cached WebDAV validator JSON',
+        error: e,
+      );
+      return null;
+    } on TypeError catch (e) {
+      AppDiagnostics.record(
+        'storage.webdav_validator',
+        'Invalid structure in cached WebDAV validator',
+        error: e,
+      );
+      return null;
+    }
+  }
+
+  void saveWebDavSyncValidator(
+    String vaultId,
+    RemoteSyncValidator? validator,
+  ) {
+    final store = _openStores[vaultId];
+    if (store == null || store.isClosed) return;
+    if (validator == null || !validator.hasValidator) {
+      store.deleteMeta(_kWebDavRemoteValidatorMetaKey);
+      return;
+    }
+    store.setMeta(
+      _kWebDavRemoteValidatorMetaKey,
+      jsonEncode(validator.toJson()),
+    );
+  }
+
   Future<void> saveItem(UnlockedVault vault, VaultItem item) async {
     final store = _getOrOpenStore(vault);
     store.upsertItem(item, vault.data.updatedAt);

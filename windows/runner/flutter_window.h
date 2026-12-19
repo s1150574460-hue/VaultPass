@@ -48,6 +48,9 @@ class FlutterWindow : public Win32Window {
   void TrimWorkingSet();
   void SaveNormalPlacement();
   void RestoreNormalPlacement();
+  void ApplyInitialMainWindowPlacement();
+  bool LoadPersistedNormalPlacement(RECT* out_rect, bool* out_maximized);
+  void PersistNormalPlacement();
   HWND GetImeTargetWindow();
   void PushEnglishImeMode();
   void PopImeMode();
@@ -97,6 +100,15 @@ class FlutterWindow : public Win32Window {
   int tray_retry_count_ = 0;
   bool has_saved_placement_ = false;
   WINDOWPLACEMENT normal_placement_{};
+  bool applying_initial_placement_ = false;
+  bool start_maximized_ = false;
+  bool normal_maximized_ = false;
+  bool has_normal_screen_rect_ = false;
+  RECT last_normal_screen_rect_{};
+  RECT initial_centered_rect_{};
+  RECT last_persisted_rect_{};
+  bool last_persisted_maximized_ = false;
+  bool has_persisted_placement_ = false;
   bool has_assistant_rect_ = false;
   RECT assistant_rect_{};
   std::wstring tray_label_show_main_ = L"\u6253\u5F00 VaultPass \u4E3B\u7A97\u53E3";

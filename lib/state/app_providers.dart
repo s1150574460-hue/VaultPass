@@ -1194,11 +1194,17 @@ class _SidebarStats {
 }
 
 class VaultSessionNotifier extends Notifier<VaultSessionState> {
+  VaultSessionNotifier({
+    VaultRepository? repository,
+    WebDavSyncService? webDav,
+  })  : _repo = repository ?? VaultRepository(),
+        _webDav = webDav ?? WebDavSyncService();
+
   static const _kSortOrder = 'vault_sort_order';
   static final RegExp _vpxExtRegex = RegExp(r'\.vpx$', caseSensitive: false);
   static final RegExp _v2DirRegex = RegExp(r'_v2$', caseSensitive: false);
-  final VaultRepository _repo = VaultRepository();
-  final WebDavSyncService _webDav = WebDavSyncService();
+  final VaultRepository _repo;
+  final WebDavSyncService _webDav;
   final BreachCheckService _breachCheck = BreachCheckService();
   final BootSessionService _bootSession = BootSessionService();
   final LocalAuthentication _localAuth = LocalAuthentication();
@@ -1218,6 +1224,8 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
   String? _lastCopiedSensitiveValue;
   final Map<String, Timer> _autoSyncTimers = {};
   final Map<String, Future<WebDavSyncResult>> _activeSyncFutures = {};
+  final Set<String> _startupPulledVaultIds = {};
+  final Map<String, Future<void>> _activeStartupPullFutures = {};
 
   @override
   VaultSessionState build() {
@@ -1811,6 +1819,9 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       );
       await _syncAutofillCache();
       recordUserActivity();
+      if (unlocked.summary.webDavEnabled) {
+        _scheduleStartupPullIfNeeded(summary.id);
+      }
       return true;
     } catch (e) {
       state = state.copyWith(
@@ -1850,6 +1861,9 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       );
       await _syncAutofillCache();
       recordUserActivity();
+      if (unlocked.summary.webDavEnabled) {
+        _scheduleStartupPullIfNeeded(summary.id);
+      }
       return true;
     } catch (e) {
       final vaults = await _repo.listVaults();
@@ -2000,6 +2014,9 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       );
       await _syncAutofillCache();
       recordUserActivity();
+      if (unlocked.summary.webDavEnabled) {
+        _scheduleStartupPullIfNeeded(summary.id);
+      }
       return true;
     } catch (e) {
       state = state.copyWith(
@@ -2132,6 +2149,8 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
   Future<void> deleteVault(VaultSummary summary) async {
     _autoSyncTimers[summary.id]?.cancel();
     _autoSyncTimers.remove(summary.id);
+    _startupPulledVaultIds.remove(summary.id);
+    _activeStartupPullFutures.remove(summary.id);
 
     final nextUnlocked = Map<String, UnlockedVault>.from(state.unlockedVaults);
     final removed = nextUnlocked.remove(summary.id);
@@ -2891,6 +2910,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
 
   Future<void> saveWebDavConfig(String vaultId, WebDavConfig config) async {
     await _repo.keyStore.saveWebDavConfig(vaultId, config);
+    _repo.saveWebDavSyncValidator(vaultId, null);
     final target = state.vaults.where((v) => v.id == vaultId).firstOrNull;
     if (target != null) {
       final updatedSummary = target.copyWith(webDavEnabled: true);
@@ -2934,6 +2954,8 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
         imported.summary.id == cleanTargetId;
     await _bootSession.markMasterPasswordUnlocked(imported.summary.id);
     await _repo.keyStore.saveWebDavConfig(imported.summary.id, config);
+    _repo.saveWebDavSyncValidator(imported.summary.id, restored.remoteValidator);
+    _startupPulledVaultIds.add(imported.summary.id);
     final updatedSummary = imported.summary.copyWith(
       webDavEnabled: true,
       lastSyncedAt: DateTime.now().toUtc(),
@@ -2990,7 +3012,172 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     }
   }
 
+  void _scheduleStartupPullIfNeeded(String vaultId) {
+    if (_disposed ||
+        _startupPulledVaultIds.contains(vaultId) ||
+        _activeSyncFutures.containsKey(vaultId) ||
+        _activeStartupPullFutures.containsKey(vaultId)) {
+      return;
+    }
+    _startupPulledVaultIds.add(vaultId);
+    late final Future<void> future;
+    future = _runStartupPull(vaultId).whenComplete(() {
+      if (identical(_activeStartupPullFutures[vaultId], future)) {
+        _activeStartupPullFutures.remove(vaultId);
+      }
+    });
+    _activeStartupPullFutures[vaultId] = future;
+    unawaited(future);
+  }
+
+  Future<void> _runStartupPull(String vaultId) async {
+    if (_disposed || state.phase != VaultScreenPhase.unlocked) {
+      _startupPulledVaultIds.remove(vaultId);
+      return;
+    }
+    final vault = state.unlockedVaults[vaultId];
+    if (vault == null || !vault.summary.webDavEnabled) {
+      return;
+    }
+    final dekCopy = Uint8List.fromList(vault.dek);
+    try {
+      final config = await _repo.keyStore.readWebDavConfig(vaultId);
+      if (config == null) return;
+      final cachedValidator = _repo.readWebDavSyncValidator(vaultId);
+      final result = await _webDav.pullVaultIncremental(
+        localData: vault.data,
+        dek: dekCopy,
+        config: config,
+        attachmentStore: _repo.attachmentStore,
+        cachedValidator: cachedValidator,
+      );
+      if (_disposed ||
+          state.phase != VaultScreenPhase.unlocked ||
+          !state.unlockedVaults.containsKey(vaultId)) {
+        if (!_disposed) {
+          _startupPulledVaultIds.remove(vaultId);
+        }
+        return;
+      }
+      if (result.remoteValidator != null) {
+        _repo.saveWebDavSyncValidator(vaultId, result.remoteValidator);
+      }
+      if (result.notModified ||
+          (result.downloadedItems == 0 && result.downloadedAttachments == 0)) {
+        return;
+      }
+      _advanceHlcClockFromItems(result.mergedData.items);
+      final latestVault = state.unlockedVaults[vaultId] ?? vault;
+      final VaultData finalData;
+      if (!identical(latestVault.data.items, vault.data.items)) {
+        final latestById = {
+          for (final it in latestVault.data.items) it.id: it,
+        };
+        final deletedDuringPullIds = {
+          for (final it in vault.data.items)
+            if (!latestById.containsKey(it.id)) it.id,
+        };
+        final mergedMap = Map<String, VaultItem>.from(latestById);
+        for (final remoteItem in result.downloadedRemoteItems) {
+          if (deletedDuringPullIds.contains(remoteItem.id)) continue;
+          final localItem = mergedMap[remoteItem.id];
+          if (localItem == null) {
+            mergedMap[remoteItem.id] = remoteItem;
+          } else {
+            mergedMap[remoteItem.id] =
+                HlcMergeEngine.mergeItem(localItem, remoteItem).merged;
+          }
+        }
+        final mergedItems = mergedMap.values.toList()
+          ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+        final latestUpdate =
+            latestVault.data.updatedAt.isAfter(result.mergedData.updatedAt)
+                ? latestVault.data.updatedAt
+                : result.mergedData.updatedAt;
+        finalData = latestVault.data.copyWith(
+          items: mergedItems,
+          updatedAt: latestUpdate,
+        );
+      } else {
+        finalData = result.mergedData;
+      }
+      final updatedSummary =
+          latestVault.summary.copyWith(lastSyncedAt: result.syncedAt);
+      final vaults = await _repo.updateSummary(updatedSummary);
+      if (_disposed ||
+          state.phase != VaultScreenPhase.unlocked ||
+          !state.unlockedVaults.containsKey(vaultId)) {
+        if (!_disposed) {
+          _startupPulledVaultIds.remove(vaultId);
+        }
+        return;
+      }
+      final updatedVault = latestVault.copyWith(
+        summary: updatedSummary,
+        data: finalData,
+        dek: dekCopy,
+      );
+      final prevById = {for (final it in latestVault.data.items) it.id: it};
+      final nextById = {for (final it in finalData.items) it.id: it};
+      final changedItems = <VaultItem>[
+        for (final it in finalData.items)
+          if (!identical(prevById[it.id], it)) it,
+      ];
+      final removedIds = <String>[
+        for (final id in prevById.keys)
+          if (!nextById.containsKey(id)) id,
+      ];
+      if (changedItems.isNotEmpty) {
+        await _repo.saveItemsBatch(updatedVault, changedItems);
+      }
+      if (removedIds.isNotEmpty) {
+        await _repo.deleteItemsPermanently(updatedVault, removedIds);
+      }
+      if (_disposed ||
+          state.phase != VaultScreenPhase.unlocked ||
+          !state.unlockedVaults.containsKey(vaultId)) {
+        if (!_disposed) {
+          _startupPulledVaultIds.remove(vaultId);
+        }
+        return;
+      }
+      final currentVault = state.unlockedVaults[vaultId] ?? latestVault;
+      final mergedSummary =
+          currentVault.summary.copyWith(lastSyncedAt: result.syncedAt);
+      final nextVaults = vaults
+          .map((v) => v.id == vaultId ? mergedSummary : v)
+          .toList(growable: false);
+      final nextMap = Map<String, UnlockedVault>.from(state.unlockedVaults)
+        ..[vaultId] = currentVault.copyWith(
+          summary: mergedSummary,
+          data: finalData,
+        );
+      final syncMsg = result.downloadedItems > 0
+          ? '启动同步：已从云端拉取 ${result.downloadedItems} 项更新${result.downloadedAttachments > 0 ? '，附件 ↓${result.downloadedAttachments}' : ''}'
+          : '启动同步：已从云端拉取 ${result.downloadedAttachments} 个附件';
+      state = state.copyWith(
+        vaults: nextVaults,
+        unlockedVaults: nextMap,
+        lastSyncMessage: syncMsg,
+      );
+      await _syncAutofillCache();
+    } catch (e) {
+      _startupPulledVaultIds.remove(vaultId);
+      AppDiagnostics.record(
+        'webdav.startup_pull',
+        'Startup cloud pull failed',
+        error: e,
+      );
+    } finally {
+      VaultCrypto.zeroize(dekCopy);
+    }
+  }
+
   Future<WebDavSyncResult> _executeSyncVaultWithWebDav(String vaultId) async {
+    final activePull = _activeStartupPullFutures[vaultId];
+    if (activePull != null) {
+      await activePull.catchError((Object _) {});
+    }
     final vault = state.unlockedVaults[vaultId];
     if (vault == null) {
       throw WebDavSyncException('保险库已锁定，无法同步');
@@ -3048,6 +3235,14 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       if (state.phase != VaultScreenPhase.unlocked ||
           !state.unlockedVaults.containsKey(vaultId)) {
         throw WebDavSyncException('同步期间保险库已锁定');
+      }
+      _startupPulledVaultIds.add(vaultId);
+      if (result.remoteValidator != null) {
+        _repo.saveWebDavSyncValidator(vaultId, result.remoteValidator);
+      } else if (result.uploadedItems > 0 ||
+          result.uploadedAttachments > 0 ||
+          !result.incrementalUsed) {
+        _repo.saveWebDavSyncValidator(vaultId, null);
       }
       final nextMap = Map<String, UnlockedVault>.from(state.unlockedVaults)
         ..[vaultId] = latestVault.copyWith(
