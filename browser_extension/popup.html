@@ -40,6 +40,56 @@
       </div>
     </section>
 
+    <!-- 解锁保险库视图 -->
+    <section id="unlockSection" class="card hidden">
+      <div class="section-header">
+        <span class="card-title">解锁保险库</span>
+        <button id="unlockModeToggleBtn" type="button" class="btn-link hidden">
+          改用快捷 PIN
+        </button>
+      </div>
+      <p id="unlockDesc" class="card-desc">
+        VaultPass 桌面端当前已锁定，输入主密码即可直接解锁：
+      </p>
+      <div id="unlockVaultRow" class="unlock-vault-row hidden">
+        <label for="unlockVaultSelect" class="unlock-vault-label">保险库</label>
+        <select id="unlockVaultSelect" class="unlock-select"></select>
+      </div>
+      <form id="unlockForm" class="unlock-form" autocomplete="off">
+        <div class="unlock-input-wrap">
+          <input
+            id="unlockPasswordInput"
+            type="password"
+            maxlength="1024"
+            placeholder="请输入主密码"
+            autocomplete="off"
+            autocapitalize="off"
+            autocorrect="off"
+            spellcheck="false"
+          />
+          <button
+            id="unlockTogglePwdBtn"
+            type="button"
+            class="icon-btn"
+            title="显示密码"
+            aria-label="显示密码"
+            aria-pressed="false"
+          >
+            <svg id="unlockEyeOpenIcon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"></path>
+              <circle cx="12" cy="12" r="3"></circle>
+            </svg>
+            <svg id="unlockEyeClosedIcon" class="hidden" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-7 0-11-7-11-7a21.77 21.77 0 0 1 5.06-5.94"></path>
+              <path d="M9.9 4.24A10.94 10.94 0 0 1 12 4c7 0 11 7 11 7a21.77 21.77 0 0 1-2.16 3.19"></path>
+              <line x1="1" y1="1" x2="23" y2="23"></line>
+            </svg>
+          </button>
+        </div>
+        <button id="unlockSubmitBtn" type="submit" class="btn btn-primary">解锁</button>
+      </form>
+    </section>
+
     <!-- 凭据列表视图 -->
     <section id="credentialsSection" class="card hidden">
       <div class="section-header">

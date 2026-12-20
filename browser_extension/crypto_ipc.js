@@ -283,18 +283,23 @@
           ['encrypt']
         )
     );
-    const encrypted = new Uint8Array(
-      await subtle.encrypt(
-        {
-          name: 'AES-GCM',
-          iv: nonce,
-          additionalData: aad,
-          tagLength: 128,
-        },
-        cryptoKey,
-        plaintext
-      )
-    );
+    let encrypted;
+    try {
+      encrypted = new Uint8Array(
+        await subtle.encrypt(
+          {
+            name: 'AES-GCM',
+            iv: nonce,
+            additionalData: aad,
+            tagLength: 128,
+          },
+          cryptoKey,
+          plaintext
+        )
+      );
+    } finally {
+      plaintext.fill(0);
+    }
     // Web Crypto returns ciphertext || 16-byte auth tag; BrowserIpcServer expects split fields
     const splitAt = encrypted.length - 16;
     const ct = encrypted.subarray(0, splitAt);
@@ -343,7 +348,12 @@
       cryptoKey,
       combined
     );
-    return JSON.parse(decoder.decode(decrypted));
+    const decryptedBytes = new Uint8Array(decrypted);
+    try {
+      return JSON.parse(decoder.decode(decryptedBytes));
+    } finally {
+      decryptedBytes.fill(0);
+    }
   }
 
   async function buildPairConfirmProof({ sharedSecret, serverNonce, clientId, code }) {

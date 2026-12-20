@@ -1305,6 +1305,27 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
           savePairedClients: _repo.keyStore.savePairedBrowsers,
           isVaultUnlocked: () => state.phase == VaultScreenPhase.unlocked,
           getActiveItems: () => state.allActiveItemsAcrossVaults,
+          getVaults: () {
+            final settings = ref.read(settingsProvider);
+            return state.vaults
+                .map(
+                  (v) => BrowserIpcVaultInfo(
+                    id: v.id,
+                    name: v.name,
+                    unlocked: state.unlockedVaults.containsKey(v.id),
+                    canUsePin: state.canUsePinQuickUnlock(
+                      v,
+                      requireOnAppStart:
+                          settings.requireMasterPasswordOnAppStart,
+                      settingsLoaded: settings.loaded,
+                    ),
+                  ),
+                )
+                .toList();
+          },
+          getSelectedVaultId: () => state.primaryVaultSummary?.id,
+          getVaultPhase: () => state.phase.name,
+          onUnlockRequested: unlockFromBrowserIpc,
           onPendingPairingChanged: (pairing) {
             state = pairing == null
                 ? state.copyWith(clearPendingBrowserPairing: true)
@@ -1789,11 +1810,127 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     }
   }
 
+  Object? _lastUnlockError;
+
+  static bool _isAuthenticationFailure(Object? error) {
+    if (error is VaultIndexCorruptedException) return false;
+    if (error is! VaultDecryptionException) return false;
+    final msg = error.message;
+    return msg.contains('主密码错误') ||
+        msg.contains('密码不正确') ||
+        msg.contains('数据完整性校验失败') ||
+        msg.contains('PIN');
+  }
+
+  Future<BrowserIpcUnlockResult> unlockFromBrowserIpc({
+    String? vaultId,
+    required String password,
+    String mode = 'password',
+  }) async {
+    if (_disposed || state.phase == VaultScreenPhase.loading) {
+      return const BrowserIpcUnlockResult(
+        ok: false,
+        code: 'NOT_READY',
+        error: 'VaultPass 桌面端正在初始化，请稍候重试',
+      );
+    }
+    if (state.vaults.isEmpty || state.phase == VaultScreenPhase.onboarding) {
+      return const BrowserIpcUnlockResult(
+        ok: false,
+        code: 'NO_VAULT',
+        error: '桌面端尚未创建保险库，请先在桌面端完成初始化',
+      );
+    }
+    final normalizedVaultId = vaultId?.trim();
+    final VaultSummary? target =
+        (normalizedVaultId != null && normalizedVaultId.isNotEmpty)
+            ? state.vaults.where((v) => v.id == normalizedVaultId).firstOrNull
+            : state.primaryVaultSummary;
+    if (target == null) {
+      return BrowserIpcUnlockResult(
+        ok: false,
+        code: (normalizedVaultId != null && normalizedVaultId.isNotEmpty)
+            ? 'VAULT_NOT_FOUND'
+            : 'NO_VAULT',
+        error: (normalizedVaultId != null && normalizedVaultId.isNotEmpty)
+            ? '未找到指定的保险库'
+            : '桌面端尚未创建保险库，请先在桌面端完成初始化',
+      );
+    }
+    if (state.unlockedVaults.containsKey(target.id)) {
+      recordUserActivity();
+      return BrowserIpcUnlockResult(
+        ok: true,
+        alreadyUnlocked: true,
+        vaultId: target.id,
+      );
+    }
+    if (state.isBusy) {
+      return BrowserIpcUnlockResult(
+        ok: false,
+        code: 'UNLOCK_BUSY',
+        error: '正在处理其他解锁操作，请稍候',
+        vaultId: target.id,
+      );
+    }
+
+    if (mode == 'pin') {
+      final settings = ref.read(settingsProvider);
+      final blockReason = state.pinBlockReason(
+        target,
+        requireOnAppStart: settings.requireMasterPasswordOnAppStart,
+        settingsLoaded: settings.loaded,
+      );
+      if (!target.pinEnabled || blockReason != null) {
+        return BrowserIpcUnlockResult(
+          ok: false,
+          code: 'PIN_UNAVAILABLE',
+          error: blockReason ?? '该保险库未启用快捷 PIN，请使用主密码解锁',
+          vaultId: target.id,
+          canUsePin: false,
+        );
+      }
+      final ok = await unlockWithPin(target, password);
+      if (ok) {
+        return BrowserIpcUnlockResult(ok: true, vaultId: target.id);
+      }
+      final refreshedVault =
+          state.vaults.where((v) => v.id == target.id).firstOrNull ?? target;
+      final refreshedSettings = ref.read(settingsProvider);
+      final stillCanUsePin = state.canUsePinQuickUnlock(
+        refreshedVault,
+        requireOnAppStart: refreshedSettings.requireMasterPasswordOnAppStart,
+        settingsLoaded: refreshedSettings.loaded,
+      );
+      return BrowserIpcUnlockResult(
+        ok: false,
+        code: stillCanUsePin ? 'INVALID_PASSWORD' : 'PIN_DISABLED',
+        error: state.errorMessage ?? 'PIN 码不正确',
+        vaultId: target.id,
+        canUsePin: stillCanUsePin,
+      );
+    }
+
+    final ok = await unlockWithPassword(target, password);
+    if (ok) {
+      return BrowserIpcUnlockResult(ok: true, vaultId: target.id);
+    }
+    return BrowserIpcUnlockResult(
+      ok: false,
+      code: _isAuthenticationFailure(_lastUnlockError)
+          ? 'INVALID_PASSWORD'
+          : 'UNLOCK_IO_ERROR',
+      error: state.errorMessage ?? '主密码不正确，请重试',
+      vaultId: target.id,
+    );
+  }
+
   Future<bool> unlockWithPassword(
     VaultSummary summary,
     String password,
   ) async {
     if (state.isBusy) return false;
+    _lastUnlockError = null;
     state = state.copyWith(isBusy: true, clearError: true);
     try {
       final unlocked = await _repo.unlockWithPassword(summary, password);
@@ -1824,6 +1961,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       }
       return true;
     } catch (e) {
+      _lastUnlockError = e;
       state = state.copyWith(
         isBusy: false,
         errorMessage: e.toString().replaceFirst('VaultDecryptionException: ', ''),
@@ -1834,6 +1972,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
 
   Future<bool> unlockWithPin(VaultSummary summary, String pin) async {
     if (state.isBusy) return false;
+    _lastUnlockError = null;
     final settings = ref.read(settingsProvider);
     final blockReason = state.pinBlockReason(
       summary,
@@ -1866,6 +2005,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       }
       return true;
     } catch (e) {
+      _lastUnlockError = e;
       final vaults = await _repo.listVaults();
       state = state.copyWith(
         vaults: vaults,

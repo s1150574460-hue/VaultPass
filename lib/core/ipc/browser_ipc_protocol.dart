@@ -81,8 +81,11 @@ class _IpcSessionState {
   final int connectionId;
   String? clientId;
   Uint8List? sessionKey;
+  int sessionEpoch = 0;
   int lastRxSeq = 0;
   int txSeq = 0;
+  Future<void> rxQueue = Future.value();
+  Future<void> txQueue = Future.value();
 
   // Ephemeral pairing challenge state
   String? pendingClientName;
@@ -118,11 +121,55 @@ class _IpcSessionState {
 
   void dispose() {
     clearPending();
+    sessionEpoch++;
     if (sessionKey != null) {
       VaultCrypto.zeroize(sessionKey!);
       sessionKey = null;
     }
   }
+}
+
+/// Summary metadata about a desktop vault exposed over encrypted IPC status.
+class BrowserIpcVaultInfo {
+  const BrowserIpcVaultInfo({
+    required this.id,
+    required this.name,
+    this.unlocked = false,
+    this.canUsePin = false,
+  });
+
+  final String id;
+  final String name;
+  final bool unlocked;
+  final bool canUsePin;
+
+  Map<String, dynamic> toJson({int? unlockCooldownSeconds}) => {
+        'id': id,
+        'name': name,
+        'unlocked': unlocked,
+        'canUsePin': canUsePin,
+        if (unlockCooldownSeconds != null && unlockCooldownSeconds > 0)
+          'unlockCooldownSeconds': unlockCooldownSeconds,
+      };
+}
+
+/// Result returned by the desktop unlock callback invoked via `unlock_vault`.
+class BrowserIpcUnlockResult {
+  const BrowserIpcUnlockResult({
+    required this.ok,
+    this.code,
+    this.error,
+    this.alreadyUnlocked = false,
+    this.vaultId,
+    this.canUsePin,
+  });
+
+  final bool ok;
+  final String? code;
+  final String? error;
+  final bool alreadyUnlocked;
+  final String? vaultId;
+  final bool? canUsePin;
 }
 
 /// Cryptographic X25519 + HKDF-SHA256 + AES-256-GCM desktop IPC protocol handler.
@@ -137,8 +184,16 @@ class BrowserIpcServer {
     required this.onPendingPairingChanged,
     required this.onPairedClientsChanged,
     required this.onSaveCredentialRequested,
+    this.getVaults,
+    this.getSelectedVaultId,
+    this.getVaultPhase,
+    this.onUnlockRequested,
     DateTime Function()? nowProvider,
   }) : _now = nowProvider ?? DateTime.now;
+
+  static const int maxConsecutiveUnlockFailures = 5;
+  static const Duration unlockCooldownDuration = Duration(seconds: 30);
+  static const int maxUnlockPasswordLength = 1024;
 
   final Future<void> Function(int connectionId, String payload) sendRaw;
   final Future<List<PairedBrowserClient>> Function() loadPairedClients;
@@ -154,6 +209,14 @@ class BrowserIpcServer {
     required String username,
     required String password,
   }) onSaveCredentialRequested;
+  final List<BrowserIpcVaultInfo> Function()? getVaults;
+  final String? Function()? getSelectedVaultId;
+  final String Function()? getVaultPhase;
+  final Future<BrowserIpcUnlockResult> Function({
+    String? vaultId,
+    required String password,
+    required String mode,
+  })? onUnlockRequested;
   final DateTime Function() _now;
 
   static final X25519 _x25519 = X25519();
@@ -165,6 +228,50 @@ class BrowserIpcServer {
   List<PairedBrowserClient> _pairedCache = const [];
   bool _cacheLoaded = false;
   int? _activePairingConnectionId;
+  bool _unlockInFlight = false;
+  final Map<String, int> _failedPasswordAttemptsByVault = {};
+  final Map<String, DateTime> _passwordCooldownUntilByVault = {};
+
+  String _cooldownKey(String? targetVaultId) {
+    final trimmed = targetVaultId?.trim();
+    if (trimmed != null && trimmed.isNotEmpty) return trimmed;
+    final selected = getSelectedVaultId?.call()?.trim();
+    if (selected != null && selected.isNotEmpty) return selected;
+    return '__default__';
+  }
+
+  int _remainingCooldownSeconds(String key, DateTime nowUtc) {
+    final until = _passwordCooldownUntilByVault[key];
+    if (until == null) return 0;
+    if (nowUtc.isBefore(until)) {
+      final remMs = until.difference(nowUtc).inMilliseconds;
+      return (remMs / 1000).ceil();
+    }
+    _passwordCooldownUntilByVault.remove(key);
+    _failedPasswordAttemptsByVault.remove(key);
+    return 0;
+  }
+
+  void _clearCooldownForKey(String key) {
+    _passwordCooldownUntilByVault.remove(key);
+    _failedPasswordAttemptsByVault.remove(key);
+  }
+
+  Future<T> _runOnRxQueue<T>(
+    _IpcSessionState session,
+    Future<T> Function() action,
+  ) {
+    final completer = Completer<T>();
+    final prev = session.rxQueue;
+    session.rxQueue = prev.then((_) async {
+      try {
+        completer.complete(await action());
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
 
   Future<void> init() async {
     await _ensurePairedLoaded();
@@ -257,9 +364,9 @@ class BrowserIpcServer {
     try {
       switch (type) {
         case 'hello':
-          await _handleHello(session, msg);
+          await _runOnRxQueue(session, () => _handleHello(session, msg));
         case 'pair_confirm':
-          await _handlePairConfirm(session, msg);
+          await _runOnRxQueue(session, () => _handlePairConfirm(session, msg));
         case 'enc':
           await _handleEncryptedRpc(session, msg);
         default:
@@ -314,6 +421,7 @@ class BrowserIpcServer {
     }
 
     session.clearPending();
+    session.sessionEpoch++;
     if (session.sessionKey != null) {
       VaultCrypto.zeroize(session.sessionKey!);
       session.sessionKey = null;
@@ -560,6 +668,7 @@ class BrowserIpcServer {
       _activePairingConnectionId = null;
       onPendingPairingChanged(null);
     }
+    session.sessionEpoch++;
     session.sessionKey = sessionKey;
     session.lastRxSeq = 0;
     session.txSeq = 0;
@@ -594,95 +703,130 @@ class BrowserIpcServer {
     _IpcSessionState session,
     Map<String, dynamic> msg,
   ) async {
-    final key = session.sessionKey;
-    final clientId = session.clientId;
-    if (key == null || clientId == null) {
-      await _sendJson(session.connectionId, {
-        'type': 'error',
-        'code': 'UNAUTHENTICATED',
-        'message': 'IPC 会话尚未完成认证握手',
-      });
-      return;
-    }
+    final decoded = await _runOnRxQueue<
+        ({
+          String reqId,
+          String cmd,
+          Map<String, dynamic> params,
+          int expectedEpoch,
+        })?>(
+      session,
+      () async {
+        final key = session.sessionKey;
+        final clientId = session.clientId;
+        if (key == null || clientId == null) {
+          await _sendJson(session.connectionId, {
+            'type': 'error',
+            'code': 'UNAUTHENTICATED',
+            'message': 'IPC 会话尚未完成认证握手',
+          });
+          return null;
+        }
+        final expectedEpoch = session.sessionEpoch;
 
-    final seq = msg['seq'] as int?;
-    final nonceB64 = msg['nonce'] as String? ?? '';
-    final ctB64 = msg['ct'] as String? ?? '';
-    final tagB64 = msg['tag'] as String? ?? '';
+        final seq = msg['seq'] as int?;
+        final nonceB64 = msg['nonce'] as String? ?? '';
+        final ctB64 = msg['ct'] as String? ?? '';
+        final tagB64 = msg['tag'] as String? ?? '';
 
-    if (seq == null || seq <= session.lastRxSeq) {
-      await _sendJson(session.connectionId, {
-        'type': 'error',
-        'code': 'REPLAY_OR_BAD_SEQ',
-        'message': '无效的防重放序号',
-      });
-      return;
-    }
+        if (seq == null || seq <= session.lastRxSeq) {
+          await _sendJson(session.connectionId, {
+            'type': 'error',
+            'code': 'REPLAY_OR_BAD_SEQ',
+            'message': '无效的防重放序号',
+          });
+          return null;
+        }
 
-    final Uint8List plainBytes;
+        final Uint8List plainBytes;
+        try {
+          final aad =
+              Uint8List.fromList(utf8.encode('vp-ipc:1|$clientId|c2s|$seq'));
+          plainBytes = await VaultCrypto.decryptRawAesGcm(
+            nonce: Uint8List.fromList(base64Decode(nonceB64)),
+            ciphertext: Uint8List.fromList(base64Decode(ctB64)),
+            tag: Uint8List.fromList(base64Decode(tagB64)),
+            key: key,
+            aad: aad,
+          );
+        } catch (_) {
+          // T1 Fail-Closed IPC boundary: reject invalid ciphertexts/envelopes explicitly.
+          await _sendJson(session.connectionId, {
+            'type': 'error',
+            'code': 'DECRYPT_FAILED',
+            'message': 'IPC 加密载荷校验失败',
+          });
+          return null;
+        }
+
+        session.lastRxSeq = seq;
+        final Map<String, dynamic> rpc;
+        try {
+          rpc = jsonDecode(utf8.decode(plainBytes)) as Map<String, dynamic>;
+        } catch (_) {
+          // T1 Fail-Closed IPC boundary: return encrypted BAD_RPC error frame.
+          await _sendEncrypted(
+            session,
+            {
+              'id': '',
+              'ok': false,
+              'code': 'BAD_RPC',
+              'error': 'RPC 载荷解析失败',
+            },
+            expectedEpoch: expectedEpoch,
+          );
+          return null;
+        } finally {
+          VaultCrypto.zeroize(plainBytes);
+        }
+
+        try {
+          return (
+            reqId: rpc['id']?.toString() ?? '',
+            cmd: rpc['cmd'] as String? ?? '',
+            params: rpc['params'] as Map<String, dynamic>? ?? const {},
+            expectedEpoch: expectedEpoch,
+          );
+        } on TypeError {
+          await _sendEncrypted(
+            session,
+            {
+              'id': '',
+              'ok': false,
+              'code': 'BAD_RPC',
+              'error': 'RPC 参数类型无效',
+            },
+            expectedEpoch: expectedEpoch,
+          );
+          return null;
+        }
+      },
+    );
+
+    if (decoded == null) return;
+
     try {
-      final aad = Uint8List.fromList(utf8.encode('vp-ipc:1|$clientId|c2s|$seq'));
-      plainBytes = await VaultCrypto.decryptRawAesGcm(
-        nonce: Uint8List.fromList(base64Decode(nonceB64)),
-        ciphertext: Uint8List.fromList(base64Decode(ctB64)),
-        tag: Uint8List.fromList(base64Decode(tagB64)),
-        key: key,
-        aad: aad,
+      final reply = await _dispatchRpcCommand(
+        decoded.reqId,
+        decoded.cmd,
+        decoded.params,
       );
-    } catch (_) {
-      // T1 Fail-Closed IPC boundary: reject invalid ciphertexts/envelopes explicitly.
-      await _sendJson(session.connectionId, {
-        'type': 'error',
-        'code': 'DECRYPT_FAILED',
-        'message': 'IPC 加密载荷校验失败',
-      });
-      return;
-    }
-
-    session.lastRxSeq = seq;
-    final Map<String, dynamic> rpc;
-    try {
-      rpc = jsonDecode(utf8.decode(plainBytes)) as Map<String, dynamic>;
-    } catch (_) {
-      // T1 Fail-Closed IPC boundary: return encrypted BAD_RPC error frame.
-      await _sendEncrypted(session, {
-        'id': '',
-        'ok': false,
-        'code': 'BAD_RPC',
-        'error': 'RPC 载荷解析失败',
-      });
-      return;
-    } finally {
-      VaultCrypto.zeroize(plainBytes);
-    }
-
-    final String reqId;
-    final String cmd;
-    final Map<String, dynamic> params;
-    try {
-      reqId = rpc['id']?.toString() ?? '';
-      cmd = rpc['cmd'] as String? ?? '';
-      params = rpc['params'] as Map<String, dynamic>? ?? const {};
+      await _sendEncrypted(
+        session,
+        reply,
+        expectedEpoch: decoded.expectedEpoch,
+      );
     } on TypeError {
-      await _sendEncrypted(session, {
-        'id': '',
-        'ok': false,
-        'code': 'BAD_RPC',
-        'error': 'RPC 参数类型无效',
-      });
-      return;
-    }
-
-    try {
-      final reply = await _dispatchRpcCommand(reqId, cmd, params);
-      await _sendEncrypted(session, reply);
-    } on TypeError {
-      await _sendEncrypted(session, {
-        'id': reqId,
-        'ok': false,
-        'code': 'BAD_RPC',
-        'error': 'RPC 参数类型无效',
-      });
+      await _sendEncrypted(
+        session,
+        {
+          'id': decoded.reqId,
+          'ok': false,
+          'code': 'BAD_RPC',
+          'error': 'RPC 参数类型无效',
+        },
+        expectedEpoch: decoded.expectedEpoch,
+      );
     }
   }
 
@@ -694,14 +838,222 @@ class BrowserIpcServer {
     switch (cmd) {
       case 'status':
         final unlocked = isVaultUnlocked();
+        final phase = getVaultPhase?.call() ?? (unlocked ? 'unlocked' : 'locked');
+        final vaults = getVaults?.call() ?? const <BrowserIpcVaultInfo>[];
+        final selectedVaultId = getSelectedVaultId?.call();
+        final nowUtc = _now().toUtc();
+        final serializedVaults = vaults
+            .map(
+              (v) => v.toJson(
+                unlockCooldownSeconds: _remainingCooldownSeconds(v.id, nowUtc),
+              ),
+            )
+            .toList();
+        final cooldownSeconds =
+            _remainingCooldownSeconds(_cooldownKey(selectedVaultId), nowUtc);
+        final canUnlock = onUnlockRequested != null &&
+            !unlocked &&
+            phase == 'locked' &&
+            vaults.isNotEmpty;
         return {
           'id': reqId,
           'ok': true,
           'data': {
             'unlocked': unlocked,
             'itemCount': unlocked ? getActiveItems().length : 0,
+            'phase': phase,
+            'vaults': serializedVaults,
+            if (selectedVaultId != null && selectedVaultId.isNotEmpty)
+              'selectedVaultId': selectedVaultId,
+            'canUnlock': canUnlock,
+            if (cooldownSeconds > 0) 'unlockCooldownSeconds': cooldownSeconds,
           },
         };
+
+      case 'unlock_vault':
+        final unlockHandler = onUnlockRequested;
+        if (unlockHandler == null) {
+          return {
+            'id': reqId,
+            'ok': false,
+            'code': 'UNSUPPORTED',
+            'error': '当前桌面端不支持从浏览器扩展直接解锁',
+          };
+        }
+        final rawVaultId = params['vaultId'];
+        if (rawVaultId != null && rawVaultId is! String) {
+          return {
+            'id': reqId,
+            'ok': false,
+            'code': 'BAD_RPC',
+            'error': 'RPC 参数类型无效',
+          };
+        }
+        final rawPassword = params['password'];
+        if (rawPassword is! String) {
+          return {
+            'id': reqId,
+            'ok': false,
+            'code': 'BAD_RPC',
+            'error': 'RPC 参数类型无效',
+          };
+        }
+        if (rawPassword.length > maxUnlockPasswordLength) {
+          return {
+            'id': reqId,
+            'ok': false,
+            'code': 'PASSWORD_TOO_LONG',
+            'error': '密码长度超出安全上限（最多 $maxUnlockPasswordLength 个字符）',
+          };
+        }
+        final rawMode = params['mode'];
+        if (rawMode != null && rawMode is! String) {
+          return {
+            'id': reqId,
+            'ok': false,
+            'code': 'BAD_RPC',
+            'error': 'RPC 参数类型无效',
+          };
+        }
+        final mode = (rawMode ?? 'password').trim().toLowerCase();
+        if (mode != 'password' && mode != 'pin') {
+          return {
+            'id': reqId,
+            'ok': false,
+            'code': 'INVALID_MODE',
+            'error': '不支持的解锁方式: $mode',
+          };
+        }
+        final trimmedVaultId = rawVaultId?.trim();
+        final targetVaultId =
+            (trimmedVaultId != null && trimmedVaultId.isNotEmpty)
+                ? trimmedVaultId
+                : null;
+        final cooldownKey = _cooldownKey(targetVaultId);
+        final currentVaults =
+            getVaults?.call() ?? const <BrowserIpcVaultInfo>[];
+        final alreadyUnlocked = isVaultUnlocked() &&
+            (targetVaultId == null ||
+                currentVaults.any((v) => v.id == targetVaultId && v.unlocked));
+        if (alreadyUnlocked) {
+          if (targetVaultId != null) {
+            _clearCooldownForKey(targetVaultId);
+          } else {
+            for (final v in currentVaults) {
+              if (v.unlocked) {
+                _clearCooldownForKey(v.id);
+              }
+            }
+          }
+          return {
+            'id': reqId,
+            'ok': true,
+            'data': {
+              'unlocked': true,
+              'alreadyUnlocked': true,
+              'itemCount': getActiveItems().length,
+            },
+          };
+        }
+        if (rawPassword.isEmpty) {
+          return {
+            'id': reqId,
+            'ok': false,
+            'code': 'EMPTY_PASSWORD',
+            'error': mode == 'pin' ? '请输入 PIN 码' : '请输入主密码',
+          };
+        }
+        final nowUtc = _now().toUtc();
+        if (mode == 'password') {
+          final remainingSec = _remainingCooldownSeconds(cooldownKey, nowUtc);
+          if (remainingSec > 0) {
+            return {
+              'id': reqId,
+              'ok': false,
+              'code': 'UNLOCK_RATE_LIMITED',
+              'error': '密码错误次数过多，请 $remainingSec 秒后再试',
+              'data': {'retryAfterSeconds': remainingSec},
+            };
+          }
+        }
+        if (_unlockInFlight) {
+          return {
+            'id': reqId,
+            'ok': false,
+            'code': 'UNLOCK_BUSY',
+            'error': '正在解锁保险库，请稍候',
+          };
+        }
+        _unlockInFlight = true;
+        try {
+          final result = await unlockHandler(
+            vaultId: targetVaultId,
+            password: rawPassword,
+            mode: mode,
+          );
+          if (result.ok) {
+            if (mode == 'password') {
+              _clearCooldownForKey(cooldownKey);
+              if (result.vaultId != null && result.vaultId!.isNotEmpty) {
+                _clearCooldownForKey(result.vaultId!);
+              }
+            }
+            return {
+              'id': reqId,
+              'ok': true,
+              'data': {
+                'unlocked': true,
+                'alreadyUnlocked': result.alreadyUnlocked,
+                if (result.vaultId != null) 'vaultId': result.vaultId,
+                'itemCount': isVaultUnlocked() ? getActiveItems().length : 0,
+              },
+            };
+          }
+          final failureCode = (result.code != null && result.code!.isNotEmpty)
+              ? result.code!
+              : 'UNLOCK_FAILED';
+          if (mode == 'password' && failureCode == 'INVALID_PASSWORD') {
+            final effectiveKey =
+                (result.vaultId != null && result.vaultId!.isNotEmpty)
+                    ? result.vaultId!
+                    : cooldownKey;
+            final nextAttempts =
+                (_failedPasswordAttemptsByVault[effectiveKey] ?? 0) + 1;
+            _failedPasswordAttemptsByVault[effectiveKey] = nextAttempts;
+            if (nextAttempts >= maxConsecutiveUnlockFailures) {
+              _passwordCooldownUntilByVault[effectiveKey] =
+                  _now().toUtc().add(unlockCooldownDuration);
+              return {
+                'id': reqId,
+                'ok': false,
+                'code': 'UNLOCK_RATE_LIMITED',
+                'error':
+                    '密码错误次数过多，请 ${unlockCooldownDuration.inSeconds} 秒后再试',
+                'data': {
+                  'retryAfterSeconds': unlockCooldownDuration.inSeconds,
+                  if (result.canUsePin != null) 'canUsePin': result.canUsePin,
+                },
+              };
+            }
+          }
+          return {
+            'id': reqId,
+            'ok': false,
+            'code': failureCode,
+            'error': result.error ?? '解锁失败，请检查主密码是否正确',
+            if (result.canUsePin != null)
+              'data': {'canUsePin': result.canUsePin},
+          };
+        } catch (_) {
+          return {
+            'id': reqId,
+            'ok': false,
+            'code': 'UNLOCK_FAILED',
+            'error': '解锁保险库时发生内部错误',
+          };
+        } finally {
+          _unlockInFlight = false;
+        }
 
       case 'query_credentials':
         if (!isVaultUnlocked()) {
@@ -864,28 +1216,46 @@ class BrowserIpcServer {
 
   Future<void> _sendEncrypted(
     _IpcSessionState session,
-    Map<String, dynamic> payload,
-  ) async {
-    final key = session.sessionKey;
-    final clientId = session.clientId;
-    if (key == null || clientId == null) return;
+    Map<String, dynamic> payload, {
+    int? expectedEpoch,
+  }) {
+    final completer = Completer<void>();
+    final prev = session.txQueue;
+    session.txQueue = prev.then((_) async {
+      final key = session.sessionKey;
+      final clientId = session.clientId;
+      if (key == null ||
+          clientId == null ||
+          (expectedEpoch != null && session.sessionEpoch != expectedEpoch)) {
+        completer.complete();
+        return;
+      }
 
-    session.txSeq++;
-    final seq = session.txSeq;
-    final aad = Uint8List.fromList(utf8.encode('vp-ipc:1|$clientId|s2c|$seq'));
-    final plain = Uint8List.fromList(utf8.encode(jsonEncode(payload)));
-    try {
-      final enc = await VaultCrypto.encryptRawAesGcm(plain, key, aad: aad);
-      await _sendJson(session.connectionId, {
-        'type': 'enc',
-        'seq': seq,
-        'nonce': base64Encode(enc.nonce),
-        'ct': base64Encode(enc.ciphertext),
-        'tag': base64Encode(enc.tag),
-      });
-    } finally {
-      VaultCrypto.zeroize(plain);
-    }
+      session.txSeq++;
+      final seq = session.txSeq;
+      final aad = Uint8List.fromList(utf8.encode('vp-ipc:1|$clientId|s2c|$seq'));
+      final plain = Uint8List.fromList(utf8.encode(jsonEncode(payload)));
+      try {
+        final enc = await VaultCrypto.encryptRawAesGcm(plain, key, aad: aad);
+        if (expectedEpoch != null && session.sessionEpoch != expectedEpoch) {
+          completer.complete();
+          return;
+        }
+        await _sendJson(session.connectionId, {
+          'type': 'enc',
+          'seq': seq,
+          'nonce': base64Encode(enc.nonce),
+          'ct': base64Encode(enc.ciphertext),
+          'tag': base64Encode(enc.tag),
+        });
+        completer.complete();
+      } catch (e, st) {
+        completer.completeError(e, st);
+      } finally {
+        VaultCrypto.zeroize(plain);
+      }
+    });
+    return completer.future;
   }
 
   Future<void> _sendJson(int connectionId, Map<String, dynamic> map) {

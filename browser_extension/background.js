@@ -474,6 +474,9 @@
           } else {
             const err = new Error(reply.error || '桌面端请求失败');
             err.code = reply.code || 'RPC_ERROR';
+            if (reply.data && typeof reply.data === 'object') {
+              err.data = reply.data;
+            }
             waiter.reject(err);
           }
         }
@@ -570,7 +573,7 @@
     return waitPromise;
   }
 
-  async function sendRpc(cmd, params = {}) {
+  async function sendRpc(cmd, params = {}, { timeoutMs = 15000 } = {}) {
     await ensureConnected();
     if (status !== 'connected' || !sessionKey || !port) {
       throw new Error(
@@ -590,7 +593,7 @@
       const timer = setTimeout(() => {
         pendingRpc.delete(id);
         reject(new Error('桌面端响应超时'));
-      }, 15000);
+      }, timeoutMs);
 
       pendingRpc.set(id, { resolve, reject, timer });
 
@@ -600,13 +603,20 @@
             throw new Error('会话已断开');
           }
           const nextSeq = txSeq + 1;
-          const envelope = await Crypto.encryptAesGcm({
-            sessionKey,
-            clientId: cfg.clientId,
-            direction: 'c2s',
-            seq: nextSeq,
-            payload: { id, cmd, params },
-          });
+          let envelope;
+          try {
+            envelope = await Crypto.encryptAesGcm({
+              sessionKey,
+              clientId: cfg.clientId,
+              direction: 'c2s',
+              seq: nextSeq,
+              payload: { id, cmd, params },
+            });
+          } finally {
+            if (params && typeof params.password === 'string') {
+              params.password = '';
+            }
+          }
           txSeq = nextSeq;
           port.postMessage(envelope);
         })
@@ -691,6 +701,51 @@
         await savePairingSecret(null);
         resetConnectionState('disconnected', null);
         return { ok: true, ...getPublicStatus() };
+      }
+
+      case 'UNLOCK_VAULT': {
+        const mode = message.mode === 'pin' ? 'pin' : 'password';
+        const password =
+          typeof message.password === 'string' ? message.password : '';
+        const params = { password, mode };
+        if (typeof message.vaultId === 'string' && message.vaultId.trim()) {
+          params.vaultId = message.vaultId.trim();
+        }
+        let targetUrl =
+          typeof message.url === 'string' && /^https?:\/\//i.test(message.url)
+            ? message.url
+            : '';
+        const data = await sendRpc('unlock_vault', params, {
+          timeoutMs: 30000,
+        });
+        const rpcStatus = await sendRpc('status', {});
+        let credentials = null;
+        if (rpcStatus && rpcStatus.unlocked) {
+          if (!targetUrl) {
+            try {
+              const tab = await getActiveTab();
+              targetUrl = tab && typeof tab.url === 'string' ? tab.url : '';
+            } catch (_) {
+              targetUrl = '';
+            }
+          }
+          if (targetUrl) {
+            try {
+              credentials = await sendRpc('query_credentials', {
+                url: targetUrl,
+              });
+            } catch (_) {
+              credentials = null;
+            }
+          }
+        }
+        return {
+          ok: true,
+          ...getPublicStatus(),
+          vault: rpcStatus,
+          data,
+          ...(credentials ? { credentials, url: targetUrl } : {}),
+        };
       }
 
       case 'QUERY_CREDENTIALS': {
@@ -1001,6 +1056,7 @@
       ok: false,
       code: err.code || 'ERROR',
       error: err.message || String(err),
+      ...(err.data && typeof err.data === 'object' ? { data: err.data } : {}),
       ...getPublicStatus(),
     }));
     if (isFirefox) {

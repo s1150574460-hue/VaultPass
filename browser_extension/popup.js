@@ -10,6 +10,17 @@
   const pairSectionEl = document.getElementById('pairSection');
   const pairCodeInputEl = document.getElementById('pairCodeInput');
   const pairSubmitBtnEl = document.getElementById('pairSubmitBtn');
+  const unlockSectionEl = document.getElementById('unlockSection');
+  const unlockModeToggleBtnEl = document.getElementById('unlockModeToggleBtn');
+  const unlockDescEl = document.getElementById('unlockDesc');
+  const unlockVaultRowEl = document.getElementById('unlockVaultRow');
+  const unlockVaultSelectEl = document.getElementById('unlockVaultSelect');
+  const unlockFormEl = document.getElementById('unlockForm');
+  const unlockPasswordInputEl = document.getElementById('unlockPasswordInput');
+  const unlockTogglePwdBtnEl = document.getElementById('unlockTogglePwdBtn');
+  const unlockEyeOpenIconEl = document.getElementById('unlockEyeOpenIcon');
+  const unlockEyeClosedIconEl = document.getElementById('unlockEyeClosedIcon');
+  const unlockSubmitBtnEl = document.getElementById('unlockSubmitBtn');
   const credentialsSectionEl = document.getElementById('credentialsSection');
   const credentialsListEl = document.getElementById('credentialsList');
   const generatorSectionEl = document.getElementById('generatorSection');
@@ -25,6 +36,193 @@
   let isAutoRefreshingTotp = false;
   let lastAutoRefreshAt = 0;
   let renderGeneration = 0;
+  let refreshRequestId = 0;
+  let activeTabUrl = '';
+  let activeTabPromise = null;
+  let unlockVaults = [];
+  let unlockMode = 'password';
+  let isUnlocking = false;
+  let unlockPasswordVisible = false;
+  let cooldownTimerId = null;
+  let cooldownUntilMs = 0;
+  let topLevelUnlockCooldownUntilMs = 0;
+
+  function clearCooldownTimer() {
+    if (cooldownTimerId !== null) {
+      clearInterval(cooldownTimerId);
+      cooldownTimerId = null;
+    }
+    cooldownUntilMs = 0;
+    if (!isUnlocking) {
+      unlockSubmitBtnEl.disabled = false;
+      unlockSubmitBtnEl.textContent = '解锁';
+    }
+  }
+
+  function updateCooldownTick() {
+    const remMs = cooldownUntilMs - Date.now();
+    if (remMs <= 0) {
+      clearCooldownTimer();
+      const selected = getSelectedUnlockVault();
+      if (selected) selected.cooldownUntilMs = 0;
+      showBanner(null, '');
+      return;
+    }
+    const sec = Math.ceil(remMs / 1000);
+    unlockSubmitBtnEl.disabled = true;
+    unlockSubmitBtnEl.textContent = `剩余 ${sec}s`;
+    showBanner('warn', `密码错误次数过多，请 ${sec} 秒后再试`);
+  }
+
+  function startUnlockCooldown(seconds) {
+    const sec = Math.ceil(Number(seconds) || 0);
+    if (sec <= 0) {
+      clearCooldownTimer();
+      return;
+    }
+    clearCooldownTimer();
+    cooldownUntilMs = Date.now() + sec * 1000;
+    updateCooldownTick();
+    cooldownTimerId = setInterval(updateCooldownTick, 1000);
+  }
+
+  function syncActiveVaultCooldownUi() {
+    if (unlockMode === 'pin') {
+      if (cooldownTimerId !== null) {
+        clearCooldownTimer();
+      }
+      return;
+    }
+    const selected = getSelectedUnlockVault();
+    const until = selected
+      ? selected.cooldownUntilMs > Date.now()
+        ? selected.cooldownUntilMs
+        : 0
+      : topLevelUnlockCooldownUntilMs > Date.now()
+        ? topLevelUnlockCooldownUntilMs
+        : 0;
+    if (until > Date.now()) {
+      startUnlockCooldown(Math.ceil((until - Date.now()) / 1000));
+    } else if (cooldownTimerId !== null) {
+      clearCooldownTimer();
+    }
+  }
+
+  function setUnlockPasswordVisible(visible) {
+    unlockPasswordVisible = !!visible;
+    unlockPasswordInputEl.type = unlockPasswordVisible ? 'text' : 'password';
+    unlockEyeOpenIconEl.classList.toggle('hidden', unlockPasswordVisible);
+    unlockEyeClosedIconEl.classList.toggle('hidden', !unlockPasswordVisible);
+    const label = unlockPasswordVisible ? '隐藏密码' : '显示密码';
+    unlockTogglePwdBtnEl.title = label;
+    unlockTogglePwdBtnEl.setAttribute('aria-label', label);
+    unlockTogglePwdBtnEl.setAttribute(
+      'aria-pressed',
+      unlockPasswordVisible ? 'true' : 'false'
+    );
+  }
+
+  function clearUnlockInput() {
+    unlockPasswordInputEl.value = '';
+    setUnlockPasswordVisible(false);
+  }
+
+  function getSelectedUnlockVault() {
+    const selectedId = unlockVaultSelectEl.value;
+    if (selectedId) {
+      const found = unlockVaults.find((v) => v.id === selectedId);
+      if (found) return found;
+    }
+    return unlockVaults.length > 0 ? unlockVaults[0] : null;
+  }
+
+  function updateUnlockFormUi() {
+    const vault = getSelectedUnlockVault();
+    const canPin = !!(vault && vault.canUsePin);
+    if (!canPin && unlockMode === 'pin') {
+      unlockMode = 'password';
+    }
+    unlockModeToggleBtnEl.classList.toggle('hidden', !canPin);
+    if (unlockMode === 'pin') {
+      unlockModeToggleBtnEl.textContent = '改用主密码';
+      unlockDescEl.textContent =
+        'VaultPass 桌面端当前已锁定，输入快捷 PIN 即可直接解锁：';
+      unlockPasswordInputEl.placeholder = '请输入快捷 PIN';
+      unlockPasswordInputEl.inputMode = 'numeric';
+    } else {
+      unlockModeToggleBtnEl.textContent = '改用快捷 PIN';
+      unlockDescEl.textContent =
+        'VaultPass 桌面端当前已锁定，输入主密码即可直接解锁：';
+      unlockPasswordInputEl.placeholder = '请输入主密码';
+      unlockPasswordInputEl.inputMode = 'text';
+    }
+  }
+
+  function renderUnlockSection(vaultStatus) {
+    const now = Date.now();
+    unlockVaults = Array.isArray(vaultStatus && vaultStatus.vaults)
+      ? vaultStatus.vaults.map((v) => ({
+          id: v.id || '',
+          name: v.name || '未命名保险库',
+          unlocked: !!v.unlocked,
+          canUsePin: !!v.canUsePin,
+          cooldownUntilMs:
+            typeof v.unlockCooldownSeconds === 'number' &&
+            v.unlockCooldownSeconds > 0
+              ? now + v.unlockCooldownSeconds * 1000
+              : 0,
+        }))
+      : [];
+    topLevelUnlockCooldownUntilMs =
+      vaultStatus &&
+      typeof vaultStatus.unlockCooldownSeconds === 'number' &&
+      vaultStatus.unlockCooldownSeconds > 0
+        ? now + vaultStatus.unlockCooldownSeconds * 1000
+        : 0;
+    unlockVaultSelectEl.innerHTML = '';
+    for (const v of unlockVaults) {
+      const opt = document.createElement('option');
+      opt.value = v.id;
+      opt.textContent = v.name;
+      unlockVaultSelectEl.appendChild(opt);
+    }
+    const preferredId =
+      vaultStatus && typeof vaultStatus.selectedVaultId === 'string'
+        ? vaultStatus.selectedVaultId
+        : '';
+    if (preferredId && unlockVaults.some((v) => v.id === preferredId)) {
+      unlockVaultSelectEl.value = preferredId;
+    } else if (unlockVaults.length > 0) {
+      unlockVaultSelectEl.value = unlockVaults[0].id;
+    }
+    unlockVaultRowEl.classList.toggle('hidden', unlockVaults.length <= 1);
+    unlockMode = 'password';
+    updateUnlockFormUi();
+    unlockSectionEl.classList.remove('hidden');
+    syncActiveVaultCooldownUi();
+    unlockPasswordInputEl.focus();
+  }
+
+  function setUnlockBusy(busy) {
+    isUnlocking = !!busy;
+    unlockPasswordInputEl.disabled = isUnlocking;
+    unlockVaultSelectEl.disabled = isUnlocking;
+    unlockModeToggleBtnEl.disabled = isUnlocking;
+    unlockTogglePwdBtnEl.disabled = isUnlocking;
+    refreshBtnEl.disabled = isUnlocking;
+    generateBtnEl.disabled = isUnlocking;
+    reconnectBtnEl.disabled = isUnlocking;
+    unpairBtnEl.disabled = isUnlocking;
+    if (isUnlocking) {
+      unlockSubmitBtnEl.disabled = true;
+      unlockSubmitBtnEl.textContent = '解锁中…';
+    } else if (cooldownUntilMs > Date.now()) {
+      updateCooldownTick();
+    } else {
+      unlockSubmitBtnEl.disabled = false;
+      unlockSubmitBtnEl.textContent = '解锁';
+    }
+  }
 
   function formatTotpCode(code) {
     const clean = String(code || '').trim();
@@ -84,14 +282,21 @@
     lastAutoRefreshAt = Date.now();
     const expectedGen = renderGeneration;
     try {
-      const queryRes = await sendMessage({ type: 'QUERY_CREDENTIALS' });
+      const url = await getCachedActiveTabUrl();
+      const queryRes = await sendMessage(
+        url ? { type: 'QUERY_CREDENTIALS', url } : { type: 'QUERY_CREDENTIALS' }
+      );
       if (expectedGen !== renderGeneration) return;
       if (!queryRes || !queryRes.ok || !queryRes.data) {
         clearTotpTimer();
         return;
       }
       if (!queryRes.data.unlocked) {
-        setBadge('warn', '桌面端已锁定');
+        clearTotpTimer();
+        await refreshAll({
+          banner: { kind: 'warn', text: '保险库已锁定，请输入密码解锁' },
+        });
+        return;
       }
       renderCredentials(queryRes.data, Date.now());
     } catch (_) {
@@ -278,6 +483,12 @@
               itemId: item.id,
             });
             if (!res.ok || !res.data || !res.data.totp) {
+              if (res.code === 'VAULT_LOCKED') {
+                await refreshAll({
+                  banner: { kind: 'warn', text: '保险库已锁定，请输入密码解锁' },
+                });
+                return;
+              }
               showBanner('err', res.error || '当前条目的一次性代码不可用');
               return;
             }
@@ -332,6 +543,12 @@
             itemId: item.id,
           });
           if (!res.ok) {
+            if (res.code === 'VAULT_LOCKED') {
+              await refreshAll({
+                banner: { kind: 'warn', text: '保险库已锁定，请输入密码解锁' },
+              });
+              return;
+            }
             showBanner('err', res.error || '填充失败');
             return;
           }
@@ -372,6 +589,12 @@
             itemId: item.id,
           });
           if (!res.ok || !res.data) {
+            if (res.code === 'VAULT_LOCKED') {
+              await refreshAll({
+                banner: { kind: 'warn', text: '保险库已锁定，请输入密码解锁' },
+              });
+              return;
+            }
             showBanner('err', res.error || '读取密码失败');
             return;
           }
@@ -395,6 +618,12 @@
             itemId: item.id,
           });
           if (!res.ok || !res.data || !res.data.totp) {
+            if (res.code === 'VAULT_LOCKED') {
+              await refreshAll({
+                banner: { kind: 'warn', text: '保险库已锁定，请输入密码解锁' },
+              });
+              return;
+            }
             showBanner('err', res.error || '当前条目的 2FA 不可用');
             return;
           }
@@ -439,29 +668,59 @@
     }
   }
 
+  async function getCachedActiveTabUrl() {
+    if (activeTabPromise) {
+      try {
+        await activeTabPromise;
+      } catch (_) {}
+    }
+    return activeTabUrl;
+  }
+
   async function loadActiveSiteHost() {
     let tabs = [];
     try {
       tabs = await tabsQuery({ active: true, currentWindow: true });
     } catch (_) {
+      activeTabUrl = '';
       siteHostEl.textContent = '无法获取当前页面';
-      return;
+      return '';
     }
-    const url = tabs[0] && tabs[0].url;
+    const url = (tabs[0] && tabs[0].url) || '';
+    activeTabUrl = url;
     try {
       siteHostEl.textContent = url ? new URL(url).host || url : '未知页面';
     } catch (_) {
       siteHostEl.textContent = url || '未知页面';
     }
+    return url;
   }
 
-  async function refreshAll() {
-    showBanner(null, '');
+  async function refreshAll(options = {}) {
+    const reqId = ++refreshRequestId;
+    const presetBanner = options && options.banner ? options.banner : null;
+    const preloadedState =
+      options && options.preloadedState ? options.preloadedState : null;
+    const preloadedCredentials =
+      options && options.preloadedCredentials
+        ? options.preloadedCredentials
+        : null;
+    const allowLockFallback =
+      !options || options.allowLockFallback !== false;
+
+    if (presetBanner) {
+      showBanner(presetBanner.kind, presetBanner.text);
+    } else {
+      showBanner(null, '');
+    }
     clearTotpTimer();
-    const state = await sendMessage({ type: 'GET_STATUS' });
+    clearCooldownTimer();
+    const state = preloadedState || (await sendMessage({ type: 'GET_STATUS' }));
+    if (reqId !== refreshRequestId) return;
 
     unpairBtnEl.classList.toggle('hidden', !state.paired);
     pairSectionEl.classList.add('hidden');
+    unlockSectionEl.classList.add('hidden');
     credentialsSectionEl.classList.add('hidden');
     generatorSectionEl.classList.add('hidden');
 
@@ -478,12 +737,54 @@
         showBanner('err', state.error || '查询桌面端状态失败');
         return;
       }
-      const unlocked = state.vault && state.vault.unlocked;
+      const vaultStatus = state.vault || {};
+      const unlocked = !!vaultStatus.unlocked;
       setBadge(unlocked ? 'ok' : 'warn', unlocked ? '已连接' : '桌面端已锁定');
-      credentialsSectionEl.classList.remove('hidden');
       generatorSectionEl.classList.remove('hidden');
-      const queryRes = await sendMessage({ type: 'QUERY_CREDENTIALS' });
+      if (!unlocked) {
+        if (vaultStatus.canUnlock) {
+          renderUnlockSection(vaultStatus);
+          return;
+        }
+        renderGeneration++;
+        credentialsListEl.innerHTML = '';
+        const hint = document.createElement('div');
+        hint.className = 'empty-hint';
+        if (vaultStatus.phase === 'onboarding') {
+          hint.textContent =
+            'VaultPass 桌面端尚未创建保险库，请先在桌面端完成初始化。';
+        } else if (vaultStatus.phase === 'loading') {
+          hint.textContent = 'VaultPass 桌面端正在初始化，请稍候点击刷新。';
+        } else {
+          hint.textContent =
+            'VaultPass 桌面端当前已锁定，请先在桌面端解锁保险库。';
+        }
+        credentialsListEl.appendChild(hint);
+        credentialsSectionEl.classList.remove('hidden');
+        return;
+      }
+      credentialsSectionEl.classList.remove('hidden');
+      let queryRes;
+      if (preloadedCredentials) {
+        queryRes = { ok: true, data: preloadedCredentials };
+      } else {
+        const tabUrl = await getCachedActiveTabUrl();
+        if (reqId !== refreshRequestId) return;
+        queryRes = await sendMessage(
+          tabUrl
+            ? { type: 'QUERY_CREDENTIALS', url: tabUrl }
+            : { type: 'QUERY_CREDENTIALS' }
+        );
+        if (reqId !== refreshRequestId) return;
+      }
       if (queryRes.ok) {
+        if (queryRes.data && !queryRes.data.unlocked && allowLockFallback) {
+          await refreshAll({
+            banner: { kind: 'warn', text: '保险库已锁定，请输入密码解锁' },
+            allowLockFallback: false,
+          });
+          return;
+        }
         renderCredentials(queryRes.data, Date.now());
       } else {
         showBanner('err', queryRes.error || '查询凭据失败');
@@ -507,7 +808,7 @@
       return;
     }
     pairCodeInputEl.value = '';
-    await refreshAll();
+    await refreshAll({ preloadedState: res });
   });
 
   pairCodeInputEl.addEventListener('keydown', (e) => {
@@ -516,11 +817,105 @@
     }
   });
 
-  refreshBtnEl.addEventListener('click', refreshAll);
+  unlockTogglePwdBtnEl.addEventListener('click', () => {
+    setUnlockPasswordVisible(!unlockPasswordVisible);
+    unlockPasswordInputEl.focus();
+  });
+
+  unlockModeToggleBtnEl.addEventListener('click', () => {
+    unlockMode = unlockMode === 'pin' ? 'password' : 'pin';
+    clearUnlockInput();
+    showBanner(null, '');
+    updateUnlockFormUi();
+    syncActiveVaultCooldownUi();
+    unlockPasswordInputEl.focus();
+  });
+
+  unlockVaultSelectEl.addEventListener('change', () => {
+    clearUnlockInput();
+    showBanner(null, '');
+    updateUnlockFormUi();
+    syncActiveVaultCooldownUi();
+    unlockPasswordInputEl.focus();
+  });
+
+  unlockFormEl.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (isUnlocking || cooldownUntilMs > Date.now()) return;
+    const password = unlockPasswordInputEl.value;
+    if (!password) {
+      showBanner('err', unlockMode === 'pin' ? '请输入 PIN 码' : '请输入主密码');
+      unlockPasswordInputEl.focus();
+      return;
+    }
+    const vaultId = unlockVaultSelectEl.value || undefined;
+    setUnlockBusy(true);
+    showBanner(null, '');
+    let res;
+    try {
+      const tabUrl = await getCachedActiveTabUrl();
+      res = await sendMessage({
+        type: 'UNLOCK_VAULT',
+        vaultId,
+        password,
+        mode: unlockMode,
+        ...(tabUrl ? { url: tabUrl } : {}),
+      });
+    } finally {
+      setUnlockBusy(false);
+    }
+    if (!res || !res.ok) {
+      const selected = getSelectedUnlockVault();
+      if (
+        res &&
+        (res.code === 'PIN_DISABLED' ||
+          res.code === 'PIN_UNAVAILABLE' ||
+          (res.data && res.data.canUsePin === false))
+      ) {
+        if (selected) {
+          selected.canUsePin = false;
+        }
+        unlockMode = 'password';
+        clearUnlockInput();
+        updateUnlockFormUi();
+      }
+      if (
+        res &&
+        res.code === 'UNLOCK_RATE_LIMITED' &&
+        res.data &&
+        typeof res.data.retryAfterSeconds === 'number' &&
+        res.data.retryAfterSeconds > 0
+      ) {
+        const until = Date.now() + res.data.retryAfterSeconds * 1000;
+        if (selected) {
+          selected.cooldownUntilMs = until;
+        } else {
+          topLevelUnlockCooldownUntilMs = until;
+        }
+        startUnlockCooldown(res.data.retryAfterSeconds);
+        return;
+      }
+      showBanner('err', (res && res.error) || '解锁失败，请检查密码');
+      unlockPasswordInputEl.focus();
+      if (typeof unlockPasswordInputEl.select === 'function') {
+        unlockPasswordInputEl.select();
+      }
+      return;
+    }
+    clearCooldownTimer();
+    clearUnlockInput();
+    await refreshAll({
+      preloadedState: res,
+      preloadedCredentials: res.credentials || null,
+      banner: { kind: 'ok', text: '保险库已解锁' },
+    });
+  });
+
+  refreshBtnEl.addEventListener('click', () => refreshAll());
 
   reconnectBtnEl.addEventListener('click', async () => {
-    await sendMessage({ type: 'RECONNECT' });
-    await refreshAll();
+    const res = await sendMessage({ type: 'RECONNECT' });
+    await refreshAll(res && res.ok ? { preloadedState: res } : undefined);
   });
 
   unpairBtnEl.addEventListener('click', async () => {
@@ -550,9 +945,22 @@
   });
 
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-    window.addEventListener('unload', clearTotpTimer);
-    window.addEventListener('pagehide', clearTotpTimer);
+    const cleanupPopupState = () => {
+      clearTotpTimer();
+      clearCooldownTimer();
+      clearUnlockInput();
+    };
+    window.addEventListener('pagehide', cleanupPopupState);
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') {
+          cleanupPopupState();
+        }
+      });
+    }
   }
 
-  loadActiveSiteHost().then(refreshAll);
+  activeTabPromise = loadActiveSiteHost();
+  void activeTabPromise;
+  void refreshAll();
 })();

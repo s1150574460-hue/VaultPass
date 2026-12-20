@@ -1,13 +1,63 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vaultpass/core/crypto/vault_crypto.dart';
 import 'package:vaultpass/core/ipc/browser_extension_registrar.dart';
 import 'package:vaultpass/core/ipc/browser_ipc_protocol.dart';
 import 'package:vaultpass/core/models/vault_models.dart';
+import 'package:vaultpass/core/storage/vault_repository.dart';
 import 'package:vaultpass/core/totp/totp_service.dart';
+import 'package:vaultpass/state/app_providers.dart';
+
+class _InMemoryBrowserKeyStore extends BiometricKeyStore {
+  List<PairedBrowserClient> paired = const [];
+  final Map<String, PinKeyEnvelope> pinEnvelopes = {};
+
+  @override
+  Future<List<PairedBrowserClient>> listPairedBrowsers() async => paired;
+
+  @override
+  Future<void> savePairedBrowsers(List<PairedBrowserClient> clients) async {
+    paired = clients;
+  }
+
+  @override
+  Future<void> savePinEnvelope(
+    String vaultId,
+    PinKeyEnvelope envelope,
+  ) async {
+    pinEnvelopes[vaultId] = envelope;
+  }
+
+  @override
+  Future<PinKeyEnvelope?> readPinEnvelope(String vaultId) async =>
+      pinEnvelopes[vaultId];
+
+  @override
+  Future<void> deletePinEnvelope(String vaultId) async {
+    pinEnvelopes.remove(vaultId);
+  }
+
+  @override
+  Future<void> deleteDek(String vaultId) async {}
+
+  @override
+  Future<void> deleteWebDavConfig(String vaultId) async {}
+}
+
+class _TestUnlockSettingsNotifier extends SettingsNotifier {
+  @override
+  AppSettingsState build() => AppSettingsState(
+        loaded: true,
+        requireMasterPasswordOnAppStart: false,
+      );
+}
 
 class _TestIpcClient {
   _TestIpcClient({
@@ -922,6 +972,769 @@ void main() {
         ((qUnrelated['data'] as Map<String, dynamic>)['items'] as List),
         isEmpty,
       );
+    });
+
+    test('unlock_vault returns UNSUPPORTED when onUnlockRequested is omitted',
+        () async {
+      final sent = <Map<String, dynamic>>[];
+      var pairedStorage = <PairedBrowserClient>[];
+      PendingBrowserPairing? pending;
+
+      final server = BrowserIpcServer(
+        sendRaw: (_, raw) async =>
+            sent.add(jsonDecode(raw) as Map<String, dynamic>),
+        loadPairedClients: () async => pairedStorage,
+        savePairedClients: (list) async => pairedStorage = list,
+        isVaultUnlocked: () => false,
+        getActiveItems: () => const [],
+        onPendingPairingChanged: (p) => pending = p,
+        onPairedClientsChanged: (_) {},
+        onSaveCredentialRequested: ({
+          required String url,
+          required String title,
+          required String username,
+          required String password,
+        }) {},
+      );
+      await server.init();
+
+      final client = _TestIpcClient(
+        clientId: 'ext-unsupported',
+        clientName: 'Chrome',
+        origin: 'chrome-extension://abcdefghijklmnopabcdefghijklmnop',
+      );
+      await server.handleIncomingMessage(1, jsonEncode(await client.buildHello()));
+      final pairReq = sent.last;
+      await server.handleIncomingMessage(
+        1,
+        jsonEncode(
+          await client.buildPairConfirm(
+            serverPubB64: pairReq['serverPubKey'] as String,
+            serverNonceB64: pairReq['serverNonce'] as String,
+            code: pending!.pairingCode,
+          ),
+        ),
+      );
+
+      await server.handleIncomingMessage(
+        1,
+        jsonEncode(await client.buildEncryptedRpc('s1', 'status')),
+      );
+      final statusReply = await client.decryptServerEnvelope(sent.last);
+      expect(statusReply['ok'], isTrue);
+      expect(statusReply['data']['canUnlock'], isFalse);
+      expect(statusReply['data']['phase'], 'locked');
+      expect(statusReply['data']['vaults'], isEmpty);
+
+      await server.handleIncomingMessage(
+        1,
+        jsonEncode(
+          await client.buildEncryptedRpc('u1', 'unlock_vault', {
+            'password': 'secret',
+          }),
+        ),
+      );
+      final unlockReply = await client.decryptServerEnvelope(sent.last);
+      expect(unlockReply['ok'], isFalse);
+      expect(unlockReply['code'], 'UNSUPPORTED');
+    });
+
+    test('unlock_vault supports validation, exact password, PIN disablement, busy guard, and rate limiting',
+        () async {
+      final sent = <Map<String, dynamic>>[];
+      var pairedStorage = <PairedBrowserClient>[];
+      PendingBrowserPairing? pending;
+      var unlocked = false;
+      var pinEnabled = true;
+      var now = DateTime.utc(2026, 12, 19, 15, 0, 0);
+      Completer<void>? hangUnlock;
+      final receivedCalls = <({String? vaultId, String password, String mode})>[];
+
+      final secretItem = VaultItem(
+        id: 'gh-unlock',
+        vaultId: 'v1',
+        category: ItemCategory.login,
+        title: 'GitHub',
+        fields: const [
+          ItemField(
+            id: 'username',
+            label: '用户名',
+            value: 'alice@example.com',
+            type: FieldType.email,
+          ),
+          ItemField(
+            id: 'password',
+            label: '密码',
+            value: 'UnlockWorks#2026',
+            type: FieldType.password,
+            isSensitive: true,
+          ),
+          ItemField(
+            id: 'url',
+            label: '网址',
+            value: 'https://github.com/login',
+            type: FieldType.url,
+          ),
+        ],
+        createdAt: now,
+        updatedAt: now,
+      );
+
+      final server = BrowserIpcServer(
+        sendRaw: (_, raw) async =>
+            sent.add(jsonDecode(raw) as Map<String, dynamic>),
+        loadPairedClients: () async => pairedStorage,
+        savePairedClients: (list) async => pairedStorage = list,
+        isVaultUnlocked: () => unlocked,
+        getActiveItems: () => unlocked ? [secretItem] : const [],
+        getVaults: () => [
+          BrowserIpcVaultInfo(
+            id: 'v1',
+            name: '主保险库',
+            unlocked: unlocked,
+            canUsePin: pinEnabled,
+          ),
+          const BrowserIpcVaultInfo(
+            id: 'v2',
+            name: '工作保险库',
+            unlocked: false,
+            canUsePin: false,
+          ),
+        ],
+        getSelectedVaultId: () => 'v1',
+        getVaultPhase: () => unlocked ? 'unlocked' : 'locked',
+        onUnlockRequested: ({
+          String? vaultId,
+          required String password,
+          required String mode,
+        }) async {
+          receivedCalls.add((vaultId: vaultId, password: password, mode: mode));
+          if (hangUnlock != null) {
+            await hangUnlock.future;
+          }
+          if (mode == 'pin') {
+            if (password == '000000') {
+              pinEnabled = false;
+              return const BrowserIpcUnlockResult(
+                ok: false,
+                code: 'PIN_DISABLED',
+                error: 'PIN 码错误次数过多已停用',
+                vaultId: 'v1',
+                canUsePin: false,
+              );
+            }
+            if (password == '246810' && vaultId == 'v1') {
+              unlocked = true;
+              return const BrowserIpcUnlockResult(ok: true, vaultId: 'v1');
+            }
+            return const BrowserIpcUnlockResult(
+              ok: false,
+              code: 'INVALID_PASSWORD',
+              error: 'PIN 码不正确',
+              vaultId: 'v1',
+              canUsePin: true,
+            );
+          }
+          if (password == '  Master Space#1  ') {
+            unlocked = true;
+            return BrowserIpcUnlockResult(ok: true, vaultId: vaultId ?? 'v1');
+          }
+          return const BrowserIpcUnlockResult(
+            ok: false,
+            code: 'INVALID_PASSWORD',
+            error: '主密码不正确',
+          );
+        },
+        onPendingPairingChanged: (p) => pending = p,
+        onPairedClientsChanged: (_) {},
+        onSaveCredentialRequested: ({
+          required String url,
+          required String title,
+          required String username,
+          required String password,
+        }) {},
+        nowProvider: () => now,
+      );
+      await server.init();
+
+      final client = _TestIpcClient(
+        clientId: 'ext-unlock-client',
+        clientName: 'Chrome',
+        origin: 'chrome-extension://abcdefghijklmnopabcdefghijklmnop',
+      );
+      await server.handleIncomingMessage(1, jsonEncode(await client.buildHello()));
+      final pairReq = sent.last;
+      await server.handleIncomingMessage(
+        1,
+        jsonEncode(
+          await client.buildPairConfirm(
+            serverPubB64: pairReq['serverPubKey'] as String,
+            serverNonceB64: pairReq['serverNonce'] as String,
+            code: pending!.pairingCode,
+          ),
+        ),
+      );
+
+      // 1. Status exposes unlock metadata
+      await server.handleIncomingMessage(
+        1,
+        jsonEncode(await client.buildEncryptedRpc('st1', 'status')),
+      );
+      final st1 = await client.decryptServerEnvelope(sent.last);
+      expect(st1['ok'], isTrue);
+      expect(st1['data']['unlocked'], isFalse);
+      expect(st1['data']['phase'], 'locked');
+      expect(st1['data']['canUnlock'], isTrue);
+      expect(st1['data']['selectedVaultId'], 'v1');
+      expect((st1['data']['vaults'] as List).length, 2);
+
+      // 2. Parameter validation
+      await server.handleIncomingMessage(
+        1,
+        jsonEncode(
+          await client.buildEncryptedRpc('bad1', 'unlock_vault', {
+            'password': 123,
+          }),
+        ),
+      );
+      expect((await client.decryptServerEnvelope(sent.last))['code'], 'BAD_RPC');
+
+      await server.handleIncomingMessage(
+        1,
+        jsonEncode(
+          await client.buildEncryptedRpc('bad2', 'unlock_vault', {
+            'password': 'abc',
+            'mode': 'faceid',
+          }),
+        ),
+      );
+      expect(
+        (await client.decryptServerEnvelope(sent.last))['code'],
+        'INVALID_MODE',
+      );
+
+      await server.handleIncomingMessage(
+        1,
+        jsonEncode(
+          await client.buildEncryptedRpc('bad3', 'unlock_vault', {
+            'password': '',
+          }),
+        ),
+      );
+      expect(
+        (await client.decryptServerEnvelope(sent.last))['code'],
+        'EMPTY_PASSWORD',
+      );
+
+      // 3. PIN forwarding & PIN_DISABLED propagation
+      await server.handleIncomingMessage(
+        1,
+        jsonEncode(
+          await client.buildEncryptedRpc('pin1', 'unlock_vault', {
+            'vaultId': 'v1',
+            'password': '000000',
+            'mode': 'pin',
+          }),
+        ),
+      );
+      final pinDisabledReply = await client.decryptServerEnvelope(sent.last);
+      expect(pinDisabledReply['ok'], isFalse);
+      expect(pinDisabledReply['code'], 'PIN_DISABLED');
+      expect(pinDisabledReply['data']['canUsePin'], isFalse);
+      expect(receivedCalls.last.mode, 'pin');
+      expect(receivedCalls.last.vaultId, 'v1');
+
+      // 4. Busy guard prevents concurrent unlock requests
+      hangUnlock = Completer<void>();
+      final firstUnlockFuture = server.handleIncomingMessage(
+        1,
+        jsonEncode(
+          await client.buildEncryptedRpc('busy1', 'unlock_vault', {
+            'password': 'wrong',
+          }),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      await server.handleIncomingMessage(
+        1,
+        jsonEncode(
+          await client.buildEncryptedRpc('busy2', 'unlock_vault', {
+            'password': 'wrong',
+          }),
+        ),
+      );
+      final busyReply = await client.decryptServerEnvelope(sent.last);
+      expect(busyReply['ok'], isFalse);
+      expect(busyReply['code'], 'UNLOCK_BUSY');
+      hangUnlock.complete();
+      await firstUnlockFuture;
+      hangUnlock = null;
+
+      // 5. 5 consecutive INVALID_PASSWORD failures trigger 30s cooldown
+      for (var i = 0; i < 3; i++) {
+        await server.handleIncomingMessage(
+          1,
+          jsonEncode(
+            await client.buildEncryptedRpc('fail-$i', 'unlock_vault', {
+              'password': 'wrong',
+            }),
+          ),
+        );
+        final r = await client.decryptServerEnvelope(sent.last);
+        expect(r['ok'], isFalse);
+        expect(r['code'], 'INVALID_PASSWORD');
+      }
+      await server.handleIncomingMessage(
+        1,
+        jsonEncode(
+          await client.buildEncryptedRpc('fail-5th', 'unlock_vault', {
+            'password': 'wrong',
+          }),
+        ),
+      );
+      final rateLimitReply = await client.decryptServerEnvelope(sent.last);
+      expect(rateLimitReply['ok'], isFalse);
+      expect(rateLimitReply['code'], 'UNLOCK_RATE_LIMITED');
+      expect(rateLimitReply['data']['retryAfterSeconds'], 30);
+
+      // Status reports active cooldown seconds
+      now = now.add(const Duration(seconds: 10));
+      await server.handleIncomingMessage(
+        1,
+        jsonEncode(await client.buildEncryptedRpc('st2', 'status')),
+      );
+      final stCooldown = await client.decryptServerEnvelope(sent.last);
+      expect(stCooldown['data']['unlockCooldownSeconds'], 20);
+
+      // Even correct password is rejected during cooldown
+      await server.handleIncomingMessage(
+        1,
+        jsonEncode(
+          await client.buildEncryptedRpc('cool-try', 'unlock_vault', {
+            'password': '  Master Space#1  ',
+          }),
+        ),
+      );
+      final blockedReply = await client.decryptServerEnvelope(sent.last);
+      expect(blockedReply['ok'], isFalse);
+      expect(blockedReply['code'], 'UNLOCK_RATE_LIMITED');
+      expect(blockedReply['data']['retryAfterSeconds'], 20);
+
+      // After cooldown expires, exact password (preserving spaces) unlocks
+      now = now.add(const Duration(seconds: 21));
+      await server.handleIncomingMessage(
+        1,
+        jsonEncode(
+          await client.buildEncryptedRpc('ok-unlock', 'unlock_vault', {
+            'vaultId': 'v1',
+            'password': '  Master Space#1  ',
+          }),
+        ),
+      );
+      final okReply = await client.decryptServerEnvelope(sent.last);
+      expect(okReply['ok'], isTrue);
+      expect(okReply['data']['unlocked'], isTrue);
+      expect(okReply['data']['vaultId'], 'v1');
+      expect(okReply['data']['itemCount'], 1);
+
+      // Credentials are immediately queryable and readable
+      await server.handleIncomingMessage(
+        1,
+        jsonEncode(
+          await client.buildEncryptedRpc('q-after', 'query_credentials', {
+            'url': 'https://github.com/login',
+          }),
+        ),
+      );
+      final qAfter = await client.decryptServerEnvelope(sent.last);
+      expect(qAfter['ok'], isTrue);
+      expect(qAfter['data']['unlocked'], isTrue);
+      expect((qAfter['data']['items'] as List).length, 1);
+
+      await server.handleIncomingMessage(
+        1,
+        jsonEncode(
+          await client.buildEncryptedRpc('g-after', 'get_credential', {
+            'itemId': 'gh-unlock',
+            'url': 'https://github.com/login',
+          }),
+        ),
+      );
+      final gAfter = await client.decryptServerEnvelope(sent.last);
+      expect(gAfter['ok'], isTrue);
+      expect(gAfter['data']['password'], 'UnlockWorks#2026');
+
+      // Already unlocked returns ok: true, alreadyUnlocked: true
+      await server.handleIncomingMessage(
+        1,
+        jsonEncode(
+          await client.buildEncryptedRpc('repeat', 'unlock_vault', {
+            'password': '',
+          }),
+        ),
+      );
+      final repeatReply = await client.decryptServerEnvelope(sent.last);
+      expect(repeatReply['ok'], isTrue);
+      expect(repeatReply['data']['alreadyUnlocked'], isTrue);
+    });
+
+    test('VaultSessionNotifier.unlockFromBrowserIpc unlocks a real vault end-to-end',
+        () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      SharedPreferences.setMockInitialValues({});
+      final tmpDir = await Directory.systemTemp.createTemp('vp_ipc_unlock_');
+      final ks = _InMemoryBrowserKeyStore();
+      final repo = VaultRepository(
+        keyStore: ks,
+        rootDirProvider: () async => tmpDir,
+      );
+      try {
+        // 1. Before any vault exists -> NO_VAULT
+        final emptyContainer = ProviderContainer(
+          overrides: [
+            settingsProvider.overrideWith(() => _TestUnlockSettingsNotifier()),
+            vaultSessionProvider.overrideWith(
+              () => VaultSessionNotifier(repository: repo),
+            ),
+          ],
+        );
+        final emptyNotifier =
+            emptyContainer.read(vaultSessionProvider.notifier);
+        for (var i = 0; i < 40; i++) {
+          if (emptyContainer.read(vaultSessionProvider).phase ==
+              VaultScreenPhase.onboarding) {
+            break;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+        final noVaultRes = await emptyNotifier.unlockFromBrowserIpc(
+          password: 'any',
+        );
+        expect(noVaultRes.ok, isFalse);
+        expect(noVaultRes.code, 'NO_VAULT');
+        emptyContainer.dispose();
+
+        // 2. Create a vault and lock it
+        final created = await repo.createVault(
+          name: '测试保险库',
+          masterPassword: '  IpcMaster#2026  ',
+        );
+        VaultCrypto.zeroize(created.dek);
+        repo.closeAllStores();
+
+        final container = ProviderContainer(
+          overrides: [
+            settingsProvider.overrideWith(() => _TestUnlockSettingsNotifier()),
+            vaultSessionProvider.overrideWith(
+              () => VaultSessionNotifier(repository: repo),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        final notifier = container.read(vaultSessionProvider.notifier);
+        for (var i = 0; i < 40; i++) {
+          if (container.read(vaultSessionProvider).phase ==
+                  VaultScreenPhase.locked &&
+              container.read(vaultSessionProvider).vaults.isNotEmpty) {
+            break;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+        expect(
+          container.read(vaultSessionProvider).phase,
+          VaultScreenPhase.locked,
+        );
+
+        // Missing vaultId -> VAULT_NOT_FOUND
+        final missingRes = await notifier.unlockFromBrowserIpc(
+          vaultId: 'does-not-exist',
+          password: '  IpcMaster#2026  ',
+        );
+        expect(missingRes.ok, isFalse);
+        expect(missingRes.code, 'VAULT_NOT_FOUND');
+
+        // Wrong password -> INVALID_PASSWORD
+        final badRes = await notifier.unlockFromBrowserIpc(
+          vaultId: created.summary.id,
+          password: 'IpcMaster#2026', // trimmed -> mismatch!
+        );
+        expect(badRes.ok, isFalse);
+        expect(badRes.code, 'INVALID_PASSWORD');
+        expect(
+          container.read(vaultSessionProvider).phase,
+          VaultScreenPhase.locked,
+        );
+
+        // Correct exact password -> unlocks session
+        final okRes = await notifier.unlockFromBrowserIpc(
+          vaultId: created.summary.id,
+          password: '  IpcMaster#2026  ',
+        );
+        expect(okRes.ok, isTrue);
+        expect(okRes.vaultId, created.summary.id);
+        expect(
+          container.read(vaultSessionProvider).phase,
+          VaultScreenPhase.unlocked,
+        );
+
+        // Repeat call -> alreadyUnlocked: true
+        final repeatRes = await notifier.unlockFromBrowserIpc(
+          vaultId: created.summary.id,
+          password: 'ignored',
+        );
+        expect(repeatRes.ok, isTrue);
+        expect(repeatRes.alreadyUnlocked, isTrue);
+      } finally {
+        repo.closeAllStores();
+        if (await tmpDir.exists()) {
+          await tmpDir.delete(recursive: true);
+        }
+      }
+    });
+
+    test('audit regressions: S1 per-vault cooldown isolation, S2 password length cap, B1 monotonic txSeq under concurrency, B4 PIN/IO exclusion',
+        () async {
+      final sent = <Map<String, dynamic>>[];
+      var pairedStorage = <PairedBrowserClient>[];
+      PendingBrowserPairing? pending;
+      const vaultAUnlocked = true;
+      var vaultBUnlocked = false;
+      var now = DateTime.utc(2026, 12, 20, 4, 0, 0);
+      var unlockCallCount = 0;
+      Completer<void>? slowUnlock;
+
+      final server = BrowserIpcServer(
+        sendRaw: (_, raw) async {
+          sent.add(jsonDecode(raw) as Map<String, dynamic>);
+        },
+        loadPairedClients: () async => pairedStorage,
+        savePairedClients: (list) async => pairedStorage = list,
+        isVaultUnlocked: () => true,
+        getActiveItems: () => const [],
+        getVaults: () => [
+          const BrowserIpcVaultInfo(
+            id: 'vault-a',
+            name: 'A',
+            unlocked: vaultAUnlocked,
+            canUsePin: false,
+          ),
+          BrowserIpcVaultInfo(
+            id: 'vault-b',
+            name: 'B',
+            unlocked: vaultBUnlocked,
+            canUsePin: true,
+          ),
+        ],
+        getSelectedVaultId: () => 'vault-b',
+        getVaultPhase: () => 'unlocked',
+        onUnlockRequested: ({
+          String? vaultId,
+          required String password,
+          required String mode,
+        }) async {
+          unlockCallCount++;
+          if (slowUnlock != null) {
+            await slowUnlock.future;
+          }
+          if (password == 'io-error') {
+            return BrowserIpcUnlockResult(
+              ok: false,
+              code: 'UNLOCK_IO_ERROR',
+              error: '数据库文件不存在',
+              vaultId: vaultId,
+            );
+          }
+          if (mode == 'pin') {
+            return BrowserIpcUnlockResult(
+              ok: false,
+              code: 'INVALID_PASSWORD',
+              error: 'PIN 不正确',
+              vaultId: vaultId,
+              canUsePin: true,
+            );
+          }
+          if (vaultId == 'vault-b' && password == 'correct-b') {
+            vaultBUnlocked = true;
+            return const BrowserIpcUnlockResult(ok: true, vaultId: 'vault-b');
+          }
+          return BrowserIpcUnlockResult(
+            ok: false,
+            code: 'INVALID_PASSWORD',
+            error: '主密码不正确',
+            vaultId: vaultId,
+          );
+        },
+        onPendingPairingChanged: (p) => pending = p,
+        onPairedClientsChanged: (_) {},
+        onSaveCredentialRequested: ({
+          required String url,
+          required String title,
+          required String username,
+          required String password,
+        }) {},
+        nowProvider: () => now,
+      );
+      await server.init();
+
+      final client = _TestIpcClient(
+        clientId: 'ext-audit-reg',
+        clientName: 'Chrome',
+        origin: 'chrome-extension://abcdefghijklmnopabcdefghijklmnop',
+      );
+      await server.handleIncomingMessage(1, jsonEncode(await client.buildHello()));
+      final pairReq = sent.last;
+      await server.handleIncomingMessage(
+        1,
+        jsonEncode(
+          await client.buildPairConfirm(
+            serverPubB64: pairReq['serverPubKey'] as String,
+            serverNonceB64: pairReq['serverNonce'] as String,
+            code: pending!.pairingCode,
+          ),
+        ),
+      );
+      sent.clear();
+
+      // S2: Oversized password rejected before invoking callback
+      await server.handleIncomingMessage(
+        1,
+        jsonEncode(
+          await client.buildEncryptedRpc('too-long', 'unlock_vault', {
+            'vaultId': 'vault-b',
+            'password': 'x' * (BrowserIpcServer.maxUnlockPasswordLength + 1),
+          }),
+        ),
+      );
+      final tooLongReply = await client.decryptServerEnvelope(sent.last);
+      expect(tooLongReply['ok'], isFalse);
+      expect(tooLongReply['code'], 'PASSWORD_TOO_LONG');
+      expect(unlockCallCount, 0);
+
+      // B4: PIN failures and UNLOCK_IO_ERROR do not trigger master-password cooldown
+      for (var i = 0; i < 6; i++) {
+        await server.handleIncomingMessage(
+          1,
+          jsonEncode(
+            await client.buildEncryptedRpc('pin-fail-$i', 'unlock_vault', {
+              'vaultId': 'vault-b',
+              'password': '0000',
+              'mode': 'pin',
+            }),
+          ),
+        );
+        final r = await client.decryptServerEnvelope(sent.last);
+        expect(r['code'], 'INVALID_PASSWORD');
+      }
+      await server.handleIncomingMessage(
+        1,
+        jsonEncode(
+          await client.buildEncryptedRpc('io-fail', 'unlock_vault', {
+            'vaultId': 'vault-b',
+            'password': 'io-error',
+            'mode': 'password',
+          }),
+        ),
+      );
+      expect((await client.decryptServerEnvelope(sent.last))['code'], 'UNLOCK_IO_ERROR');
+
+      // S1: Trigger 5 master-password failures on vault-b -> cooldown
+      for (var i = 0; i < 5; i++) {
+        await server.handleIncomingMessage(
+          1,
+          jsonEncode(
+            await client.buildEncryptedRpc('b-fail-$i', 'unlock_vault', {
+              'vaultId': 'vault-b',
+              'password': 'wrong-$i',
+              'mode': 'password',
+            }),
+          ),
+        );
+        final r = await client.decryptServerEnvelope(sent.last);
+        expect(
+          r['code'],
+          i == 4 ? 'UNLOCK_RATE_LIMITED' : 'INVALID_PASSWORD',
+        );
+      }
+
+      // Calling unlock_vault on already-unlocked vault-a OR vaultId: null must NOT clear vault-b cooldown
+      await server.handleIncomingMessage(
+        1,
+        jsonEncode(
+          await client.buildEncryptedRpc('a-already', 'unlock_vault', {
+            'vaultId': 'vault-a',
+            'password': '',
+          }),
+        ),
+      );
+      expect((await client.decryptServerEnvelope(sent.last))['data']['alreadyUnlocked'], isTrue);
+
+      await server.handleIncomingMessage(
+        1,
+        jsonEncode(
+          await client.buildEncryptedRpc('null-already', 'unlock_vault', {
+            'password': '',
+          }),
+        ),
+      );
+      expect((await client.decryptServerEnvelope(sent.last))['data']['alreadyUnlocked'], isTrue);
+
+      // status still reports vault-b cooldown & retrying vault-b is still rate limited
+      await server.handleIncomingMessage(
+        1,
+        jsonEncode(await client.buildEncryptedRpc('st-cool', 'status')),
+      );
+      final stCool = await client.decryptServerEnvelope(sent.last);
+      final vaultsList = (stCool['data']['vaults'] as List).cast<Map<String, dynamic>>();
+      final vaultBStatus = vaultsList.firstWhere((v) => v['id'] == 'vault-b');
+      expect(vaultBStatus['unlockCooldownSeconds'], 30);
+
+      await server.handleIncomingMessage(
+        1,
+        jsonEncode(
+          await client.buildEncryptedRpc('b-still-blocked', 'unlock_vault', {
+            'vaultId': 'vault-b',
+            'password': 'correct-b',
+            'mode': 'password',
+          }),
+        ),
+      );
+      expect((await client.decryptServerEnvelope(sent.last))['code'], 'UNLOCK_RATE_LIMITED');
+
+      // B1: After cooldown expires, concurrent unlock_vault + generate_password produce strict monotonic s2c seq
+      now = now.add(const Duration(seconds: 31));
+      sent.clear();
+      slowUnlock = Completer<void>();
+      final f1 = server.handleIncomingMessage(
+        1,
+        jsonEncode(
+          await client.buildEncryptedRpc('conc-unlock', 'unlock_vault', {
+            'vaultId': 'vault-b',
+            'password': 'correct-b',
+          }),
+        ),
+      );
+      final f2 = server.handleIncomingMessage(
+        1,
+        jsonEncode(
+          await client.buildEncryptedRpc('conc-gen', 'generate_password', {
+            'length': 16,
+          }),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      slowUnlock.complete();
+      await Future.wait([f1, f2]);
+      slowUnlock = null;
+
+      expect(sent.length, 2);
+      final seqs = sent.map((m) => m['seq'] as int).toList();
+      expect(seqs[1], seqs[0] + 1);
+      final dec0 = await client.decryptServerEnvelope(sent[0]);
+      final dec1 = await client.decryptServerEnvelope(sent[1]);
+      expect(dec0['ok'], isTrue);
+      expect(dec1['ok'], isTrue);
+      expect({dec0['id'], dec1['id']}, {'conc-unlock', 'conc-gen'});
     });
   });
 }
