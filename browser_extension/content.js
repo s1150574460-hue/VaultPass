@@ -20,24 +20,55 @@
   })();
 
   const _excludeMetaRegex =
-    /(captcha|verify|vcode|sms[-_]?code|totp|otp|pin[-_]?code|search|query|keyword|搜索|验证码)/;
+    /(?:\b(?:captcha|verify|vcode|sms[-_]?code|totp|otp|pin[-_]?code|search|query|keyword)\b|搜索|验证码)/;
   const _accountMetaRegex =
-    /(apple|account[-_]?name|identifier|account|username|login|userid|acct|member|sign[-_]?in|账号|帐号|用户名|登录)/;
-  const _emailMetaRegex = /(email|mail|邮箱)/;
-  const _phoneMetaRegex = /(phone|mobile|tel|手机|电话)/;
+    /(?:\b(?:account[-_]?name|identifier|account|username|login|userid|acct|member|sign[-_]?in)\b|账号|帐号|用户名|登录)/;
+  const _emailMetaRegex = /(?:\b(?:email|mail)\b|邮箱)/;
+  const _phoneMetaRegex = /(?:\b(?:phone|mobile|tel|telephone)\b|手机|电话)/;
 
   function isElementVisible(el) {
     if (!el || el.disabled || el.readOnly) return false;
     if ((el.type || '').toLowerCase() === 'hidden') return false;
+    if (typeof el.checkVisibility === 'function') {
+      try {
+        if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) {
+          return false;
+        }
+      } catch (_) {}
+    }
     const rect = el.getBoundingClientRect();
     if (rect.width <= 4 || rect.height <= 4) return false;
-    const style = window.getComputedStyle(el);
-    const opacity = parseFloat(style.opacity);
-    return (
-      style.display !== 'none' &&
-      style.visibility !== 'hidden' &&
-      (Number.isNaN(opacity) || opacity > 0)
-    );
+    // Reject off-screen negative coordinate honeypots while keeping below-the-fold scrollable fields.
+    if (rect.right <= 0 || rect.left < -1000 || rect.top < -1000) {
+      return false;
+    }
+    let cur = el;
+    while (cur && cur.nodeType === 1) {
+      const style = window.getComputedStyle(cur);
+      const opacity = parseFloat(style.opacity);
+      if (
+        style.display === 'none' ||
+        style.visibility === 'hidden' ||
+        (!Number.isNaN(opacity) && opacity <= 0)
+      ) {
+        return false;
+      }
+      if (cur !== el) {
+        const ovX = style.overflowX || style.overflow;
+        const ovY = style.overflowY || style.overflow;
+        if (
+          (ovX === 'hidden' || ovX === 'clip') &&
+          (ovY === 'hidden' || ovY === 'clip')
+        ) {
+          const cRect = cur.getBoundingClientRect();
+          if (cRect.width <= 1 || cRect.height <= 1) {
+            return false;
+          }
+        }
+      }
+      cur = cur.parentElement;
+    }
+    return true;
   }
 
   function collectInputs(root, results = [], visited = new Set()) {
@@ -100,7 +131,9 @@
       input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
     }
     input.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
-    input.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent('keyup', { bubbles: true, composed: true })
+    );
   }
 
   function getFieldMetadata(input) {
@@ -136,20 +169,25 @@
     }
 
     const ac = (input.autocomplete || '').toLowerCase();
+    const acTokens = new Set(ac.trim() ? ac.trim().split(/\s+/) : []);
     const meta = getFieldMetadata(input);
 
     // Exclude search boxes, captchas, and one-time verification code fields
-    if (ac === 'one-time-code' || _excludeMetaRegex.test(meta)) {
+    if (acTokens.has('one-time-code') || _excludeMetaRegex.test(meta)) {
       return null;
     }
 
-    if (ac === 'username' || ac === 'webauthn') {
+    if (acTokens.has('username') || acTokens.has('webauthn')) {
       return { kind: 'generic', score: 100 };
     }
-    if (ac === 'email' || t === 'email') {
+    if (acTokens.has('email') || t === 'email') {
       return { kind: 'email', score: 95 };
     }
-    if (ac === 'tel' || ac === 'tel-national' || t === 'tel') {
+    if (
+      acTokens.has('tel') ||
+      acTokens.has('tel-national') ||
+      t === 'tel'
+    ) {
       return { kind: 'phone', score: 90 };
     }
 
@@ -213,16 +251,49 @@
       };
     }
 
-    const searchScope =
-      (passwordInput && passwordInput.form) ||
-      (passwordInput &&
-        passwordInput.closest('section, main, div[role="main"], form, div')) ||
-      root;
+    function findAccountScope(pwEl) {
+      if (pwEl.form) return pwEl.form;
+      const stopTags = new Set(['SECTION', 'MAIN', 'ARTICLE', 'DIALOG', 'BODY', 'HTML']);
+      let cur = pwEl.parentElement;
+      let fallbackContainer = null;
+      while (cur && cur !== root) {
+        const role = (cur.getAttribute && cur.getAttribute('role')) || '';
+        const isBoundary =
+          cur.tagName === 'FORM' ||
+          role === 'dialog' ||
+          role === 'main' ||
+          stopTags.has(cur.tagName);
+        const candidates = allInputs.filter(
+          (el) => el !== pwEl && isWithinScope(el, cur, root)
+        );
+        if (candidates.some((el) => classifyAccountInput(el) !== null)) {
+          return cur;
+        }
+        if (isBoundary) {
+          fallbackContainer = cur;
+          break;
+        }
+        cur = cur.parentElement;
+      }
+      return fallbackContainer || root;
+    }
+
+    const searchScope = passwordInput ? findAccountScope(passwordInput) : root;
 
     const scopeInputs =
       searchScope === root
         ? allInputs
         : allInputs.filter((el) => isWithinScope(el, searchScope, root));
+
+    function getDeepActiveElement() {
+      let active = document.activeElement;
+      while (active && active.shadowRoot && active.shadowRoot.activeElement) {
+        active = active.shadowRoot.activeElement;
+      }
+      return active;
+    }
+
+    const deepActive = getDeepActiveElement();
 
     function pickBestAccount(candidates) {
       let best = null;
@@ -230,7 +301,11 @@
         if (el === passwordInput) continue;
         const cls = classifyAccountInput(el);
         if (!cls) continue;
-        if (!best || cls.score > best.score) {
+        if (
+          !best ||
+          cls.score > best.score ||
+          (cls.score === best.score && el === deepActive)
+        ) {
           best = { element: el, ...cls };
         }
       }
@@ -245,8 +320,7 @@
     // In 2-step flows (no password field visible yet), avoid blindly filling
     // random low-confidence generic text boxes on unrelated pages.
     if (!passwordInput && accountMatch && accountMatch.score < 50) {
-      const active = document.activeElement;
-      if (active !== accountMatch.element) {
+      if (deepActive !== accountMatch.element) {
         accountMatch = null;
       }
     }
@@ -270,6 +344,16 @@
   }
 
   function fillCredentials(creds) {
+    if (creds && creds.expectedOrigin) {
+      if (window.location.origin !== creds.expectedOrigin) {
+        return {
+          ok: false,
+          filled: 0,
+          originMismatch: true,
+          error: '页面源已变更，已阻止跨源自动填充',
+        };
+      }
+    }
     const { usernameInput, accountKind, passwordInput } = findLoginInputs();
     let filledCount = 0;
     const accountValue = pickAccountValue(accountKind, creds);
@@ -310,7 +394,7 @@
     );
     if (!passwordInput) return;
 
-    const password = (passwordInput.value || '').trim();
+    const password = passwordInput.value || '';
     const username = usernameInput ? (usernameInput.value || '').trim() : '';
     if (!password || (!username && password.length < 4)) return;
 

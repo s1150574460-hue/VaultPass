@@ -1,6 +1,6 @@
 ﻿; VaultPass Windows x64 Installer Script (Inno Setup 6)
 #define MyAppName "VaultPass"
-#define MyAppVersion "2.4.3"
+#define MyAppVersion "2.5.0"
 #define MyAppPublisher "VaultPass"
 #define MyAppExeName "vaultpass.exe"
 
@@ -137,5 +137,14 @@ begin
     RegDeleteValue(HKEY_CURRENT_USER,
                    'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run',
                    'VaultPass');
+    RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER,
+                   'Software\Google\Chrome\NativeMessagingHosts\com.vaultpass.app');
+    RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER,
+                   'Software\Microsoft\Edge\NativeMessagingHosts\com.vaultpass.app');
+    RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER,
+                   'Software\Mozilla\NativeMessagingHosts\com.vaultpass.app');
+    DeleteFile(ExpandConstant('{localappdata}\VaultPass\nmh\com.vaultpass.app.chrome.json'));
+    DeleteFile(ExpandConstant('{localappdata}\VaultPass\nmh\com.vaultpass.app.firefox.json'));
+    RemoveDir(ExpandConstant('{localappdata}\VaultPass\nmh'));
   end;
 end;

@@ -23,6 +23,8 @@ class FlutterWindow : public Win32Window {
                          bool start_minimized = false);
   virtual ~FlutterWindow();
 
+  static constexpr UINT kWmWakeInstance = WM_APP + 102;
+
  protected:
   // Win32Window:
   bool OnCreate() override;
@@ -116,6 +118,7 @@ class FlutterWindow : public Win32Window {
       L"\u60AC\u6D6E\u5FEB\u6377\u52A9\u624B (Ctrl+Alt+V)";
   std::wstring tray_label_lock_ = L"\u7ACB\u5373\u9501\u5B9A\u4FDD\u9669\u5E93";
   std::wstring tray_label_exit_ = L"\u9000\u51FA VaultPass";
+  HWND cached_hwnd_ = nullptr;
   std::vector<SavedImeState> ime_stack_;
   VaultPassIpcPipeServer ipc_pipe_;
 };

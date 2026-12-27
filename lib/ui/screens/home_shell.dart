@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/app_info.dart';
 import '../../core/crypto/vault_crypto.dart';
+import '../../core/diagnostics/app_diagnostics.dart';
 import '../../core/models/item_preset_templates.dart';
 import '../../core/models/login_templates.dart';
 import '../../core/models/vault_models.dart';
@@ -121,7 +123,31 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   bool _showingAutofillSaveDialog = false;
   bool _revealSelectedPasswords = false;
   _DesktopEditorDraft? _desktopEditorDraft;
+  bool _desktopEditorDirty = false;
   int _editorRevision = 0;
+
+  Future<bool> _confirmDiscardDesktopEditor() async {
+    if (_desktopEditorDraft == null || !_desktopEditorDirty) return true;
+    final l10n = context.l10n;
+    final discard = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.editorDiscardTitle),
+        content: Text(l10n.editorDiscardMessage),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(l10n.actionCancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(l10n.editorDiscardBtn),
+          ),
+        ],
+      ),
+    );
+    return discard == true;
+  }
   final MenuController _topMenuGroupController = MenuController();
   final Map<_DesktopTopMenu, MenuController> _topMenuControllers = {
     for (final menu in _DesktopTopMenu.values) menu: MenuController(),
@@ -340,11 +366,13 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     notifier.selectItem(null);
     setState(() {
       _desktopEditorDraft = null;
+      _desktopEditorDirty = false;
       _desktopView = _DesktopRightView.home;
     });
   }
 
   bool _onHardwareKey(KeyEvent event) {
+    if (!mounted) return false;
     if (_desktopEditorDraft != null) return false;
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) return false;
     final isKeyDown = event is KeyDownEvent;
@@ -415,7 +443,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     }
 
     if (ctrl && !shift && key == LogicalKeyboardKey.keyD) {
-      if (selectedItem.isDeleted) return false;
+      if (isEditingText || selectedItem.isDeleted) return false;
       unawaited(
         _handleDesktopItemAction(
           _DesktopItemMenuAction.duplicate,
@@ -614,6 +642,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         if (!mounted || duplicated == null) return;
         setState(() {
           _desktopEditorDraft = null;
+          _desktopEditorDirty = false;
           _desktopView = _DesktopRightView.home;
         });
         _showSnack(context.l10n.homeDuplicatedToast(duplicated.title));
@@ -659,6 +688,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         if (item.primaryPassword == null) return;
         setState(() {
           _desktopEditorDraft = null;
+          _desktopEditorDirty = false;
           _desktopView = _DesktopRightView.home;
           _revealSelectedPasswords = !_revealSelectedPasswords;
         });
@@ -670,8 +700,17 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       case _DesktopItemMenuAction.copyOtp:
         final cfg = _parseTotp(item);
         if (cfg == null) return;
-        final code = await TotpService.generateCode(cfg);
-        await _copyFieldForMenu('OTP', code);
+        try {
+          final code = await TotpService.generateCode(cfg);
+          if (!mounted) return;
+          await _copyFieldForMenu('OTP', code);
+        } catch (e) {
+          AppDiagnostics.record(
+            'ui.totp',
+            'Failed to generate OTP for desktop menu copy',
+            error: e,
+          );
+        }
       case _DesktopItemMenuAction.launchUrl:
         final url = item.primaryUrl;
         if (url == null) return;
@@ -819,7 +858,10 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       vaultSessionProvider.select((s) => s.selectedVaultId),
       (prev, next) {
         if (prev != next && _desktopEditorDraft != null) {
-          setState(() => _desktopEditorDraft = null);
+          setState(() {
+            _desktopEditorDraft = null;
+            _desktopEditorDirty = false;
+          });
         }
       },
     );
@@ -839,11 +881,13 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         : _buildMobileLayout(context, notifier);
   }
 
-  void _openDesktopTotp(VaultSessionNotifier notifier) {
+  Future<void> _openDesktopTotp(VaultSessionNotifier notifier) async {
+    if (!await _confirmDiscardDesktopEditor() || !mounted) return;
     notifier.setFilter(const BrowseFilter(kind: BrowseFilterKind.totp));
     notifier.selectItem(null);
     setState(() {
       _desktopEditorDraft = null;
+      _desktopEditorDirty = false;
       _desktopView = _DesktopRightView.totp;
     });
   }
@@ -855,6 +899,9 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     final l10n = context.l10n;
     final selectedItemId = ref.watch(
       vaultSessionProvider.select((s) => s.selectedItemId),
+    );
+    final filterKind = ref.watch(
+      vaultSessionProvider.select((s) => s.filter.kind),
     );
 
     Widget rightPane;
@@ -871,14 +918,19 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         initialUrl: editorDraft.initialUrl,
         initialTotp: editorDraft.initialTotp,
         initialNote: editorDraft.initialNote,
+        onDirtyChanged: (dirty) => _desktopEditorDirty = dirty,
         onSaved: (saved) {
           notifier.selectItem(saved.id);
           setState(() {
             _desktopEditorDraft = null;
+            _desktopEditorDirty = false;
             _desktopView = _DesktopRightView.home;
           });
         },
-        onCancel: () => setState(() => _desktopEditorDraft = null),
+        onCancel: () => setState(() {
+          _desktopEditorDraft = null;
+          _desktopEditorDirty = false;
+        }),
       );
     } else if (_desktopView == _DesktopRightView.totp) {
       rightPane = const TotpScreen();
@@ -895,6 +947,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         onEdit: (item) {
           setState(() {
             _editorRevision++;
+            _desktopEditorDirty = false;
             _desktopEditorDraft = _DesktopEditorDraft.forEdit(item);
             _desktopView = _DesktopRightView.home;
           });
@@ -903,7 +956,8 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       );
     } else {
       rightPane = DashboardPane(
-        onSelectAuditFilter: (auditType) {
+        onSelectAuditFilter: (auditType) async {
+          if (!await _confirmDiscardDesktopEditor() || !mounted) return;
           notifier.setFilter(
             BrowseFilter(
               kind: BrowseFilterKind.audit,
@@ -913,6 +967,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           notifier.selectItem(null);
           setState(() {
             _desktopEditorDraft = null;
+            _desktopEditorDirty = false;
             _desktopView = _DesktopRightView.home;
           });
         },
@@ -1219,12 +1274,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                     onClose: () => _handleTopMenuClose(_DesktopTopMenu.tools),
                     onSelected: (v) {
                       if (v == 'gen') {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => const PasswordGeneratorScreen(),
-                          ),
-                        );
+                        showPasswordGeneratorDialog(context);
                       } else if (v == 'totp') {
                         _openDesktopTotp(notifier);
                       } else if (v == 'breach') {
@@ -1232,6 +1282,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                         notifier.selectItem(null);
                         setState(() {
                           _desktopEditorDraft = null;
+                          _desktopEditorDirty = false;
                           _desktopView = _DesktopRightView.home;
                         });
                       } else if (v == 'webdav') {
@@ -1307,61 +1358,64 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                   const Spacer(),
                   FilledButton.icon(
                     style: FilledButton.styleFrom(
-                      backgroundColor: AppTheme.brandBlue,
-                      foregroundColor: Colors.white,
+                      backgroundColor: Theme.of(context).colorScheme.primary,
+                      foregroundColor: Theme.of(context).colorScheme.onPrimary,
                       textStyle: _kTopBarTextStyle,
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 10,
+                        horizontal: 14,
+                        vertical: 9,
                       ),
+                      minimumSize: const Size(0, 34),
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8),
+                        borderRadius:
+                            BorderRadius.circular(VaultThemeTokens.radiusMd),
                       ),
                     ),
                     onPressed: () => showNewItemCategoryPicker(
                       context,
-                      onSelected: (selection) {
+                      onSelected: (selection) async {
+                        if (!await _confirmDiscardDesktopEditor() || !mounted) {
+                          return;
+                        }
                         setState(() {
                           _editorRevision++;
+                          _desktopEditorDirty = false;
                           _desktopEditorDraft =
                               _DesktopEditorDraft.fromSelection(selection);
                           _desktopView = _DesktopRightView.home;
                         });
                       },
                     ),
-                    icon: const Icon(Icons.add_rounded, size: 18),
+                    icon: const Icon(LucideIcons.plus, size: 15.5),
                     label: Text(l10n.actionNewItem),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 8),
                   OutlinedButton.icon(
                     style: OutlinedButton.styleFrom(
                       textStyle: _kTopBarTextStyle,
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 10,
+                        horizontal: 12,
+                        vertical: 9,
                       ),
+                      minimumSize: const Size(0, 34),
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8),
+                        borderRadius:
+                            BorderRadius.circular(VaultThemeTokens.radiusMd),
                       ),
                     ),
-                    onPressed: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => const PasswordGeneratorScreen(),
-                      ),
-                    ),
-                    icon: const Icon(Icons.password_rounded, size: 17),
+                    onPressed: () => showPasswordGeneratorDialog(context),
+                    icon: const Icon(LucideIcons.keyRound, size: 15),
                     label: Text(l10n.homeToolbarGeneratePwd),
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 4),
                   IconButton(
                     tooltip: l10n.homeToolbarLockTooltip,
-                    icon: const Icon(Icons.lock_outline_rounded, size: 20),
+                    icon: const Icon(LucideIcons.lock, size: 17),
                     onPressed: notifier.lockAll,
                   ),
                   IconButton(
                     tooltip: l10n.settingsTitleSync,
-                    icon: const Icon(Icons.settings_outlined, size: 20),
+                    icon: const Icon(LucideIcons.settings, size: 17.5),
                     onPressed: () => showSettingsDialog(context),
                   ),
                 ],
@@ -1374,21 +1428,28 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                 SizedBox(
                   width: 226,
                   child: SidebarNav(
-                    isHomeSelected: _desktopEditorDraft == null &&
-                        _desktopView == _DesktopRightView.home &&
-                        selectedItemId == null,
-                    onSelectHome: () {
+                    isHomeSelected: _desktopView == _DesktopRightView.home &&
+                        filterKind == BrowseFilterKind.all,
+                    onSelectHome: () async {
+                      if (!await _confirmDiscardDesktopEditor() || !mounted) {
+                        return;
+                      }
                       notifier.selectItem(null);
                       setState(() {
                         _desktopEditorDraft = null;
+                        _desktopEditorDirty = false;
                         _desktopView = _DesktopRightView.home;
                       });
                     },
-                    onSelectFilter: (filter) {
+                    onSelectFilter: (filter) async {
+                      if (!await _confirmDiscardDesktopEditor() || !mounted) {
+                        return;
+                      }
                       notifier.setFilter(filter);
                       notifier.selectItem(null);
                       setState(() {
                         _desktopEditorDraft = null;
+                        _desktopEditorDirty = false;
                         _desktopView = _DesktopRightView.home;
                       });
                     },
@@ -1406,10 +1467,14 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                   child: ItemListPane(
                     keyboardNavigationEnabled: _desktopEditorDraft == null &&
                         (_openTopMenu == null || !_topMenuGroupController.isOpen),
-                    onItemTap: (item) {
+                    onItemTap: (item) async {
+                      if (!await _confirmDiscardDesktopEditor() || !mounted) {
+                        return;
+                      }
                       notifier.selectItem(item.id);
                       setState(() {
                         _desktopEditorDraft = null;
+                        _desktopEditorDirty = false;
                         _desktopView = _DesktopRightView.home;
                       });
                     },
@@ -1439,38 +1504,35 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     VaultSessionNotifier notifier,
   ) {
     final l10n = context.l10n;
-    final currentPage = switch (_mobileTabIndex) {
-      0 => Scaffold(
+    final currentPage = IndexedStack(
+      index: _mobileTabIndex.clamp(0, 3),
+      children: [
+        Scaffold(
           appBar: AppBar(
             leading: IconButton(
               tooltip: l10n.homeToolbarNavTooltip,
-              icon: const Icon(Icons.menu_rounded),
+              icon: const Icon(LucideIcons.menu, size: 20),
               onPressed: () => _mobileScaffoldKey.currentState?.openDrawer(),
             ),
             title: Text(l10n.sidebarHome),
             actions: [
               IconButton(
                 tooltip: l10n.settingsPasswordGeneratorTitle,
-                icon: const Icon(Icons.password_rounded),
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => const PasswordGeneratorScreen(),
-                  ),
-                ),
+                icon: const Icon(LucideIcons.keyRound, size: 19),
+                onPressed: () => showPasswordGeneratorDialog(context),
               ),
               IconButton(
                 tooltip: l10n.homeToolbarLockTooltip,
-                icon: const Icon(Icons.lock_outline_rounded),
+                icon: const Icon(LucideIcons.lock, size: 19),
                 onPressed: notifier.lockAll,
               ),
             ],
           ),
           floatingActionButton: FloatingActionButton.extended(
-            backgroundColor: AppTheme.brandBlue,
-            foregroundColor: Colors.white,
+            backgroundColor: Theme.of(context).colorScheme.primary,
+            foregroundColor: Theme.of(context).colorScheme.onPrimary,
             onPressed: () => showNewItemCategoryPicker(context),
-            icon: const Icon(Icons.add_rounded),
+            icon: const Icon(LucideIcons.plus, size: 18),
             label: Text(l10n.actionNewItem),
           ),
           body: DashboardPane(
@@ -1487,12 +1549,13 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             onOpenTotp: () => setState(() => _mobileTabIndex = 2),
           ),
         ),
-      1 => BrowseScreen(
+        BrowseScreen(
           onOpenDrawer: () => _mobileScaffoldKey.currentState?.openDrawer(),
         ),
-      2 => const TotpScreen(),
-      _ => const SettingsScreen(),
-    };
+        const TotpScreen(),
+        const SettingsScreen(),
+      ],
+    );
 
     return Scaffold(
       key: _mobileScaffoldKey,
@@ -1531,23 +1594,23 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         onDestinationSelected: (i) => setState(() => _mobileTabIndex = i),
         destinations: [
           NavigationDestination(
-            icon: const Icon(Icons.home_outlined),
-            selectedIcon: const Icon(Icons.home_rounded),
+            icon: const Icon(LucideIcons.house),
+            selectedIcon: const Icon(LucideIcons.house),
             label: l10n.sidebarHome,
           ),
           NavigationDestination(
-            icon: const Icon(Icons.folder_copy_outlined),
-            selectedIcon: const Icon(Icons.folder_copy_rounded),
+            icon: const Icon(LucideIcons.folderOpen),
+            selectedIcon: const Icon(LucideIcons.folderOpen),
             label: l10n.homeTabItems,
           ),
           NavigationDestination(
-            icon: const Icon(Icons.verified_user_outlined),
-            selectedIcon: const Icon(Icons.verified_user_rounded),
+            icon: const Icon(LucideIcons.shieldCheck),
+            selectedIcon: const Icon(LucideIcons.shieldCheck),
             label: l10n.homeTabTotp,
           ),
           NavigationDestination(
-            icon: const Icon(Icons.settings_outlined),
-            selectedIcon: const Icon(Icons.settings_rounded),
+            icon: const Icon(LucideIcons.settings),
+            selectedIcon: const Icon(LucideIcons.settings),
             label: l10n.settingsTitle,
           ),
         ],
@@ -1624,20 +1687,33 @@ class _ClipboardBanner extends ConsumerWidget {
       vaultSessionProvider.select((s) => s.clipboardCountdown),
     );
     if (seconds <= 0) return const SizedBox.shrink();
-    return Material(
-      color: Theme.of(context).colorScheme.secondaryContainer,
+    final tokens = context.vpTokens;
+    return Container(
+      decoration: BoxDecoration(
+        color: tokens.infoBg,
+        border: Border(
+          bottom: BorderSide(
+            color: tokens.info.withValues(alpha: tokens.isDark ? 0.35 : 0.22),
+          ),
+        ),
+      ),
       child: SafeArea(
         bottom: false,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
           child: Row(
             children: [
-              const Icon(Icons.timer_outlined, size: 16),
+              Icon(LucideIcons.timer, size: 15, color: tokens.info),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   context.l10n.homeClipboardBanner(seconds),
-                  style: Theme.of(context).textTheme.bodySmall,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
+                    color: tokens.info,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
                 ),
               ),
             ],

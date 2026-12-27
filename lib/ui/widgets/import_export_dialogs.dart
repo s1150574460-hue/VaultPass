@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../core/crypto/vault_crypto.dart';
 import '../../core/diagnostics/app_diagnostics.dart';
@@ -15,6 +16,22 @@ import '../../core/storage/vault_repository.dart';
 import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
 import 'english_ime_guard.dart';
+
+extension VaultExportFormatL10n on VaultExportFormat {
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+        VaultExportFormat.vpx => l10n.exportFormatVpxLabel,
+        VaultExportFormat.json => l10n.exportFormatJsonLabel,
+        VaultExportFormat.csv => l10n.exportFormatCsvLabel,
+        VaultExportFormat.txt => l10n.exportFormatTxtLabel,
+      };
+
+  String localizedDescription(AppLocalizations l10n) => switch (this) {
+        VaultExportFormat.vpx => l10n.exportFormatVpxDesc,
+        VaultExportFormat.json => l10n.exportFormatJsonDesc,
+        VaultExportFormat.csv => l10n.exportFormatCsvDesc,
+        VaultExportFormat.txt => l10n.exportFormatTxtDesc,
+      };
+}
 
 const Set<String> _unsupportedBinaryExtensions = {
   'png',
@@ -128,7 +145,7 @@ class _MasterPasswordReauthDialogState
             Text(
               l10n.exportVerifyHeader(
                 widget.vault.summary.name,
-                widget.format.label,
+                widget.format.localizedLabel(l10n),
               ),
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                     fontWeight: FontWeight.w500,
@@ -294,7 +311,7 @@ Future<void> showExportVaultFlow(
                                       children: [
                                         Flexible(
                                           child: Text(
-                                            fmt.label,
+                                            fmt.localizedLabel(dlgL10n),
                                             style: const TextStyle(
                                               fontWeight: FontWeight.w600,
                                             ),
@@ -330,7 +347,7 @@ Future<void> showExportVaultFlow(
                                     ),
                                     const SizedBox(height: 4),
                                     Text(
-                                      fmt.description,
+                                      fmt.localizedDescription(dlgL10n),
                                       style: Theme.of(ctx).textTheme.bodySmall,
                                     ),
                                   ],
@@ -388,41 +405,144 @@ Future<void> showExportVaultFlow(
   final suffix = chosenFormat == VaultExportFormat.vpx ? 'backup' : 'export';
   final fileName = '${baseName}_$suffix.${chosenFormat.extension}';
 
-  String? textPayload;
+  if (chosenFormat == VaultExportFormat.vpx) {
+    final notifier = ref.read(vaultSessionProvider.notifier);
+    if (PlatformBridge.isDesktop) {
+      final savePath = await FilePicker.platform.saveFile(
+        dialogTitle: l10n.exportDialogTitleEncrypted(
+          chosenFormat.localizedLabel(l10n),
+        ),
+        fileName: fileName,
+        type: FileType.custom,
+        allowedExtensions: [chosenFormat.extension],
+      );
+      if (savePath == null || !context.mounted) return;
+      final extDot = '.${chosenFormat.extension}';
+      final targetPath = savePath.toLowerCase().endsWith(extDot)
+          ? savePath
+          : '$savePath$extDot';
+      try {
+        final attachmentFiles =
+            await notifier.collectEncryptedAttachmentFilesForBackup(
+          currentVault,
+        );
+        await VaultCrypto.encryptVaultContainerToFile(
+          targetFile: File(targetPath),
+          data: currentVault.data,
+          header: currentVault.header,
+          dek: currentVault.dek,
+          attachmentFiles: attachmentFiles,
+        );
+        if (!context.mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              l10n.exportSuccessToast(
+                chosenFormat.localizedLabel(l10n),
+                targetPath,
+              ),
+            ),
+          ),
+        );
+      } catch (e) {
+        if (!context.mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.exportFailedToast(e.toString()))),
+        );
+      }
+      return;
+    }
 
-  switch (chosenFormat) {
-    case VaultExportFormat.vpx:
-      final attachments = await ref
-          .read(vaultSessionProvider.notifier)
-          .collectEncryptedAttachmentsForBackup(currentVault);
-      textPayload = await VaultCrypto.encryptVaultContainer(
+    Directory? shareDir;
+    try {
+      final attachmentFiles =
+          await notifier.collectEncryptedAttachmentFilesForBackup(
+        currentVault,
+      );
+      final tmpDir = await getTemporaryDirectory();
+      shareDir = Directory(
+        '${tmpDir.path}${Platform.pathSeparator}vp_ephemeral_share${Platform.pathSeparator}${const Uuid().v4()}',
+      );
+      await shareDir.create(recursive: true);
+      final outFile = File('${shareDir.path}${Platform.pathSeparator}$fileName');
+      await VaultCrypto.encryptVaultContainerToFile(
+        targetFile: outFile,
         data: currentVault.data,
         header: currentVault.header,
         dek: currentVault.dek,
-        attachments: attachments,
+        attachmentFiles: attachmentFiles,
       );
-    case VaultExportFormat.json:
-      textPayload = VaultImportExportService.exportToJson(
-        currentVault.data.items,
-        vaultName: currentVault.summary.name,
+      await Share.shareXFiles(
+        [XFile(outFile.path)],
+        text: l10n.exportShareSubjectEncrypted(currentVault.summary.name),
       );
-    case VaultExportFormat.csv:
-      textPayload = VaultImportExportService.exportToCsv(
-        currentVault.data.items,
-        includeBom: true,
-      );
-    case VaultExportFormat.txt:
-      textPayload = VaultImportExportService.exportToTxt(
-        currentVault.data.items,
-        vaultName: currentVault.summary.name,
-      );
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.exportFailedToast(e.toString()))),
+        );
+      }
+    } finally {
+      final cleanupDir = shareDir;
+      if (cleanupDir != null) {
+        unawaited(
+          Future<void>.delayed(const Duration(seconds: 120), () async {
+            try {
+              if (await cleanupDir.exists()) {
+                await cleanupDir.delete(recursive: true);
+              }
+            } on FileSystemException catch (e) {
+              AppDiagnostics.record(
+                'ui.temp_cleanup',
+                'Failed to delete temporary export directory',
+                error: e,
+                level: AppDiagnosticLevel.error,
+              );
+            }
+          }),
+        );
+      }
+    }
+    return;
   }
+
+  String? textPayload;
+
+  try {
+    switch (chosenFormat) {
+      case VaultExportFormat.vpx:
+        throw StateError('Handled via streaming export path');
+      case VaultExportFormat.json:
+        textPayload = VaultImportExportService.exportToJson(
+          currentVault.data.items,
+          vaultName: currentVault.summary.name,
+        );
+      case VaultExportFormat.csv:
+        textPayload = VaultImportExportService.exportToCsv(
+          currentVault.data.items,
+          includeBom: true,
+        );
+      case VaultExportFormat.txt:
+        textPayload = VaultImportExportService.exportToTxt(
+          currentVault.data.items,
+          vaultName: currentVault.summary.name,
+        );
+    }
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.exportFailedToast(e.toString()))),
+      );
+    }
+    return;
+  }
+  if (!context.mounted) return;
 
   if (PlatformBridge.isDesktop) {
     final savePath = await FilePicker.platform.saveFile(
       dialogTitle: chosenFormat.isEncrypted
-          ? l10n.exportDialogTitleEncrypted(chosenFormat.label)
-          : l10n.exportDialogTitlePlaintext(chosenFormat.label),
+          ? l10n.exportDialogTitleEncrypted(chosenFormat.localizedLabel(l10n))
+          : l10n.exportDialogTitlePlaintext(chosenFormat.localizedLabel(l10n)),
       fileName: fileName,
       type: FileType.custom,
       allowedExtensions: [chosenFormat.extension],
@@ -440,7 +560,7 @@ Future<void> showExportVaultFlow(
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            l10n.exportSuccessToast(chosenFormat.label, targetPath),
+            l10n.exportSuccessToast(chosenFormat.localizedLabel(l10n), targetPath),
           ),
         ),
       );
@@ -453,18 +573,22 @@ Future<void> showExportVaultFlow(
     return;
   }
 
-  File? tmpFile;
+  Directory? shareDir;
   try {
     final tmpDir = await getTemporaryDirectory();
-    final outPath = '${tmpDir.path}${Platform.pathSeparator}$fileName';
-    tmpFile = File(outPath);
+    shareDir = Directory(
+      '${tmpDir.path}${Platform.pathSeparator}vp_ephemeral_share${Platform.pathSeparator}${const Uuid().v4()}',
+    );
+    await shareDir.create(recursive: true);
+    final outPath = '${shareDir.path}${Platform.pathSeparator}$fileName';
+    final tmpFile = File(outPath);
     await tmpFile.writeAsString(textPayload, flush: true);
 
     await Share.shareXFiles(
       [XFile(outPath)],
       text: chosenFormat.isEncrypted
           ? l10n.exportShareSubjectEncrypted(currentVault.summary.name)
-          : l10n.exportShareSubjectPlaintext(chosenFormat.label),
+          : l10n.exportShareSubjectPlaintext(chosenFormat.localizedLabel(l10n)),
     );
   } catch (e) {
     if (context.mounted) {
@@ -473,18 +597,20 @@ Future<void> showExportVaultFlow(
       );
     }
   } finally {
-    final cleanupTarget = tmpFile;
-    if (cleanupTarget != null) {
+    final cleanupDir = shareDir;
+    if (cleanupDir != null) {
       unawaited(
         Future<void>.delayed(
           Duration(seconds: chosenFormat.isEncrypted ? 120 : 60),
           () async {
             try {
-              if (await cleanupTarget.exists()) await cleanupTarget.delete();
+              if (await cleanupDir.exists()) {
+                await cleanupDir.delete(recursive: true);
+              }
             } on FileSystemException catch (e) {
               AppDiagnostics.record(
                 'ui.temp_cleanup',
-                'Failed to delete temporary export file',
+                'Failed to delete temporary export directory',
                 error: e,
                 level: AppDiagnosticLevel.error,
               );
@@ -493,6 +619,119 @@ Future<void> showExportVaultFlow(
         ),
       );
     }
+  }
+}
+
+/// Restores a vault from a local `.vpx` encrypted backup file.
+Future<bool> showRestoreFromLocalVpxDialog(
+  BuildContext context,
+  WidgetRef ref, {
+  String? preselectedFilePath,
+}) async {
+  final l10n = context.l10n;
+  String? filePath = preselectedFilePath;
+  if (filePath == null || filePath.trim().isEmpty) {
+    final picked = await FilePicker.platform.pickFiles(
+      type: PlatformBridge.isDesktop ? FileType.custom : FileType.any,
+      allowedExtensions: PlatformBridge.isDesktop ? ['vpx'] : null,
+      dialogTitle: l10n.onboardingPickVpxTitle,
+    );
+    if (picked == null || picked.files.single.path == null || !context.mounted) {
+      return false;
+    }
+    filePath = picked.files.single.path!;
+  }
+
+  final pwdCtrl = TextEditingController();
+  bool obscure = true;
+  bool restoring = false;
+  String? dialogError;
+  bool restored = false;
+
+  try {
+    final result = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          final dlgL10n = ctx.l10n;
+          Future<void> submit() async {
+            if (restoring || pwdCtrl.text.isEmpty) return;
+            setDialogState(() {
+              restoring = true;
+              dialogError = null;
+            });
+            try {
+              await ref
+                  .read(vaultSessionProvider.notifier)
+                  .importEncryptedVaultFile(filePath!, pwdCtrl.text);
+              if (!ctx.mounted) return;
+              Navigator.pop(ctx, true);
+            } catch (e) {
+              if (!ctx.mounted) return;
+              setDialogState(() {
+                restoring = false;
+                dialogError = dlgL10n.onboardingRestoreFailed(
+                  e.toString().replaceFirst('VaultDecryptionException: ', ''),
+                );
+              });
+            }
+          }
+
+          return AlertDialog(
+            title: Text(dlgL10n.onboardingBackupPwdDialogTitle),
+            content: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: EnglishImeGuard(
+                activeOnMount: true,
+                child: TextField(
+                  controller: pwdCtrl,
+                  obscureText: obscure,
+                  autofocus: true,
+                  enabled: !restoring,
+                  onSubmitted: (_) => submit(),
+                  decoration: InputDecoration(
+                    labelText: dlgL10n.labelMasterPassword,
+                    hintText: dlgL10n.onboardingBackupPwdHint,
+                    errorText: dialogError,
+                    errorMaxLines: 3,
+                    suffixIcon: IconButton(
+                      icon: Icon(
+                        obscure
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined,
+                      ),
+                      onPressed: () => setDialogState(() => obscure = !obscure),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: restoring ? null : () => Navigator.pop(ctx, false),
+                child: Text(dlgL10n.actionCancel),
+              ),
+              FilledButton(
+                onPressed: restoring ? null : submit,
+                child: restoring
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Text(dlgL10n.onboardingRestoreAction),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    restored = result == true;
+    return restored;
+  } finally {
+    pwdCtrl.clear();
+    pwdCtrl.dispose();
   }
 }
 
@@ -521,10 +760,10 @@ Future<void> showImportPasswordFileFlow(
       : '';
 
   if (ext == 'vpx') {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(l10n.importVpxRedirect),
-      ),
+    await showRestoreFromLocalVpxDialog(
+      context,
+      ref,
+      preselectedFilePath: filePath,
     );
     return;
   }
@@ -549,6 +788,7 @@ Future<void> showImportPasswordFileFlow(
 
     final bytes = await file.readAsBytes();
     final content = VaultImportExportService.decodeTextBytes(bytes);
+    if (!context.mounted) return;
 
     final result = await ref
         .read(vaultSessionProvider.notifier)
@@ -563,7 +803,7 @@ Future<void> showImportPasswordFileFlow(
     final baseMsg =
         l10n.importSuccessToast(result.items.length, result.detectedFormat);
     final skippedSuffix = result.skippedCount > 0
-        ? '（已跳过 ${result.skippedCount} 条无效或已删除记录）'
+        ? l10n.importSkippedSuffix(result.skippedCount)
         : '';
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(

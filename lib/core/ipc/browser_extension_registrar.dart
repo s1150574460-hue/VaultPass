@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+
 import '../diagnostics/app_diagnostics.dart';
 
 class BrowserRegistrationResult {
@@ -33,7 +35,8 @@ class BrowserExtensionRegistrar {
     final exeDir = File(Platform.resolvedExecutable).parent.path;
     final candidates = [
       '$exeDir${sep}vaultpass-nmh.exe',
-      '${Directory.current.path}${sep}rust${sep}vaultpass_nmh${sep}target${sep}release${sep}vaultpass-nmh.exe',
+      if (!kReleaseMode)
+        '${Directory.current.path}${sep}rust${sep}vaultpass_nmh${sep}target${sep}release${sep}vaultpass-nmh.exe',
     ];
     for (final path in candidates) {
       if (File(path).existsSync()) {
@@ -153,8 +156,8 @@ class BrowserExtensionRegistrar {
     // 2. Chrome & Edge manifest
     var chromeOk = false;
     var edgeOk = false;
+    final chromeManifest = File('${dir.path}$sep$hostName.chrome.json');
     if (validChromeIds.isNotEmpty) {
-      final chromeManifest = File('${dir.path}$sep$hostName.chrome.json');
       await chromeManifest.writeAsString(
         const JsonEncoder.withIndent('  ').convert({
           'name': hostName,
@@ -174,6 +177,24 @@ class BrowserExtensionRegistrar {
       edgeOk = await _writeHkcuDefaultReg(
         'HKCU\\Software\\Microsoft\\Edge\\NativeMessagingHosts\\$hostName',
         chromeManifest.path,
+      );
+    } else {
+      if (await chromeManifest.exists()) {
+        try {
+          await chromeManifest.delete();
+        } on FileSystemException catch (e) {
+          AppDiagnostics.record(
+            'ipc.registrar',
+            'Failed to delete stale Chrome/Edge NMH manifest',
+            error: e,
+          );
+        }
+      }
+      await _deleteHkcuRegKey(
+        'HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\$hostName',
+      );
+      await _deleteHkcuRegKey(
+        'HKCU\\Software\\Microsoft\\Edge\\NativeMessagingHosts\\$hostName',
       );
     }
 
@@ -233,6 +254,24 @@ class BrowserExtensionRegistrar {
         level: AppDiagnosticLevel.error,
       );
       return false;
+    }
+  }
+
+  static Future<void> _deleteHkcuRegKey(String keyPath) async {
+    try {
+      await Process.run('reg.exe', ['delete', keyPath, '/f']);
+    } on ProcessException catch (e) {
+      AppDiagnostics.record(
+        'ipc.registrar',
+        'Failed to execute reg.exe delete for $keyPath',
+        error: e,
+      );
+    } on IOException catch (e) {
+      AppDiagnostics.record(
+        'ipc.registrar',
+        'IO error executing reg.exe delete for $keyPath',
+        error: e,
+      );
     }
   }
 }

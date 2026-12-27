@@ -308,7 +308,13 @@
 
   function sendMessage(payload) {
     if (isFirefox) {
-      return api.runtime.sendMessage(payload);
+      return api.runtime
+        .sendMessage(payload)
+        .then((resp) => resp || { ok: false, error: '无响应' })
+        .catch((err) => ({
+          ok: false,
+          error: (err && err.message) || String(err),
+        }));
     }
     return new Promise((resolve) => {
       api.runtime.sendMessage(payload, (resp) => {
@@ -801,14 +807,20 @@
   }
 
   pairSubmitBtnEl.addEventListener('click', async () => {
+    if (pairSubmitBtnEl.disabled) return;
     const code = pairCodeInputEl.value.trim();
-    const res = await sendMessage({ type: 'CONFIRM_PAIRING', code });
-    if (!res.ok) {
-      showBanner('err', res.error || '配对校验失败');
-      return;
+    pairSubmitBtnEl.disabled = true;
+    try {
+      const res = await sendMessage({ type: 'CONFIRM_PAIRING', code });
+      if (!res.ok) {
+        showBanner('err', res.error || '配对校验失败');
+        return;
+      }
+      pairCodeInputEl.value = '';
+      await refreshAll({ preloadedState: res });
+    } finally {
+      pairSubmitBtnEl.disabled = false;
     }
-    pairCodeInputEl.value = '';
-    await refreshAll({ preloadedState: res });
   });
 
   pairCodeInputEl.addEventListener('keydown', (e) => {
@@ -878,6 +890,7 @@
         unlockMode = 'password';
         clearUnlockInput();
         updateUnlockFormUi();
+        syncActiveVaultCooldownUi();
       }
       if (
         res &&
@@ -914,13 +927,25 @@
   refreshBtnEl.addEventListener('click', () => refreshAll());
 
   reconnectBtnEl.addEventListener('click', async () => {
-    const res = await sendMessage({ type: 'RECONNECT' });
-    await refreshAll(res && res.ok ? { preloadedState: res } : undefined);
+    if (reconnectBtnEl.disabled) return;
+    reconnectBtnEl.disabled = true;
+    try {
+      const res = await sendMessage({ type: 'RECONNECT' });
+      await refreshAll(res && res.ok ? { preloadedState: res } : undefined);
+    } finally {
+      reconnectBtnEl.disabled = isUnlocking;
+    }
   });
 
   unpairBtnEl.addEventListener('click', async () => {
-    await sendMessage({ type: 'UNPAIR' });
-    await refreshAll();
+    if (unpairBtnEl.disabled) return;
+    unpairBtnEl.disabled = true;
+    try {
+      await sendMessage({ type: 'UNPAIR' });
+      await refreshAll();
+    } finally {
+      unpairBtnEl.disabled = isUnlocking;
+    }
   });
 
   generateBtnEl.addEventListener('click', async () => {

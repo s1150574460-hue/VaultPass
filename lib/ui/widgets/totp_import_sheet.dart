@@ -373,12 +373,15 @@ Future<void> importTotpPayloadFlow(
     );
 
     if (action == null || !context.mounted) return;
+    final currentSession = ref.read(vaultSessionProvider);
+    final currentVault = currentSession.activeUnlockedVault;
+    if (currentVault == null) return;
     final notifier = ref.read(vaultSessionProvider.notifier);
 
     if (action == _SingleTotpAction.createNew) {
       final item = _buildLoginItemFromTotp(
         id: notifier.createNewItemId(),
-        vaultId: activeVault.summary.id,
+        vaultId: currentVault.summary.id,
         cfg: cfg,
         now: DateTime.now().toUtc(),
         defaultTitle: l10n.totpDefaultLoginTitle,
@@ -392,7 +395,7 @@ Future<void> importTotpPayloadFlow(
     }
 
     // Bind to existing item
-    final candidates = session.activeItems
+    final candidates = currentSession.activeItems
         .where((i) => !i.isDeleted)
         .toList()
       ..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
@@ -534,6 +537,8 @@ Future<void> importTotpPayloadFlow(
   );
 
   if (confirmed != true || selectedIndexes.isEmpty || !context.mounted) return;
+  final currentVault = ref.read(vaultSessionProvider).activeUnlockedVault;
+  if (currentVault == null) return;
   final notifier = ref.read(vaultSessionProvider.notifier);
   final now = DateTime.now().toUtc();
   final toSave = <VaultItem>[];
@@ -542,7 +547,7 @@ Future<void> importTotpPayloadFlow(
     toSave.add(
       _buildLoginItemFromTotp(
         id: notifier.createNewItemId(),
-        vaultId: activeVault.summary.id,
+        vaultId: currentVault.summary.id,
         cfg: parsed.configs[i],
         now: now,
         defaultTitle: l10n.totpDefaultLoginTitle,

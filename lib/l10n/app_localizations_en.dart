@@ -570,6 +570,21 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsThemeDark => 'Dark';
 
   @override
+  String get settingsAccentTitle => 'Accent color';
+
+  @override
+  String get settingsAccentBlue => 'Vault Blue';
+
+  @override
+  String get settingsAccentIndigo => 'Indigo';
+
+  @override
+  String get settingsAccentEmerald => 'Emerald';
+
+  @override
+  String get settingsAccentTeal => 'Teal';
+
+  @override
   String get settingsLanguage => 'Language';
 
   @override
@@ -2519,4 +2534,124 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get feedbackLaunchFailedToast =>
       'Could not open browser. Full feedback report copied to clipboard — paste it on GitHub Issues';
+
+  @override
+  String get editorVaultLockedError => 'Vault is locked';
+
+  @override
+  String get editorDiscardTitle => 'Discard unsaved changes?';
+
+  @override
+  String get editorDiscardMessage =>
+      'You have unsaved changes. Leaving now will discard them.';
+
+  @override
+  String get editorDiscardBtn => 'Discard';
+
+  @override
+  String get settingsAutofillOpenFailed =>
+      'Could not open system Autofill settings. Please enable VaultPass manually in System Settings.';
+
+  @override
+  String importSkippedSuffix(Object count) {
+    return ' (skipped $count invalid or deleted records)';
+  }
+
+  @override
+  String get feedbackLogTooLarge => 'File exceeds 5 MB limit';
+
+  @override
+  String get exportFormatVpxLabel => 'Encrypted Backup (.vpx)';
+
+  @override
+  String get exportFormatVpxDesc =>
+      'Argon2id + AES-256-GCM end-to-end encryption with full data fidelity. Recommended for backups and cross-device migration.';
+
+  @override
+  String get exportFormatJsonLabel => 'JSON File (.json)';
+
+  @override
+  String get exportFormatJsonDesc =>
+      'Structured plaintext preserving categories, custom fields, tags, and favorites.';
+
+  @override
+  String get exportFormatCsvLabel => 'CSV Spreadsheet (.csv)';
+
+  @override
+  String get exportFormatCsvDesc =>
+      'Standard plaintext table (UTF-8 with BOM for Excel compatibility), works with major password managers.';
+
+  @override
+  String get exportFormatTxtLabel => 'Plain Text (.txt)';
+
+  @override
+  String get exportFormatTxtDesc =>
+      'Readable item blocks for manual review, printing, or re-importing into VaultPass.';
+
+  @override
+  String get templateGroupTechAndCloud => 'Tech & Cloud';
+
+  @override
+  String get templateGroupSocial => 'Social';
+
+  @override
+  String get templateGroupShoppingAndPay => 'Shopping & Pay';
+
+  @override
+  String get templateGroupGaming => 'Gaming';
+
+  @override
+  String get templateGroupMedia => 'Media';
+
+  @override
+  String get templateGroupDevAndWork => 'Dev & Work';
+
+  @override
+  String get pwdWarn1 => 'Straight rows of keys are easy to guess';
+
+  @override
+  String get pwdWarn2 => 'Short keyboard patterns are easy to guess';
+
+  @override
+  String get pwdWarn3 => 'Repeated characters like \"aaa\" are easy to crack';
+
+  @override
+  String get pwdWarn4 => 'Repeated patterns are only slightly harder to guess';
+
+  @override
+  String get pwdWarn5 => 'This is a top-10 common password';
+
+  @override
+  String get pwdWarn6 => 'This is a top-100 common password';
+
+  @override
+  String get pwdWarn7 => 'This is a very common password';
+
+  @override
+  String get pwdWarn8 => 'This is similar to a commonly used password';
+
+  @override
+  String get pwdWarn9 => 'Sequences like \"abc\" or \"1234\" are easy to guess';
+
+  @override
+  String get pwdWarn10 => 'Recent years are easy to guess';
+
+  @override
+  String get pwdWarn11 => 'A single common word is easy to crack';
+
+  @override
+  String get pwdWarn12 => 'Dates are often easy to guess';
+
+  @override
+  String get pwdWarn13 => 'Names and surnames by themselves are easy to guess';
+
+  @override
+  String get pwdWarn14 => 'Contains a common name or surname';
+
+  @override
+  String get pwdWarn15 => 'This is a commonly used weak password';
+
+  @override
+  String get pwdWarn16 =>
+      'Contains weak word stems, keyboard paths, or year patterns';
 }

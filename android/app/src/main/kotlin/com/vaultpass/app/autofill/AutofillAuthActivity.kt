@@ -25,22 +25,33 @@ class AutofillAuthActivity : Activity() {
 
         usernameId = readParcelableCompat(EXTRA_USERNAME_ID)
         passwordId = readParcelableCompat(EXTRA_PASSWORD_ID)
-        val webDomain = intent.getStringExtra(EXTRA_WEB_DOMAIN) ?: ""
-        val packageName = intent.getStringExtra(EXTRA_PACKAGE_NAME) ?: ""
-        val pickToken = AutofillSessionStore.issueAutofillPickToken(webDomain, packageName)
-        activePickToken = pickToken
+        if (savedInstanceState == null) {
+            val webDomain = intent.getStringExtra(EXTRA_WEB_DOMAIN) ?: ""
+            val packageName = intent.getStringExtra(EXTRA_PACKAGE_NAME) ?: ""
+            val pickToken = AutofillSessionStore.issueAutofillPickToken(webDomain, packageName)
+            activePickToken = pickToken
 
-        val pickerIntent = Intent(this, MainActivity::class.java).apply {
-            putExtra(MainActivity.EXTRA_AUTOFILL_MODE, true)
-            putExtra(MainActivity.EXTRA_AUTOFILL_TOKEN, pickToken)
-            putExtra(MainActivity.EXTRA_WEB_DOMAIN, webDomain)
-            putExtra(MainActivity.EXTRA_PACKAGE_NAME, packageName)
+            val pickerIntent = Intent(this, MainActivity::class.java).apply {
+                putExtra(MainActivity.EXTRA_AUTOFILL_MODE, true)
+                putExtra(MainActivity.EXTRA_AUTOFILL_TOKEN, pickToken)
+                putExtra(MainActivity.EXTRA_WEB_DOMAIN, webDomain)
+                putExtra(MainActivity.EXTRA_PACKAGE_NAME, packageName)
+            }
+            startActivityForResult(pickerIntent, REQ_PICK_CREDENTIAL)
+        } else {
+            activePickToken = savedInstanceState.getString(STATE_PICK_TOKEN)
         }
-        startActivityForResult(pickerIntent, REQ_PICK_CREDENTIAL)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        activePickToken?.let { outState.putString(STATE_PICK_TOKEN, it) }
     }
 
     override fun onDestroy() {
-        AutofillSessionStore.clearAutofillPickTokenIfMatches(activePickToken)
+        if (isFinishing) {
+            AutofillSessionStore.clearAutofillPickTokenIfMatches(activePickToken)
+        }
         activePickToken = null
         super.onDestroy()
     }
@@ -98,6 +109,7 @@ class AutofillAuthActivity : Activity() {
     companion object {
         const val EXTRA_USERNAME_ID = "vp_username_id"
         const val EXTRA_PASSWORD_ID = "vp_password_id"
+        private const val STATE_PICK_TOKEN = "vp_state_pick_token"
         const val EXTRA_WEB_DOMAIN = "vp_web_domain"
         const val EXTRA_PACKAGE_NAME = "vp_package_name"
         private const val REQ_PICK_CREDENTIAL = 9101

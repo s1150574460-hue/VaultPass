@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:vaultpass/core/crypto/vault_crypto.dart';
 import 'package:vaultpass/core/models/vault_models.dart';
 import 'package:vaultpass/core/storage/vault_repository.dart';
@@ -163,7 +164,7 @@ void main() {
       expect(find.text(expectedA), findsOneWidget);
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
 
-      await tester.tap(find.byIcon(Icons.copy_rounded));
+      await tester.tap(find.byIcon(LucideIcons.copy));
       await tester.pump();
       expect(session.copiedValues, [expectedA.replaceAll(' ', '')]);
 
@@ -291,7 +292,7 @@ void main() {
       expect(find.text('TOTP 密钥配置'), findsNothing);
       expect(find.text(uriA), findsNothing);
       expect(find.text(uriB), findsNothing);
-      expect(find.byIcon(Icons.visibility_outlined), findsNothing);
+      expect(find.byIcon(LucideIcons.eye), findsNothing);
 
       // Update primary TOTP field -> detail pane refreshes live code immediately
       final updatedItem = item1.copyWith(

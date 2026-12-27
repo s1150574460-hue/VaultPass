@@ -21,7 +21,7 @@ zxcvbn = { version = "3.1", default-features = false }
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_System_Memory"] }
+windows-sys = { version = "0.59", features = ["Win32_System_Memory", "Win32_System_SystemInformation"] }
 
 [profile.release]
 opt-level = "s"

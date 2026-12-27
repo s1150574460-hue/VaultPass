@@ -49,32 +49,36 @@ class DesktopMenuItemWidget<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
+    final tokens = context.vpTokens;
     final textColor = enabled
         ? theme.colorScheme.onSurface
         : theme.colorScheme.onSurface.withValues(alpha: 0.38);
 
-    return Material(
-      type: MaterialType.transparency,
-      child: InkWell(
-        onTap: enabled ? onTap : null,
-        mouseCursor:
-            enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
-        hoverColor: theme.colorScheme.onSurface.withValues(
-          alpha: isDark ? 0.08 : 0.06,
-        ),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minHeight: height),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-            child: Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: DefaultTextStyle.merge(
-                style: TextStyle(
-                  fontSize: 13.5,
-                  color: textColor,
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 5),
+      child: Material(
+        type: MaterialType.transparency,
+        borderRadius: BorderRadius.circular(VaultThemeTokens.radiusSm),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(VaultThemeTokens.radiusSm),
+          onTap: enabled ? onTap : null,
+          mouseCursor:
+              enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+          hoverColor: tokens.hoverBg,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: height - 4),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: DefaultTextStyle.merge(
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    color: textColor,
+                  ),
+                  child: child,
                 ),
-                child: child,
               ),
             ),
           ),
@@ -210,8 +214,7 @@ class _DesktopMenuButtonState<T> extends State<DesktopMenuButton<T>> {
   }
 
   Widget _buildOverlay(BuildContext overlayContext, RawMenuOverlayInfo info) {
-    final theme = Theme.of(overlayContext);
-    final isDark = theme.brightness == Brightness.dark;
+    final tokens = overlayContext.vpTokens;
     final entries = widget.itemBuilder(overlayContext);
 
     return CustomSingleChildLayout(
@@ -221,45 +224,45 @@ class _DesktopMenuButtonState<T> extends State<DesktopMenuButton<T>> {
       ),
       child: TapRegion(
         groupId: info.tapRegionGroupId,
-        child: Material(
-          elevation: 6,
-          shadowColor: Colors.black.withValues(alpha: isDark ? 0.45 : 0.18),
-          color: isDark
-              ? const Color(0xFF1E2636)
-              : theme.colorScheme.surfaceContainerLow,
-          surfaceTintColor: Colors.transparent,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
-            side: BorderSide(color: AppTheme.borderColor(overlayContext)),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: ConstrainedBox(
-            constraints:
-                widget.constraints ?? const BoxConstraints(minWidth: 168),
-            child: IntrinsicWidth(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: entries.map((entry) {
-                    return switch (entry) {
-                      DesktopMenuDivider<T>() => Divider(
-                          height: entry.height,
-                          thickness: 1,
-                          color: AppTheme.borderColor(overlayContext),
-                        ),
-                      DesktopMenuItem<T>() => DesktopMenuItemWidget<T>(
-                          enabled: entry.enabled,
-                          height: entry.height,
-                          onTap: () {
-                            widget.controller.close();
-                            widget.onSelected(entry.value);
-                          },
-                          child: entry.child,
-                        ),
-                    };
-                  }).toList(growable: false),
+        child: RepaintBoundary(
+          child: Material(
+            elevation: 8,
+            color: tokens.elevatedBg,
+            shadowColor: Colors.black.withValues(alpha: tokens.isDark ? 0.55 : 0.20),
+            surfaceTintColor: Colors.transparent,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+              side: BorderSide(color: tokens.borderSubtle),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: ConstrainedBox(
+              constraints:
+                  widget.constraints ?? const BoxConstraints(minWidth: 168),
+              child: IntrinsicWidth(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(vertical: 5),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: entries.map((entry) {
+                      return switch (entry) {
+                        DesktopMenuDivider<T>() => Divider(
+                            height: entry.height,
+                            thickness: 1,
+                            color: tokens.borderSubtle,
+                          ),
+                        DesktopMenuItem<T>() => DesktopMenuItemWidget<T>(
+                            enabled: entry.enabled,
+                            height: entry.height,
+                            onTap: () {
+                              widget.controller.close();
+                              widget.onSelected(entry.value);
+                            },
+                            child: entry.child,
+                          ),
+                      };
+                    }).toList(growable: false),
+                  ),
                 ),
               ),
             ),

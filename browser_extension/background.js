@@ -24,8 +24,10 @@
   let sessionKey = null;
   let txSeq = 0;
   let rxSeq = 0;
+  let connectionEpoch = 0;
   let txQueue = Promise.resolve();
   let rxQueue = Promise.resolve();
+  let allowFreshPairForCurrentConnect = true;
 
   let connectWaiters = [];
   let pairConfirmWaiters = [];
@@ -189,12 +191,20 @@
     }
   }
 
+  function zeroizeBytes(buf) {
+    if (buf && typeof buf.fill === 'function') {
+      buf.fill(0);
+    }
+  }
+
   function addConnectWaiter() {
+    const expectedEpoch = connectionEpoch;
     return new Promise((resolve, reject) => {
       const waiter = {
         resolve,
         reject,
         timer: null,
+        epoch: expectedEpoch,
       };
       waiter.timer = setTimeout(() => {
         const idx = connectWaiters.indexOf(waiter);
@@ -202,7 +212,7 @@
           connectWaiters.splice(idx, 1);
         }
         const msg = '连接 VaultPass 桌面端超时';
-        if (status === 'connecting') {
+        if (connectionEpoch === expectedEpoch && status === 'connecting') {
           resetConnectionState('error', msg);
           rejectConnectWaiters(new Error(msg));
         }
@@ -213,11 +223,13 @@
   }
 
   function addPairWaiter() {
+    const expectedEpoch = connectionEpoch;
     return new Promise((resolve, reject) => {
       const waiter = {
         resolve,
         reject,
         timer: null,
+        epoch: expectedEpoch,
       };
       waiter.timer = setTimeout(() => {
         const idx = pairConfirmWaiters.indexOf(waiter);
@@ -225,7 +237,11 @@
           pairConfirmWaiters.splice(idx, 1);
         }
         const msg = '配对确认超时';
-        if (status === 'verifying_pair') {
+        if (connectionEpoch === expectedEpoch && status === 'verifying_pair') {
+          if (pendingSecrets) {
+            zeroizeBytes(pendingSecrets.pairingSecret);
+            zeroizeBytes(pendingSecrets.sessionKey);
+          }
           pendingSecrets = null;
           status = pairingContext ? 'pairing_required' : 'error';
           lastError = msg;
@@ -245,6 +261,7 @@
   }
 
   function resetConnectionState(nextStatus = 'disconnected', errMsg = null) {
+    connectionEpoch++;
     if (port) {
       const oldPort = port;
       port = null;
@@ -252,6 +269,16 @@
         oldPort.disconnect();
       } catch (_) {}
     }
+    if (ephemeral && ephemeral.privateKey) zeroizeBytes(ephemeral.privateKey);
+    if (clientNonce) zeroizeBytes(clientNonce);
+    if (pairingContext && pairingContext.sharedSecret) {
+      zeroizeBytes(pairingContext.sharedSecret);
+    }
+    if (pendingSecrets) {
+      zeroizeBytes(pendingSecrets.pairingSecret);
+      zeroizeBytes(pendingSecrets.sessionKey);
+    }
+    if (sessionKey) zeroizeBytes(sessionKey);
     status = nextStatus;
     lastError = errMsg;
     ephemeral = null;
@@ -264,10 +291,19 @@
     txQueue = Promise.resolve();
     rxQueue = Promise.resolve();
     rejectAllRpc(errMsg || '与桌面端连接已断开');
+    if (nextStatus === 'disconnected' || nextStatus === 'error') {
+      rejectConnectWaiters(new Error(errMsg || '与桌面端连接已断开'));
+      rejectPairWaiters(new Error(errMsg || '与桌面端连接已断开'));
+    }
   }
 
   async function sendHello({ forceFreshPair = false } = {}) {
+    const epoch = connectionEpoch;
+    const currentPort = port;
     const cfg = await ensureClientConfig();
+    if (!currentPort || port !== currentPort || connectionEpoch !== epoch) {
+      return;
+    }
     ephemeral = Crypto.generateX25519KeyPair();
     const pubB64 = Crypto.toBase64(ephemeral.publicKey);
     const origin = api.runtime.getURL('').replace(/\/$/, '');
@@ -284,28 +320,47 @@
     if (!forceFreshPair && cfg.pairingSecretB64) {
       clientNonce = Crypto.randomBytes(16);
       const clientNonceB64 = Crypto.toBase64(clientNonce);
-      const authProof = await Crypto.buildReconnectAuthProof({
-        pairingSecret: Crypto.fromBase64(cfg.pairingSecretB64),
-        clientId: cfg.clientId,
-        clientPubKeyB64: pubB64,
-        clientNonceB64,
-      });
+      const secretBytes = Crypto.fromBase64(cfg.pairingSecretB64);
+      let authProof;
+      try {
+        authProof = await Crypto.buildReconnectAuthProof({
+          pairingSecret: secretBytes,
+          clientId: cfg.clientId,
+          clientPubKeyB64: pubB64,
+          clientNonceB64,
+        });
+      } finally {
+        zeroizeBytes(secretBytes);
+      }
+      if (port !== currentPort || connectionEpoch !== epoch) {
+        return;
+      }
       hello.clientNonce = clientNonceB64;
       hello.authProof = Crypto.toBase64(authProof);
     } else {
       clientNonce = null;
     }
 
-    port.postMessage(hello);
+    currentPort.postMessage(hello);
   }
 
-  async function ensureConnected() {
+  async function ensureConnected({ allowFreshPair = true } = {}) {
     if (status === 'connected' && port && sessionKey) {
       return getPublicStatus();
     }
     if (status === 'pairing_required' && port && pairingContext) {
       return getPublicStatus();
     }
+    if (status === 'verifying_pair' && port && pairingContext) {
+      return getPublicStatus();
+    }
+    if (!allowFreshPair) {
+      const cfg = await ensureClientConfig();
+      if (!cfg.pairingSecretB64) {
+        throw new Error('扩展尚未配对，已跳过后台连接');
+      }
+    }
+    allowFreshPairForCurrentConnect = allowFreshPair;
 
     const connectPromise = addConnectWaiter();
 
@@ -342,11 +397,24 @@
       currentPort.onDisconnect.addListener(() => {
         if (port !== currentPort) return;
         const runtimeErr =
-          api.runtime.lastError && api.runtime.lastError.message
-            ? api.runtime.lastError.message
-            : 'VaultPass 桌面端尚未运行或连接已关闭';
+          (currentPort.error && currentPort.error.message) ||
+          (api.runtime.lastError && api.runtime.lastError.message) ||
+          'VaultPass 桌面端尚未运行或连接已关闭';
         const prevStatus = status;
+        connectionEpoch++;
+        if (ephemeral && ephemeral.privateKey) zeroizeBytes(ephemeral.privateKey);
+        if (clientNonce) zeroizeBytes(clientNonce);
+        if (pairingContext && pairingContext.sharedSecret) {
+          zeroizeBytes(pairingContext.sharedSecret);
+        }
+        if (pendingSecrets) {
+          zeroizeBytes(pendingSecrets.pairingSecret);
+          zeroizeBytes(pendingSecrets.sessionKey);
+        }
+        if (sessionKey) zeroizeBytes(sessionKey);
         port = null;
+        ephemeral = null;
+        clientNonce = null;
         sessionKey = null;
         pairingContext = null;
         pendingSecrets = null;
@@ -490,7 +558,7 @@
 
         if (code === 'NOT_PAIRED') {
           await savePairingSecret(null);
-          if (port) {
+          if (port && allowFreshPairForCurrentConnect) {
             status = 'connecting';
             await sendHello({ forceFreshPair: true });
           } else {
@@ -531,6 +599,9 @@
   }
 
   async function confirmPairingCode(code) {
+    if (status === 'verifying_pair') {
+      throw new Error('正在校验配对码，请勿重复提交');
+    }
     const clean = String(code || '').trim();
     if (!/^\d{6}$/.test(clean)) {
       throw new Error('请输入 6 位数字配对码');
@@ -538,32 +609,48 @@
     if (!port || !pairingContext) {
       throw new Error('当前没有待确认的配对请求，请先点击连接');
     }
-    const cfg = await ensureClientConfig();
-    const proof = await Crypto.buildPairConfirmProof({
-      sharedSecret: pairingContext.sharedSecret,
-      serverNonce: pairingContext.serverNonce,
-      clientId: cfg.clientId,
-      code: clean,
-    });
-    pendingSecrets = await Crypto.derivePairingSecrets({
-      sharedSecret: pairingContext.sharedSecret,
-      serverNonce: pairingContext.serverNonce,
-      clientId: cfg.clientId,
-      code: clean,
-    });
+    const epoch = connectionEpoch;
+    const currentPort = port;
+    const ctx = pairingContext;
     status = 'verifying_pair';
     lastError = null;
+    const cfg = await ensureClientConfig();
+    if (port !== currentPort || connectionEpoch !== epoch || pairingContext !== ctx) {
+      throw new Error('配对会话已变更，请重试');
+    }
+    const proof = await Crypto.buildPairConfirmProof({
+      sharedSecret: ctx.sharedSecret,
+      serverNonce: ctx.serverNonce,
+      clientId: cfg.clientId,
+      code: clean,
+    });
+    const secrets = await Crypto.derivePairingSecrets({
+      sharedSecret: ctx.sharedSecret,
+      serverNonce: ctx.serverNonce,
+      clientId: cfg.clientId,
+      code: clean,
+    });
+    if (port !== currentPort || connectionEpoch !== epoch || pairingContext !== ctx) {
+      zeroizeBytes(secrets.pairingSecret);
+      zeroizeBytes(secrets.sessionKey);
+      throw new Error('配对会话已变更，请重试');
+    }
+    pendingSecrets = secrets;
 
     const waitPromise = addPairWaiter();
 
     try {
-      port.postMessage({
+      currentPort.postMessage({
         type: 'pair_confirm',
         clientId: cfg.clientId,
         proof: Crypto.toBase64(proof),
       });
     } catch (err) {
       const errObj = err instanceof Error ? err : new Error(String(err));
+      if (pendingSecrets) {
+        zeroizeBytes(pendingSecrets.pairingSecret);
+        zeroizeBytes(pendingSecrets.sessionKey);
+      }
       pendingSecrets = null;
       status = pairingContext ? 'pairing_required' : 'error';
       lastError = errObj.message;
@@ -573,8 +660,12 @@
     return waitPromise;
   }
 
-  async function sendRpc(cmd, params = {}, { timeoutMs = 15000 } = {}) {
-    await ensureConnected();
+  async function sendRpc(
+    cmd,
+    params = {},
+    { timeoutMs = 15000, allowFreshPair = true } = {}
+  ) {
+    await ensureConnected({ allowFreshPair });
     if (status !== 'connected' || !sessionKey || !port) {
       throw new Error(
         status === 'pairing_required'
@@ -583,7 +674,13 @@
       );
     }
 
+    const epoch = connectionEpoch;
+    const currentPort = port;
+    const activeKey = sessionKey;
     const cfg = await ensureClientConfig();
+    if (port !== currentPort || connectionEpoch !== epoch || sessionKey !== activeKey) {
+      throw new Error('会话已断开');
+    }
     const idBytes = Crypto.randomBytes(6);
     const id = Array.from(idBytes)
       .map((b) => b.toString(16).padStart(2, '0'))
@@ -599,14 +696,20 @@
 
       txQueue = txQueue
         .then(async () => {
-          if (!sessionKey || !port) {
+          if (
+            !sessionKey ||
+            !port ||
+            port !== currentPort ||
+            connectionEpoch !== epoch ||
+            sessionKey !== activeKey
+          ) {
             throw new Error('会话已断开');
           }
           const nextSeq = txSeq + 1;
           let envelope;
           try {
             envelope = await Crypto.encryptAesGcm({
-              sessionKey,
+              sessionKey: activeKey,
               clientId: cfg.clientId,
               direction: 'c2s',
               seq: nextSeq,
@@ -617,8 +720,15 @@
               params.password = '';
             }
           }
+          if (
+            port !== currentPort ||
+            connectionEpoch !== epoch ||
+            sessionKey !== activeKey
+          ) {
+            throw new Error('会话已断开');
+          }
           txSeq = nextSeq;
-          port.postMessage(envelope);
+          currentPort.postMessage(envelope);
         })
         .catch((err) => {
           const waiter = pendingRpc.get(id);
@@ -754,6 +864,9 @@
           const tab = await getActiveTab();
           url = tab ? tab.url : '';
         }
+        if (!/^https?:\/\//i.test(url || '')) {
+          return { ok: true, url: url || '', data: { unlocked: true, items: [] } };
+        }
         const data = await sendRpc('query_credentials', { url });
         return { ok: true, url, data };
       }
@@ -794,8 +907,9 @@
           }
           return cachedTabCred;
         };
-        const buildFillPayload = (cred) => ({
+        const buildFillPayload = (cred, expectedOrigin) => ({
           type: 'VAULTPASS_FILL_CREDENTIALS',
+          expectedOrigin: expectedOrigin || '',
           username: cred.username || '',
           email: cred.email || '',
           phone: cred.phone || '',
@@ -839,16 +953,12 @@
           };
 
           let probeResults = await runProbe();
-          const hasReadyMatch =
-            Array.isArray(probeResults) &&
-            probeResults.some((item) => item && item.result && item.result.ok);
           const needsInject =
-            !hasReadyMatch &&
-            (!probeResults ||
-              probeResults.length === 0 ||
-              probeResults.some(
-                (item) => !item || !item.result || item.result.missing === true
-              ));
+            !probeResults ||
+            probeResults.length === 0 ||
+            probeResults.some(
+              (item) => !item || !item.result || item.result.missing === true
+            );
 
           if (needsInject) {
             try {
@@ -899,7 +1009,15 @@
             const frameId = candidate.frameId;
             const frameUrl = (candidate.result && candidate.result.url) || '';
             let frameCred = null;
-            if (frameId === 0 || (frameUrl && isSameOrigin(frameUrl, tabUrl))) {
+            let expectedOrigin = '';
+            if (/^https?:\/\//i.test(frameUrl)) {
+              try {
+                expectedOrigin = new URL(frameUrl).origin;
+              } catch (_) {
+                expectedOrigin = '';
+              }
+            }
+            if (frameUrl && /^https?:\/\//i.test(frameUrl) && isSameOrigin(frameUrl, tabUrl)) {
               frameCred = await getTabCred();
             } else if (/^https?:\/\//i.test(frameUrl)) {
               try {
@@ -907,14 +1025,19 @@
                   itemId: message.itemId,
                   url: frameUrl,
                 });
-              } catch (_) {
-                unauthorizedOnly = true;
-                frameCred = null;
+              } catch (err) {
+                const code = (err && err.code) || '';
+                if (code === 'DOMAIN_MISMATCH' || code === 'MISSING_URL') {
+                  unauthorizedOnly = true;
+                  frameCred = null;
+                } else {
+                  throw err;
+                }
               }
             } else {
               unauthorizedOnly = true;
             }
-            if (!frameCred) continue;
+            if (!frameCred || !expectedOrigin) continue;
 
             let fillResults;
             try {
@@ -924,7 +1047,7 @@
                   typeof globalThis.__vaultPassFillCredentials === 'function'
                     ? globalThis.__vaultPassFillCredentials(creds)
                     : { ok: false, missing: true, filled: 0 },
-                args: [buildFillPayload(frameCred)],
+                args: [buildFillPayload(frameCred, expectedOrigin)],
               });
             } catch (err) {
               frameError = (err && err.message) || String(err);
@@ -958,7 +1081,13 @@
         }
 
         const cred = await getTabCred();
-        const fillPayload = buildFillPayload(cred);
+        let tabOrigin = '';
+        try {
+          tabOrigin = new URL(tabUrl).origin;
+        } catch (_) {
+          tabOrigin = '';
+        }
+        const fillPayload = buildFillPayload(cred, tabOrigin);
         let fillResp;
         try {
           fillResp = await tabsSendMessage(tab.id, fillPayload, { frameId: 0 });
@@ -998,12 +1127,20 @@
       }
 
       case 'SAVE_CREDENTIAL': {
-        const data = await sendRpc('save_credential', {
-          url: message.url || '',
-          title: message.title || '',
-          username: message.username || '',
-          password: message.password || '',
-        });
+        const cfg = await ensureClientConfig();
+        if (!cfg.pairingSecretB64) {
+          return { ok: false, skipped: true };
+        }
+        const data = await sendRpc(
+          'save_credential',
+          {
+            url: message.url || '',
+            title: message.title || '',
+            username: message.username || '',
+            password: message.password || '',
+          },
+          { allowFreshPair: false }
+        );
         return { ok: true, data };
       }
 

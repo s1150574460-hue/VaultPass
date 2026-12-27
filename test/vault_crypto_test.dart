@@ -550,5 +550,127 @@ void main() {
         VaultCrypto.zeroize(dartKek);
       }
     });
+
+    test('distinguishes wrong master password from tampered payload error messages',
+        () async {
+      final keys = await VaultCrypto.createNewVaultKeys(
+        vaultId: 'v-err-msg',
+        vaultName: 'Test',
+        masterPassword: 'CorrectMaster#2026',
+        useIsolate: false,
+        memoryKiB: 4096,
+        iterations: 1,
+      );
+      final data = VaultData(
+        vaultId: 'v-err-msg',
+        items: const [],
+        updatedAt: DateTime.utc(2026, 12, 1),
+      );
+      final envelope = await VaultCrypto.encryptVaultContainer(
+        data: data,
+        header: keys.header,
+        dek: keys.dek,
+      );
+      final wrongKek = await VaultCrypto.deriveKek(
+        'WrongMaster#2026',
+        keys.header.kdfParams,
+        useIsolate: false,
+      );
+      try {
+        // 1. Wrong password in unwrapDek reports password error without scaring corruption wording.
+        await expectLater(
+          () => VaultCrypto.unwrapDek(
+            keys.header.wrappedDek,
+            wrongKek,
+            vaultId: keys.header.vaultId,
+            formatVersion: keys.header.formatVersion,
+            kdfParams: keys.header.kdfParams,
+          ),
+          throwsA(
+            isA<VaultDecryptionException>()
+                .having((e) => e.isAuthFailure, 'isAuthFailure', isTrue)
+                .having(
+                  (e) => e.message,
+                  'message',
+                  '主密码错误，请检查后重试',
+                )
+                .having(
+                  (e) => e.message,
+                  'no corruption wording',
+                  allOf(isNot(contains('损坏')), isNot(contains('数据完整性'))),
+                ),
+          ),
+        );
+
+        // 2. Wrong password in decryptVaultContainer also reports password error.
+        await expectLater(
+          () => VaultCrypto.decryptVaultContainer(
+            envelope,
+            masterPassword: 'WrongMaster#2026',
+            useIsolate: false,
+          ),
+          throwsA(
+            isA<VaultDecryptionException>()
+                .having((e) => e.isAuthFailure, 'isAuthFailure', isTrue)
+                .having(
+                  (e) => e.message,
+                  'message',
+                  '主密码错误，请检查后重试',
+                ),
+          ),
+        );
+
+        // 3. Custom authFailureMessage for changeMasterPassword context.
+        await expectLater(
+          () => VaultCrypto.unwrapDek(
+            keys.header.wrappedDek,
+            wrongKek,
+            vaultId: keys.header.vaultId,
+            formatVersion: keys.header.formatVersion,
+            kdfParams: keys.header.kdfParams,
+            authFailureMessage: '当前主密码错误，请检查后重试',
+          ),
+          throwsA(
+            isA<VaultDecryptionException>()
+                .having((e) => e.isAuthFailure, 'isAuthFailure', isTrue)
+                .having(
+                  (e) => e.message,
+                  'message',
+                  '当前主密码错误，请检查后重试',
+                ),
+          ),
+        );
+
+        // 4. Tampered payload with correct password reports backup corruption, not wrong password.
+        final parsed = jsonDecode(envelope) as Map<String, dynamic>;
+        final payloadMap = parsed['payload'] as Map<String, dynamic>;
+        final ctBytes = base64Decode(payloadMap['ciphertext'] as String);
+        ctBytes[0] ^= 0xFF;
+        payloadMap['ciphertext'] = base64Encode(ctBytes);
+
+        await expectLater(
+          () => VaultCrypto.decryptVaultContainer(
+            jsonEncode(parsed),
+            masterPassword: 'CorrectMaster#2026',
+            useIsolate: false,
+          ),
+          throwsA(
+            isA<VaultDecryptionException>()
+                .having(
+                  (e) => e.message,
+                  'message',
+                  allOf(
+                    contains('备份文件数据校验失败'),
+                    contains('损坏'),
+                    isNot(contains('主密码错误')),
+                  ),
+                ),
+          ),
+        );
+      } finally {
+        VaultCrypto.zeroize(keys.dek);
+        VaultCrypto.zeroize(wrongKek);
+      }
+    });
   });
 }

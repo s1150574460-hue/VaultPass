@@ -124,12 +124,13 @@ class DiagnosticLogService {
   Future<void> setEnabled(bool enabled) async {
     if (_enabled == enabled) {
       if (enabled) {
-        await _flushBuffered();
+        await _flushSerialized();
       }
       return;
     }
     _enabled = enabled;
     if (enabled) {
+      await _flushSerialized();
       AppDiagnostics.setEntryListener(_onNewEntry);
       AppDiagnostics.record(
         'diagnostics.logging',
@@ -138,22 +139,43 @@ class DiagnosticLogService {
             'crypto=${VaultCrypto.isNativeCryptoActive ? "rust" : "dart"})',
         level: AppDiagnosticLevel.info,
       );
-      await _flushBuffered();
+      await _flushSerialized();
     } else {
+      _flushRequestedAgain = false;
       AppDiagnostics.setEntryListener(null);
     }
   }
 
+  Future<void>? _flushFuture;
+  bool _flushRequestedAgain = false;
+
   void _onNewEntry(DiagnosticEntry entry) {
     if (!_enabled || _flushedEntries.contains(entry)) return;
-    final dir = _tryResolveSync();
-    if (dir != null) {
-      _appendLinesSync(dir, [entry.formatLine()]);
-      _flushedEntries.add(entry);
-      _pruneFlushedSet();
-      return;
+    _scheduleAsyncFlush();
+  }
+
+  Future<void> _scheduleAsyncFlush() {
+    final existing = _flushFuture;
+    if (existing != null) {
+      _flushRequestedAgain = true;
+      return existing;
     }
-    unawaited(_flushBuffered());
+    final future = Future<void>.microtask(() async {
+      try {
+        do {
+          _flushRequestedAgain = false;
+          await _flushBuffered();
+        } while (_flushRequestedAgain && _enabled);
+      } finally {
+        _flushFuture = null;
+      }
+    });
+    _flushFuture = future;
+    return future;
+  }
+
+  Future<void> _flushSerialized() async {
+    await _scheduleAsyncFlush();
   }
 
   Future<void> _flushBuffered() async {
@@ -167,12 +189,14 @@ class DiagnosticLogService {
       }
     }
     if (pending.isEmpty) return;
-    _appendLinesSync(
+    final ok = await _appendLinesAsync(
       dir,
       pending.map((e) => e.formatLine()).toList(growable: false),
     );
-    _flushedEntries.addAll(pending);
-    _pruneFlushedSet();
+    if (ok) {
+      _flushedEntries.addAll(pending);
+      _pruneFlushedSet();
+    }
   }
 
   void _pruneFlushedSet() {
@@ -181,32 +205,34 @@ class DiagnosticLogService {
     }
   }
 
-  void _appendLinesSync(Directory dir, List<String> lines) {
-    if (lines.isEmpty) return;
+  Future<bool> _appendLinesAsync(Directory dir, List<String> lines) async {
+    if (lines.isEmpty) return true;
     try {
       final current = _currentLogFile(dir);
       final prev = _prevLogFile(dir);
       final payload = '${lines.join('\n')}\n';
       final payloadBytes = utf8.encode(payload).length;
 
-      if (current.existsSync()) {
-        final existingLen = current.lengthSync();
+      if (await current.exists()) {
+        final existingLen = await current.length();
         if (existingLen + payloadBytes > _maxFileBytes) {
-          if (prev.existsSync()) {
-            prev.deleteSync();
+          if (await prev.exists()) {
+            await prev.delete();
           }
-          current.renameSync(prev.path);
+          await current.rename(prev.path);
         }
       }
 
-      current.writeAsStringSync(
+      await current.writeAsString(
         payload,
         mode: FileMode.append,
         encoding: utf8,
-        flush: true,
+        flush: false,
       );
+      return true;
     } catch (_) {
-      // Never throw from diagnostic disk persistence.
+      // Never throw from diagnostic disk persistence; leave entries unflushed for retry/export.
+      return false;
     }
   }
 
@@ -221,14 +247,15 @@ class DiagnosticLogService {
         final prev = _prevLogFile(dir);
         final current = _currentLogFile(dir);
         filePath = current.path;
-        if (prev.existsSync()) {
-          totalBytes += prev.lengthSync();
-          diskLineCount += _countNonEmptyLines(prev.readAsStringSync(encoding: utf8));
+        if (await prev.exists()) {
+          totalBytes += await prev.length();
+          diskLineCount +=
+              _countNonEmptyLines(await prev.readAsString(encoding: utf8));
         }
-        if (current.existsSync()) {
-          totalBytes += current.lengthSync();
+        if (await current.exists()) {
+          totalBytes += await current.length();
           diskLineCount += _countNonEmptyLines(
-            current.readAsStringSync(encoding: utf8),
+            await current.readAsString(encoding: utf8),
           );
         }
       }
@@ -259,14 +286,14 @@ class DiagnosticLogService {
       if (dir != null) {
         final prev = _prevLogFile(dir);
         final current = _currentLogFile(dir);
-        if (prev.existsSync()) {
+        if (await prev.exists()) {
           lines.addAll(
-            _splitNonEmptyLines(prev.readAsStringSync(encoding: utf8)),
+            _splitNonEmptyLines(await prev.readAsString(encoding: utf8)),
           );
         }
-        if (current.existsSync()) {
+        if (await current.exists()) {
           lines.addAll(
-            _splitNonEmptyLines(current.readAsStringSync(encoding: utf8)),
+            _splitNonEmptyLines(await current.readAsString(encoding: utf8)),
           );
         }
       }
@@ -281,6 +308,58 @@ class DiagnosticLogService {
     }
 
     return lines.join('\n');
+  }
+
+  /// Loads both [DiagnosticLogStats] and combined redacted log content in a
+  /// single disk pass so opening the diagnostic viewer halves file I/O.
+  Future<({DiagnosticLogStats stats, String logs})> loadViewerSnapshot() async {
+    String? filePath;
+    var totalBytes = 0;
+    var diskLineCount = 0;
+    final lines = <String>[];
+
+    try {
+      final dir = _tryResolveSync() ?? await _resolveLogsDirectory();
+      if (dir != null) {
+        final prev = _prevLogFile(dir);
+        final current = _currentLogFile(dir);
+        filePath = current.path;
+        if (await prev.exists()) {
+          totalBytes += await prev.length();
+          final prevLines =
+              _splitNonEmptyLines(await prev.readAsString(encoding: utf8));
+          diskLineCount += prevLines.length;
+          lines.addAll(prevLines);
+        }
+        if (await current.exists()) {
+          totalBytes += await current.length();
+          final currLines =
+              _splitNonEmptyLines(await current.readAsString(encoding: utf8));
+          diskLineCount += currLines.length;
+          lines.addAll(currLines);
+        }
+      }
+    } catch (_) {
+      // Fall back to in-memory buffer if disk access fails.
+    }
+
+    var unpersistedCount = 0;
+    for (final entry in AppDiagnostics.entries) {
+      if (!_flushedEntries.contains(entry)) {
+        unpersistedCount++;
+        lines.add(entry.formatLine());
+      }
+    }
+
+    return (
+      stats: DiagnosticLogStats(
+        enabled: _enabled,
+        entryCount: diskLineCount + unpersistedCount,
+        totalBytes: totalBytes,
+        logFilePath: filePath,
+      ),
+      logs: lines.join('\n'),
+    );
   }
 
   String buildEnvironmentSummary() {
@@ -540,7 +619,7 @@ class DiagnosticLogService {
         .toList(growable: false);
   }
 
-  Future<void> flushForTesting() => _flushBuffered();
+  Future<void> flushForTesting() => _flushSerialized();
 
   void setDirectoryProviderForTesting(FutureOr<Directory> Function()? provider) {
     _dirProviderOverride = provider;
@@ -553,7 +632,9 @@ class DiagnosticLogService {
 
   Future<void> resetForTesting() async {
     _enabled = false;
+    _flushRequestedAgain = false;
     AppDiagnostics.setEntryListener(null);
+    await _flushFuture;
     await _resolvingDir;
     _flushedEntries.clear();
     _dirProviderOverride = null;

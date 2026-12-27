@@ -100,6 +100,14 @@ class VaultPassAutofillService : AutofillService() {
                     presentation,
                 )
             }
+            if (parsed.passwordId != null && parsed.allIds.isNotEmpty()) {
+                responseBuilder.setSaveInfo(
+                    SaveInfo.Builder(
+                        SaveInfo.SAVE_DATA_TYPE_PASSWORD or SaveInfo.SAVE_DATA_TYPE_USERNAME,
+                        parsed.allIds.toTypedArray(),
+                    ).build(),
+                )
+            }
             callback.onSuccess(responseBuilder.build())
             return
         }
@@ -140,12 +148,12 @@ class VaultPassAutofillService : AutofillService() {
                     null
                 }
 
-                val fieldPairs = mutableListOf<Pair<AutofillId, AutofillValue>>()
+                val fieldPairs = mutableListOf<Pair<AutofillId, AutofillValue?>>()
                 if (parsed.usernameId != null) {
-                    fieldPairs.add(parsed.usernameId to AutofillValue.forText(""))
+                    fieldPairs.add(parsed.usernameId to null)
                 }
                 if (parsed.passwordId != null) {
-                    fieldPairs.add(parsed.passwordId to AutofillValue.forText(""))
+                    fieldPairs.add(parsed.passwordId to null)
                 }
                 if (fieldPairs.isNotEmpty()) {
                     val dsBuilder = buildDatasetBuilder(dropdown, inlinePres, fieldPairs)
@@ -181,12 +189,12 @@ class VaultPassAutofillService : AutofillService() {
                     null
                 }
 
-                val fieldPairs = mutableListOf<Pair<AutofillId, AutofillValue>>()
+                val fieldPairs = mutableListOf<Pair<AutofillId, AutofillValue?>>()
                 if (parsed.usernameId != null) {
-                    fieldPairs.add(parsed.usernameId to AutofillValue.forText(""))
+                    fieldPairs.add(parsed.usernameId to null)
                 }
                 if (parsed.passwordId != null) {
-                    fieldPairs.add(parsed.passwordId to AutofillValue.forText(""))
+                    fieldPairs.add(parsed.passwordId to null)
                 }
                 if (fieldPairs.isNotEmpty()) {
                     val dsBuilder = buildDatasetBuilder(dropdown, inlinePres, fieldPairs)
@@ -246,12 +254,12 @@ class VaultPassAutofillService : AutofillService() {
             null
         }
 
-        val pickPairs = mutableListOf<Pair<AutofillId, AutofillValue>>()
+        val pickPairs = mutableListOf<Pair<AutofillId, AutofillValue?>>()
         if (parsed.usernameId != null) {
-            pickPairs.add(parsed.usernameId to AutofillValue.forText(""))
+            pickPairs.add(parsed.usernameId to null)
         }
         if (parsed.passwordId != null) {
-            pickPairs.add(parsed.passwordId to AutofillValue.forText(""))
+            pickPairs.add(parsed.passwordId to null)
         }
         if (pickPairs.isNotEmpty()) {
             val pickDs = buildDatasetBuilder(pickDropdown, pickInline, pickPairs)
@@ -275,7 +283,7 @@ class VaultPassAutofillService : AutofillService() {
     private fun buildDatasetBuilder(
         dropdown: RemoteViews,
         inlinePresentation: InlinePresentation?,
-        fieldValues: List<Pair<AutofillId, AutofillValue>>,
+        fieldValues: List<Pair<AutofillId, AutofillValue?>>,
     ): Dataset.Builder {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && inlinePresentation != null) {
             val builder = Dataset.Builder()

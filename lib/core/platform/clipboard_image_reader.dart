@@ -78,7 +78,15 @@ class ClipboardImageReader {
       if (isFormatAvailable(_cfDib) == 0) {
         return null;
       }
-      if (openClipboard(0) == 0) {
+      var opened = false;
+      for (var attempt = 0; attempt < 5; attempt++) {
+        if (openClipboard(0) != 0) {
+          opened = true;
+          break;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      if (!opened) {
         return null;
       }
 
@@ -93,8 +101,7 @@ class ClipboardImageReader {
         if (ptr == nullptr) return null;
 
         try {
-          final dibBytes = Uint8List.fromList(ptr.asTypedList(size));
-          return wrapDibAsBmp(dibBytes);
+          return wrapDibAsBmp(ptr.asTypedList(size));
         } finally {
           globalUnlock(hMem);
         }

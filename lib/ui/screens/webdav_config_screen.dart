@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/storage/vault_repository.dart';
 import '../../core/sync/webdav_sync_service.dart';
 import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
+import '../widgets/vp_components.dart';
 
 class WebDavConfigScreen extends ConsumerStatefulWidget {
   const WebDavConfigScreen({
@@ -111,6 +113,7 @@ class _WebDavConfigScreenState extends ConsumerState<WebDavConfigScreen> {
     try {
       final notifier = ref.read(vaultSessionProvider.notifier);
       await notifier.saveWebDavConfig(widget.vault.summary.id, _buildConfig());
+      if (!mounted) return;
       final latestVault = ref
               .read(vaultSessionProvider)
               .unlockedVaults[widget.vault.summary.id] ??
@@ -144,132 +147,151 @@ class _WebDavConfigScreenState extends ConsumerState<WebDavConfigScreen> {
         title: Text(l10n.webdavConfigTitle(widget.vault.summary.name)),
       ),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(20),
         children: [
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 640),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(l10n.webdavConfigInfo),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
+                  VpSurfaceCard(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(l10n.webdavConfigInfo),
+                        const SizedBox(height: 12),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            ActionChip(
+                              label: Text(l10n.webdavPresetJianguoyun),
+                              onPressed: () {
+                                _urlCtrl.text = 'https://dav.jianguoyun.com/dav';
+                              },
+                            ),
+                            ActionChip(
+                              label: Text(l10n.webdavPresetNextcloud),
+                              onPressed: () {
+                                _urlCtrl.text =
+                                    'https://cloud.example.com/remote.php/dav/files/USER';
+                              },
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  VpSurfaceCard(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      children: [
+                        TextField(
+                          controller: _urlCtrl,
+                          keyboardType: TextInputType.url,
+                          decoration: InputDecoration(
+                            labelText: l10n.webdavServerUrlLabel,
+                            hintText: 'https://dav.jianguoyun.com/dav',
+                            prefixIcon:
+                                const Icon(LucideIcons.cloud, size: 16.5),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _userCtrl,
+                          decoration: InputDecoration(
+                            labelText: l10n.webdavUsernameLabel,
+                            prefixIcon:
+                                const Icon(LucideIcons.user, size: 16.5),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _pwdCtrl,
+                          obscureText: _obscure,
+                          decoration: InputDecoration(
+                            labelText: l10n.webdavPasswordLabel,
+                            prefixIcon:
+                                const Icon(LucideIcons.keyRound, size: 16.5),
+                            suffixIcon: IconButton(
+                              icon: Icon(
+                                _obscure
+                                    ? LucideIcons.eye
+                                    : LucideIcons.eyeOff,
+                                size: 16.5,
+                              ),
+                              onPressed: () =>
+                                  setState(() => _obscure = !_obscure),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _folderCtrl,
+                          decoration: InputDecoration(
+                            labelText: l10n.webdavRemoteDirLabel,
+                            hintText: '/VaultPass',
+                            prefixIcon:
+                                const Icon(LucideIcons.folder, size: 16.5),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          secondary:
+                              const Icon(LucideIcons.refreshCw, size: 16.5),
+                          title: Text(l10n.webdavAutoSyncTitle),
+                          subtitle: Text(l10n.webdavAutoSyncSubtitle),
+                          value: _autoSyncOnChange,
+                          onChanged: _busy
+                              ? null
+                              : (val) =>
+                                  setState(() => _autoSyncOnChange = val),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (_statusMsg != null) ...[
+                    const SizedBox(height: 16),
+                    VpBanner(
+                      tone: _isError ? VpBannerTone.danger : VpBannerTone.success,
+                      message: _statusMsg!,
+                    ),
+                  ],
+                  const SizedBox(height: 20),
+                  Row(
                     children: [
-                      ActionChip(
-                        label: Text(l10n.webdavPresetJianguoyun),
-                        onPressed: () {
-                          _urlCtrl.text = 'https://dav.jianguoyun.com/dav';
-                        },
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _busy ? null : _testConnection,
+                          icon: const Icon(LucideIcons.wifi, size: 15.5),
+                          label: Text(l10n.webdavTestBtn),
+                        ),
                       ),
-                      ActionChip(
-                        label: Text(l10n.webdavPresetNextcloud),
-                        onPressed: () {
-                          _urlCtrl.text =
-                              'https://cloud.example.com/remote.php/dav/files/USER';
-                        },
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: _busy ? null : _saveAndSync,
+                          icon: _busy
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(LucideIcons.refreshCw, size: 15.5),
+                          label: Text(l10n.webdavSaveAndSyncBtn),
+                        ),
                       ),
                     ],
                   ),
                 ],
               ),
             ),
-          ),
-          const SizedBox(height: 16),
-          TextField(
-            controller: _urlCtrl,
-            keyboardType: TextInputType.url,
-            decoration: InputDecoration(
-              labelText: l10n.webdavServerUrlLabel,
-              hintText: 'https://dav.jianguoyun.com/dav',
-              prefixIcon: const Icon(Icons.cloud_outlined),
-            ),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _userCtrl,
-            decoration: InputDecoration(
-              labelText: l10n.webdavUsernameLabel,
-              prefixIcon: const Icon(Icons.person_outline),
-            ),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _pwdCtrl,
-            obscureText: _obscure,
-            decoration: InputDecoration(
-              labelText: l10n.webdavPasswordLabel,
-              prefixIcon: const Icon(Icons.password_outlined),
-              suffixIcon: IconButton(
-                icon: Icon(
-                  _obscure
-                      ? Icons.visibility_outlined
-                      : Icons.visibility_off_outlined,
-                ),
-                onPressed: () => setState(() => _obscure = !_obscure),
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _folderCtrl,
-            decoration: InputDecoration(
-              labelText: l10n.webdavRemoteDirLabel,
-              hintText: '/VaultPass',
-              prefixIcon: const Icon(Icons.folder_outlined),
-            ),
-          ),
-          const SizedBox(height: 8),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            secondary: const Icon(Icons.autorenew_rounded),
-            title: Text(l10n.webdavAutoSyncTitle),
-            subtitle: Text(l10n.webdavAutoSyncSubtitle),
-            value: _autoSyncOnChange,
-            onChanged: _busy
-                ? null
-                : (val) => setState(() => _autoSyncOnChange = val),
-          ),
-          if (_statusMsg != null) ...[
-            const SizedBox(height: 16),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: _isError
-                    ? Theme.of(context).colorScheme.errorContainer
-                    : Theme.of(context).colorScheme.primaryContainer,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Text(_statusMsg!),
-            ),
-          ],
-          const SizedBox(height: 20),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: _busy ? null : _testConnection,
-                  icon: const Icon(Icons.network_check_rounded),
-                  label: Text(l10n.webdavTestBtn),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: _busy ? null : _saveAndSync,
-                  icon: _busy
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.sync_rounded),
-                  label: Text(l10n.webdavSaveAndSyncBtn),
-                ),
-              ),
-            ],
           ),
         ],
       ),

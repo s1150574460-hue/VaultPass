@@ -424,9 +424,10 @@ class AttachmentStore {
     final String sha256Hex;
     if (bytes.length >= _isolateThresholdBytes) {
       final dekCopy = Uint8List.fromList(dek);
-      final bytesCopy = Uint8List.fromList(bytes);
+      final transferableBytes = TransferableTypedData.fromList([bytes]);
       try {
         sha256Hex = await Isolate.run(() async {
+          final materialized = transferableBytes.materialize().asUint8List();
           try {
             return await _encryptBytesStatic(
               vaultId: vaultId,
@@ -434,7 +435,7 @@ class AttachmentStore {
               attachmentId: attachmentId,
               cleanName: cleanName,
               resolvedMime: resolvedMime,
-              bytes: bytesCopy,
+              bytes: materialized,
               chunkSize: chunkSize,
               chunkCount: chunkCount,
               targetPath: targetPath,
@@ -442,12 +443,11 @@ class AttachmentStore {
             );
           } finally {
             VaultCrypto.zeroize(dekCopy);
-            VaultCrypto.zeroize(bytesCopy);
+            VaultCrypto.zeroize(materialized);
           }
         });
       } finally {
         VaultCrypto.zeroize(dekCopy);
-        VaultCrypto.zeroize(bytesCopy);
       }
     } else {
       sha256Hex = await _encryptBytesStatic(
@@ -683,6 +683,12 @@ class AttachmentStore {
     final headerBytes = Uint8List.fromList(utf8.encode(jsonEncode(headerMap)));
     final headerSha256Hex = _toHex((await _sha256.hash(headerBytes)).bytes);
 
+    if (sourceAttachment.chunkSize < 1024 ||
+        sourceAttachment.chunkSize > 1024 * 1024 ||
+        sourceAttachment.sizeBytes < 0 ||
+        sourceAttachment.sizeBytes > maxAttachmentBytes) {
+      throw VaultDecryptionException('附件分块或大小参数超出安全限制');
+    }
     final frameBuf = Uint8List(4 + 12 + sourceAttachment.chunkSize + 16);
     final rafWrite = await tmpFile.open(mode: FileMode.write);
     var closed = false;
@@ -811,7 +817,8 @@ class AttachmentStore {
     required String destPath,
   }) async {
     final destinationFile = File(destPath);
-    final tmpOut = File('$destPath.tmp');
+    final uniqueToken = _uuid.v4();
+    final tmpOut = File('$destPath.$uniqueToken.vp_tmp');
     final rafOut = await tmpOut.open(mode: FileMode.write);
     try {
       await _decryptFileStreamingStatic(
@@ -844,12 +851,40 @@ class AttachmentStore {
       rethrow;
     }
     await rafOut.close();
+    final bakFile = File('${destinationFile.path}.$uniqueToken.vp_bak');
+    var movedOriginal = false;
     try {
       if (await destinationFile.exists()) {
-        await destinationFile.delete();
+        await destinationFile.rename(bakFile.path);
+        movedOriginal = true;
       }
       await tmpOut.rename(destinationFile.path);
+      if (movedOriginal && await bakFile.exists()) {
+        try {
+          await bakFile.delete();
+        } on FileSystemException catch (e) {
+          AppDiagnostics.record(
+            'storage.attachment',
+            'Failed to delete backup file after decrypt rename',
+            error: e,
+          );
+        }
+      }
     } catch (_) {
+      if (movedOriginal &&
+          !await destinationFile.exists() &&
+          await bakFile.exists()) {
+        try {
+          await bakFile.rename(destinationFile.path);
+        } on FileSystemException catch (restoreErr) {
+          AppDiagnostics.record(
+            'storage.attachment',
+            'Failed to restore backup file after decrypt rename error',
+            error: restoreErr,
+            level: AppDiagnosticLevel.error,
+          );
+        }
+      }
       if (await tmpOut.exists()) {
         try {
           await tmpOut.delete();
@@ -882,19 +917,23 @@ class AttachmentStore {
     if (attachment.sizeBytes >= _isolateThresholdBytes) {
       final dekCopy = Uint8List.fromList(dek);
       try {
-        return await Isolate.run(() async {
+        final transferred = await Isolate.run(() async {
           try {
-            return await _decryptToBytesStatic(
+            final bytes = await _decryptToBytesStatic(
               vpaPath: vpaPath,
               vaultId: vaultId,
               itemId: itemId,
               attachment: attachment,
               dek: dekCopy,
             );
+            final xfer = TransferableTypedData.fromList([bytes]);
+            VaultCrypto.zeroize(bytes);
+            return xfer;
           } finally {
             VaultCrypto.zeroize(dekCopy);
           }
         });
+        return transferred.materialize().asUint8List();
       } finally {
         VaultCrypto.zeroize(dekCopy);
       }
@@ -959,11 +998,13 @@ class AttachmentStore {
     }
     if (vpaBytes.length >= _isolateThresholdBytes) {
       final dekCopy = Uint8List.fromList(dek);
+      final transferableVpa = TransferableTypedData.fromList([vpaBytes]);
       try {
         await Isolate.run(() async {
+          final materialized = transferableVpa.materialize().asUint8List();
           try {
             await _decryptVpaSource(
-              source: _MemoryVpaByteSource(vpaBytes),
+              source: _MemoryVpaByteSource(materialized),
               vaultId: vaultId,
               itemId: itemId,
               attachment: attachment,
@@ -1033,10 +1074,79 @@ class AttachmentStore {
 
     if (vpaBytes.length >= _isolateThresholdBytes) {
       final dekCopy = Uint8List.fromList(dek);
+      final transferableVpa = TransferableTypedData.fromList([vpaBytes]);
       try {
-        return await Isolate.run(() async {
+        final transferred = await Isolate.run(() async {
+          final materialized = transferableVpa.materialize().asUint8List();
           try {
-            return await runDecode(dekCopy);
+            final out = Uint8List(expectedSize);
+            var offset = 0;
+            try {
+              await _decryptVpaSource(
+                source: _MemoryVpaByteSource(materialized),
+                vaultId: vaultId,
+                itemId: itemId,
+                attachment: attachment,
+                dek: dekCopy,
+                onPlainChunk: (chunk) async {
+                  if (chunk.isNotEmpty) {
+                    out.setRange(offset, offset + chunk.length, chunk);
+                    offset += chunk.length;
+                  }
+                },
+              );
+              final xfer = TransferableTypedData.fromList([out]);
+              VaultCrypto.zeroize(out);
+              return xfer;
+            } catch (_) {
+              VaultCrypto.zeroize(out);
+              rethrow;
+            }
+          } finally {
+            VaultCrypto.zeroize(dekCopy);
+          }
+        });
+        return transferred.materialize().asUint8List();
+      } finally {
+        VaultCrypto.zeroize(dekCopy);
+      }
+    }
+    return runDecode(dek);
+  }
+
+  /// Streaming verifies an on-disk `.vpa` file (header, per-chunk GCM tags & AAD,
+  /// trailing-byte absence, and full plaintext SHA-256) with O(chunkSize) memory.
+  static Future<void> verifyEncryptedFile({
+    required File vpaFile,
+    required String vaultId,
+    required String itemId,
+    required VaultAttachment attachment,
+    required Uint8List dek,
+  }) async {
+    _validateSafeId(vaultId, 'vaultId');
+    _validateSafeId(itemId, 'itemId');
+    _validateSafeId(attachment.id, 'attachmentId');
+    if (!await vpaFile.exists()) {
+      throw VaultDecryptionException('未找到待校验的加密附件文件');
+    }
+    final fileLen = await vpaFile.length();
+    if (fileLen > maxVpaWireBytes) {
+      throw VaultDecryptionException('加密附件体积超出安全上限');
+    }
+    final path = vpaFile.path;
+    if (fileLen >= _isolateThresholdBytes) {
+      final dekCopy = Uint8List.fromList(dek);
+      try {
+        await Isolate.run(() async {
+          try {
+            await _decryptFileStreamingStatic(
+              vpaPath: path,
+              vaultId: vaultId,
+              itemId: itemId,
+              attachment: attachment,
+              dek: dekCopy,
+              onPlainChunk: (_) async {},
+            );
           } finally {
             VaultCrypto.zeroize(dekCopy);
           }
@@ -1044,8 +1154,16 @@ class AttachmentStore {
       } finally {
         VaultCrypto.zeroize(dekCopy);
       }
+      return;
     }
-    return runDecode(dek);
+    await _decryptFileStreamingStatic(
+      vpaPath: path,
+      vaultId: vaultId,
+      itemId: itemId,
+      attachment: attachment,
+      dek: dek,
+      onPlainChunk: (_) async {},
+    );
   }
 
   static Future<void> _decryptFileStreamingStatic({
@@ -1138,6 +1256,8 @@ class AttachmentStore {
       throw VaultDecryptionException('加密附件头字段类型无效');
     }
 
+    final expectedChunks =
+        expectedSize == 0 ? 1 : ((expectedSize + chunkSize - 1) ~/ chunkSize);
     if (expectedSize != attachment.sizeBytes ||
         expectedSize < 0 ||
         expectedSize > maxAttachmentBytes ||
@@ -1145,6 +1265,7 @@ class AttachmentStore {
         chunkSize < 1024 ||
         chunkSize > 1024 * 1024 ||
         chunkCount != attachment.chunkCount ||
+        chunkCount != expectedChunks ||
         chunkCount <= 0 ||
         headerSha != attachment.sha256Hex) {
       throw VaultDecryptionException('附件元信息与索引记录不一致');

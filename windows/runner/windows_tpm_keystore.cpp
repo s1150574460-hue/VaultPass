@@ -165,16 +165,24 @@ SECURITY_STATUS SealWithProviderHandle(NCRYPT_PROV_HANDLE prov_handle,
   st = ::NCryptEncrypt(key.handle, dek_bytes->data(),
                        static_cast<DWORD>(dek_bytes->size()), &padding, nullptr,
                        0, &cipher_len, NCRYPT_PAD_OAEP_FLAG);
-  if (st != ERROR_SUCCESS || cipher_len == 0) return st;
+  if (st != ERROR_SUCCESS || cipher_len == 0) {
+    const SECURITY_STATUS err = st != ERROR_SUCCESS ? st : NTE_FAIL;
+    ::NCryptDeleteKey(key.handle, 0);
+    key.handle = 0;
+    return err;
+  }
 
   out_cipher->assign(cipher_len, 0);
   DWORD written = 0;
   st = ::NCryptEncrypt(
       key.handle, dek_bytes->data(), static_cast<DWORD>(dek_bytes->size()),
       &padding, out_cipher->data(), cipher_len, &written, NCRYPT_PAD_OAEP_FLAG);
-  if (st != ERROR_SUCCESS) {
+  if (st != ERROR_SUCCESS || written == 0) {
     out_cipher->clear();
-    return st;
+    const SECURITY_STATUS err = st != ERROR_SUCCESS ? st : NTE_FAIL;
+    ::NCryptDeleteKey(key.handle, 0);
+    key.handle = 0;
+    return err;
   }
   out_cipher->resize(written);
   return ERROR_SUCCESS;
@@ -197,7 +205,8 @@ SECURITY_STATUS UnsealWithProvider(LPCWSTR provider_name,
   st = ::NCryptDecrypt(key.handle, cipher_bytes->data(),
                        static_cast<DWORD>(cipher_bytes->size()), &padding,
                        nullptr, 0, &plain_len, NCRYPT_PAD_OAEP_FLAG);
-  if (st != ERROR_SUCCESS || plain_len == 0) return st;
+  if (st != ERROR_SUCCESS) return st;
+  if (plain_len == 0) return NTE_FAIL;
 
   out_plain->assign(plain_len, 0);
   DWORD written = 0;

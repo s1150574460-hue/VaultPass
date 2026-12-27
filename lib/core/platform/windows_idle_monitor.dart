@@ -54,8 +54,10 @@ class WindowsIdleMonitor {
       if (_getLastInputInfo(lii) == 0) return null;
       final tickNow = _getTickCount() & 0xFFFFFFFF;
       final lastTick = lii[1] & 0xFFFFFFFF;
-      // Unsigned 32-bit difference handles 49.7-day wraparound cleanly.
+      // Unsigned 32-bit difference handles 49.7-day wraparound cleanly,
+      // while guarding against dwTime slightly leading GetTickCount() on SMP.
       final idleMs = (tickNow - lastTick) & 0xFFFFFFFF;
+      if (idleMs >= 0x80000000) return Duration.zero;
       return Duration(milliseconds: idleMs);
     } catch (e) {
       AppDiagnostics.record(

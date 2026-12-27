@@ -33,6 +33,18 @@ class _IdleSessionNotifier extends VaultSessionNotifier {
       const VaultSessionState(phase: VaultScreenPhase.locked);
 }
 
+Future<void> _pumpUntilLoaded(WidgetTester tester) async {
+  await tester.pump();
+  for (var i = 0; i < 40; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+    await tester.pump();
+    if (find.byType(CircularProgressIndicator).evaluate().isEmpty) break;
+  }
+  await tester.pumpAndSettle();
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -274,19 +286,25 @@ C:\\Users\\bob\\AppData\\VaultPass\\data.db password=TopSecretValue123
         matching: find.byType(Switch),
       );
       await tester.tap(toggleSwitch);
+      for (var i = 0; i < 15; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump();
+      }
       await tester.pumpAndSettle();
       expect(settingsNotifier.state.diagnosticLoggingEnabled, isTrue);
       expect(DiagnosticLogService.instance.isEnabled, isTrue);
 
       // Open Log Viewer
       await tester.tap(find.text('查看与导出诊断日志'));
-      await tester.pumpAndSettle();
+      await _pumpUntilLoaded(tester);
       expect(find.text('日志记录已开启'), findsOneWidget);
       expect(find.text('提交到 GitHub 反馈'), findsOneWidget);
 
       // Transition to GitHub Feedback Dialog
       await tester.tap(find.text('提交到 GitHub 反馈'));
-      await tester.pumpAndSettle();
+      await _pumpUntilLoaded(tester);
       expect(find.text('提交 GitHub 问题反馈'), findsOneWidget);
 
       await tester.enterText(
@@ -364,7 +382,7 @@ C:\\Users\\bob\\AppData\\VaultPass\\data.db password=TopSecretValue123
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('OpenViewer'));
-      await tester.pumpAndSettle();
+      await _pumpUntilLoaded(tester);
       expect(find.text('诊断日志'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
@@ -372,7 +390,7 @@ C:\\Users\\bob\\AppData\\VaultPass\\data.db password=TopSecretValue123
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('OpenFeedback'));
-      await tester.pumpAndSettle();
+      await _pumpUntilLoaded(tester);
       expect(find.text('提交 GitHub 问题反馈'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });

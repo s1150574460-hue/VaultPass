@@ -238,7 +238,12 @@ class TotpService {
     }
     var buffer = 0;
     var bitsLeft = 0;
-    final out = <int>[];
+    final outLen = (clean.length * 5) ~/ 8;
+    if (outLen <= 0) {
+      throw const FormatException('Empty Base32 decoded key');
+    }
+    final out = Uint8List(outLen);
+    var outIdx = 0;
 
     for (var i = 0; i < clean.length; i++) {
       final code = clean.codeUnitAt(i);
@@ -248,19 +253,20 @@ class TotpService {
       } else if (code >= 50 && code <= 55) {
         val = code - 24; // '2'..'7' -> 26..31
       } else {
+        out.fillRange(0, out.length, 0);
         throw FormatException('Invalid Base32 character: ${clean[i]}');
       }
       buffer = (buffer << 5) | val;
       bitsLeft += 5;
-      if (bitsLeft >= 8) {
-        out.add((buffer >> (bitsLeft - 8)) & 0xFF);
+      if (bitsLeft >= 8 && outIdx < outLen) {
+        out[outIdx++] = (buffer >> (bitsLeft - 8)) & 0xFF;
         bitsLeft -= 8;
       }
     }
-    if (out.isEmpty) {
+    if (outIdx == 0) {
       throw const FormatException('Empty Base32 decoded key');
     }
-    return Uint8List.fromList(out);
+    return outIdx == outLen ? out : Uint8List.sublistView(out, 0, outIdx);
   }
 
   static Future<String> generateCode(
@@ -364,7 +370,17 @@ class TotpService {
     if (uri == null || uri.scheme.toLowerCase() != 'otpauth-migration') {
       return null;
     }
-    final rawData = uri.queryParameters['data'];
+    final String? rawData;
+    try {
+      rawData = uri.queryParameters['data'];
+    } on ArgumentError catch (e) {
+      AppDiagnostics.record(
+        'totp.migration',
+        'Malformed percent-encoding in migration URI',
+        error: e,
+      );
+      return null;
+    }
     if (rawData == null || rawData.trim().isEmpty) return null;
 
     final Uint8List bytes;
@@ -424,6 +440,8 @@ class TotpService {
         error: e,
       );
       return null;
+    } finally {
+      bytes.fillRange(0, bytes.length, 0);
     }
   }
 
@@ -481,9 +499,17 @@ class TotpService {
     final algorithm = switch (algoVal) {
       2 => TotpAlgorithm.sha256,
       3 => TotpAlgorithm.sha512,
+      4 => null, // ALGORITHM_MD5 is unsupported; avoid silently emitting wrong SHA1 codes
       _ => TotpAlgorithm.sha1,
     };
-    final digits = digitsVal == 2 ? 8 : 6;
+    if (algorithm == null) {
+      return (config: null, isHotp: false);
+    }
+    final digits = switch (digitsVal) {
+      2 => 8,
+      3 => 7,
+      _ => 6,
+    };
     final base32Secret = encodeBase32(secret);
     if (base32Secret.isEmpty) {
       return (config: null, isHotp: false);

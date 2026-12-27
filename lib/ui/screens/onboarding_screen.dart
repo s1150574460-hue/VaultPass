@@ -1,12 +1,15 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/platform/platform_bridge.dart';
 import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
+import '../theme/app_theme.dart';
 import '../widgets/category_icon.dart';
 import '../widgets/english_ime_guard.dart';
+import '../widgets/vp_components.dart';
 import '../widgets/webdav_restore_dialog.dart';
 
 class OnboardingScreen extends ConsumerStatefulWidget {
@@ -54,6 +57,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   @override
   void dispose() {
     _nameCtrl.dispose();
+    _pwdCtrl.clear();
+    _confirmCtrl.clear();
     _pwdCtrl.dispose();
     _confirmCtrl.dispose();
     super.dispose();
@@ -121,7 +126,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
           );
         },
       );
-      if (confirmed != true) return;
+      if (confirmed != true || !mounted) return;
       try {
         await ref
             .read(vaultSessionProvider.notifier)
@@ -148,33 +153,57 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     final session = ref.read(vaultSessionProvider);
     final error = _localError ?? session.errorMessage;
 
+    final tokens = context.vpTokens;
     return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 460),
-              child: Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
+      body: DecoratedBox(
+        decoration: BoxDecoration(
+          color: tokens.canvasBg,
+          gradient: RadialGradient(
+            center: const Alignment(0, -0.7),
+            radius: 1.1,
+            colors: [
+              tokens.accent.withValues(alpha: tokens.isDark ? 0.12 : 0.06),
+              tokens.canvasBg,
+            ],
+          ),
+        ),
+        child: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 460),
+                child: VpSurfaceCard(
+                  padding: const EdgeInsets.all(28),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Row(
                         children: [
                           Container(
-                            padding: const EdgeInsets.all(12),
+                            width: 48,
+                            height: 48,
                             decoration: BoxDecoration(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .primaryContainer,
-                              borderRadius: BorderRadius.circular(14),
+                              gradient: LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: tokens.accentGradient,
+                              ),
+                              borderRadius: BorderRadius.circular(13),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: tokens.accentGradientStart.withValues(
+                                    alpha: tokens.isDark ? 0.35 : 0.24,
+                                  ),
+                                  blurRadius: 14,
+                                  offset: const Offset(0, 4),
+                                ),
+                              ],
                             ),
-                            child: Icon(
-                              Icons.shield_rounded,
-                              size: 32,
-                              color: Theme.of(context).colorScheme.primary,
+                            child: const Icon(
+                              LucideIcons.shieldCheck,
+                              size: 24,
+                              color: Colors.white,
                             ),
                           ),
                           const SizedBox(width: 16),
@@ -187,8 +216,9 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                                   style: Theme.of(context)
                                       .textTheme
                                       .headlineSmall
-                                      ?.copyWith(fontWeight: FontWeight.bold),
+                                      ?.copyWith(fontWeight: FontWeight.w700),
                                 ),
+                                const SizedBox(height: 2),
                                 Text(
                                   l10n.onboardingSubtitle,
                                   style: Theme.of(context).textTheme.bodySmall,
@@ -199,13 +229,20 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                         ],
                       ),
                       const SizedBox(height: 20),
-                      Text(l10n.onboardingIntro),
+                      Text(
+                        l10n.onboardingIntro,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                          height: 1.45,
+                        ),
+                      ),
                       const SizedBox(height: 20),
                       TextField(
                         controller: _nameCtrl,
                         decoration: InputDecoration(
                           labelText: l10n.onboardingVaultNameLabel,
-                          prefixIcon: const Icon(Icons.folder_special_outlined),
+                          prefixIcon:
+                              const Icon(LucideIcons.folderKey, size: 17),
                         ),
                       ),
                       const SizedBox(height: 14),
@@ -215,12 +252,13 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                           obscureText: _obscure,
                           decoration: InputDecoration(
                             labelText: l10n.onboardingMasterPwdLabel,
-                            prefixIcon: const Icon(Icons.lock_outline_rounded),
+                            prefixIcon: const Icon(LucideIcons.lock, size: 17),
                             suffixIcon: IconButton(
                               icon: Icon(
                                 _obscure
-                                    ? Icons.visibility_outlined
-                                    : Icons.visibility_off_outlined,
+                                    ? LucideIcons.eye
+                                    : LucideIcons.eyeOff,
+                                size: 17,
                               ),
                               onPressed: () =>
                                   setState(() => _obscure = !_obscure),
@@ -242,7 +280,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                           decoration: InputDecoration(
                             labelText: l10n.onboardingConfirmPwdLabel,
                             prefixIcon:
-                                const Icon(Icons.check_circle_outline_rounded),
+                                const Icon(LucideIcons.circleCheck, size: 17),
                           ),
                         ),
                       ),
@@ -267,34 +305,23 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                       ],
                       if (error != null) ...[
                         const SizedBox(height: 12),
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: Theme.of(context).colorScheme.errorContainer,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Text(
-                            error,
-                            style: TextStyle(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onErrorContainer,
-                            ),
-                          ),
+                        VpBanner(
+                          tone: VpBannerTone.danger,
+                          message: error,
                         ),
                       ],
-                      const SizedBox(height: 20),
+                      const SizedBox(height: 22),
                       FilledButton.icon(
                         onPressed: session.isBusy ? null : _submitCreate,
                         icon: session.isBusy
                             ? const SizedBox(
-                                width: 18,
-                                height: 18,
+                                width: 16,
+                                height: 16,
                                 child: CircularProgressIndicator(
                                   strokeWidth: 2,
                                 ),
                               )
-                            : const Icon(Icons.arrow_forward_rounded),
+                            : const Icon(LucideIcons.arrowRight, size: 16),
                         label: Text(
                           session.isBusy
                               ? l10n.onboardingCreatingBtn
@@ -304,7 +331,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                       const SizedBox(height: 8),
                       OutlinedButton.icon(
                         onPressed: session.isBusy ? null : _restoreFromVpx,
-                        icon: const Icon(Icons.restore_page_outlined),
+                        icon: const Icon(LucideIcons.rotateCcw, size: 16),
                         label: Text(l10n.onboardingRestoreVpxBtn),
                       ),
                       const SizedBox(height: 8),
@@ -312,7 +339,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                         onPressed: session.isBusy
                             ? null
                             : () => showRestoreFromWebDavDialog(context, ref),
-                        icon: const Icon(Icons.cloud_download_outlined),
+                        icon: const Icon(LucideIcons.cloudDownload, size: 16),
                         label: Text(l10n.onboardingRestoreWebDavBtn),
                       ),
                     ],

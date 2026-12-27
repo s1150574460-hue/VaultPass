@@ -578,6 +578,21 @@ class AppLocalizationsDe extends AppLocalizations {
   String get settingsThemeDark => 'Dunkel';
 
   @override
+  String get settingsAccentTitle => 'Akzentfarbe';
+
+  @override
+  String get settingsAccentBlue => 'Vault-Blau';
+
+  @override
+  String get settingsAccentIndigo => 'Indigo';
+
+  @override
+  String get settingsAccentEmerald => 'Smaragd';
+
+  @override
+  String get settingsAccentTeal => 'Petrol';
+
+  @override
   String get settingsLanguage => 'Sprache';
 
   @override
@@ -2533,4 +2548,125 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get feedbackLaunchFailedToast =>
       'Browser konnte nicht geöffnet werden. Vollständiger Bericht wurde für GitHub Issues in die Zwischenablage kopiert';
+
+  @override
+  String get editorVaultLockedError => 'Tresor ist gesperrt';
+
+  @override
+  String get editorDiscardTitle => 'Ungespeicherte Änderungen verwerfen?';
+
+  @override
+  String get editorDiscardMessage =>
+      'Sie haben ungespeicherte Änderungen. Wenn Sie jetzt gehen, gehen diese verloren.';
+
+  @override
+  String get editorDiscardBtn => 'Verwerfen';
+
+  @override
+  String get settingsAutofillOpenFailed =>
+      'Systemeinstellungen für Autofill konnten nicht geöffnet werden. Bitte aktivieren Sie VaultPass manuell in den Systemeinstellungen.';
+
+  @override
+  String importSkippedSuffix(Object count) {
+    return ' ($count ungültige oder gelöschte Einträge übersprungen)';
+  }
+
+  @override
+  String get feedbackLogTooLarge => 'Datei überschreitet das Limit von 5 MB';
+
+  @override
+  String get exportFormatVpxLabel => 'Verschlüsselte Sicherung (.vpx)';
+
+  @override
+  String get exportFormatVpxDesc =>
+      'Ende-zu-Ende-verschlüsselt mit Argon2id + AES-256-GCM und vollständiger Datentreue. Empfohlen für Backups und Gerätewechsel.';
+
+  @override
+  String get exportFormatJsonLabel => 'JSON-Datei (.json)';
+
+  @override
+  String get exportFormatJsonDesc =>
+      'Strukturierter Klartext mit Kategorien, benutzerdefinierten Feldern, Tags und Favoriten.';
+
+  @override
+  String get exportFormatCsvLabel => 'CSV-Tabelle (.csv)';
+
+  @override
+  String get exportFormatCsvDesc =>
+      'Standard-Klartexttabelle (UTF-8 mit BOM für Excel), kompatibel mit gängigen Passwort-Managern.';
+
+  @override
+  String get exportFormatTxtLabel => 'Klartext (.txt)';
+
+  @override
+  String get exportFormatTxtDesc =>
+      'Lesbare Eintragsblöcke zur Prüfung, zum Drucken oder zum erneuten Import in VaultPass.';
+
+  @override
+  String get templateGroupTechAndCloud => 'Tech & Cloud';
+
+  @override
+  String get templateGroupSocial => 'Soziales';
+
+  @override
+  String get templateGroupShoppingAndPay => 'Shopping & Zahlen';
+
+  @override
+  String get templateGroupGaming => 'Gaming';
+
+  @override
+  String get templateGroupMedia => 'Medien';
+
+  @override
+  String get templateGroupDevAndWork => 'Entwicklung & Arbeit';
+
+  @override
+  String get pwdWarn1 =>
+      'Aufeinanderfolgende Tastaturreihen sind leicht zu erraten';
+
+  @override
+  String get pwdWarn2 => 'Kurze Tastaturmuster sind leicht zu erraten';
+
+  @override
+  String get pwdWarn3 => 'Wiederholte Zeichen wie „aaa“ sind leicht zu knacken';
+
+  @override
+  String get pwdWarn4 => 'Wiederholte Muster sind kaum schwerer zu erraten';
+
+  @override
+  String get pwdWarn5 => 'Dies ist eines der 10 häufigsten Passwörter';
+
+  @override
+  String get pwdWarn6 => 'Dies ist eines der 100 häufigsten Passwörter';
+
+  @override
+  String get pwdWarn7 => 'Dies ist ein sehr häufiges Passwort';
+
+  @override
+  String get pwdWarn8 => 'Dies ähnelt einem häufig verwendeten Passwort';
+
+  @override
+  String get pwdWarn9 => 'Folgen wie „abc“ oder „1234“ sind leicht zu erraten';
+
+  @override
+  String get pwdWarn10 => 'Aktuelle Jahreszahlen sind leicht zu erraten';
+
+  @override
+  String get pwdWarn11 => 'Ein einzelnes geläufiges Wort ist leicht zu knacken';
+
+  @override
+  String get pwdWarn12 => 'Datumsangaben sind oft leicht zu erraten';
+
+  @override
+  String get pwdWarn13 => 'Vor- und Nachnamen allein sind leicht zu erraten';
+
+  @override
+  String get pwdWarn14 => 'Enthält einen häufigen Vor- oder Nachnamen';
+
+  @override
+  String get pwdWarn15 => 'Häufig verwendetes schwaches Passwort';
+
+  @override
+  String get pwdWarn16 =>
+      'Enthält schwache Wortstämme, Tastaturpfade oder Jahreszahlen';
 }

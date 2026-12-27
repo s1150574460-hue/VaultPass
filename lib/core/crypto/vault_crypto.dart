@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
@@ -11,8 +12,9 @@ import '../utils/text_encoding_repair.dart';
 import 'native_crypto.dart';
 
 class VaultDecryptionException implements Exception {
-  VaultDecryptionException(this.message);
+  VaultDecryptionException(this.message, {this.isAuthFailure = false});
   final String message;
+  final bool isAuthFailure;
 
   @override
   String toString() => 'VaultDecryptionException: $message';
@@ -259,6 +261,7 @@ class DecryptedVaultResult {
     required this.dek,
     this.repairedVaultName = false,
     this.attachments = const {},
+    this.stagedAttachmentFiles = const {},
   });
 
   final VaultHeader header;
@@ -266,6 +269,7 @@ class DecryptedVaultResult {
   final Uint8List dek;
   final bool repairedVaultName;
   final Map<String, Uint8List> attachments;
+  final Map<String, File> stagedAttachmentFiles;
 }
 
 /// Cryptographic primitives for `.vpx` vaults: Argon2id KDF + AES-256-GCM + KEK/DEK key wrapping.
@@ -443,6 +447,7 @@ class VaultCrypto {
     required Uint8List tag,
     required Uint8List key,
     Uint8List? aad,
+    String? authFailureMessage,
   }) async {
     if (key.length != 32) {
       throw ArgumentError.value(
@@ -468,7 +473,10 @@ class VaultCrypto {
             return plainNative;
           }
         } on NativeCryptoAuthException {
-          throw VaultDecryptionException('主密码错误或数据完整性校验失败');
+          throw VaultDecryptionException(
+            authFailureMessage ?? '数据解密校验失败，文件可能已损坏或密钥不匹配',
+            isAuthFailure: true,
+          );
         }
       }
 
@@ -486,7 +494,17 @@ class VaultCrypto {
     } on VaultDecryptionException {
       rethrow;
     } on SecretBoxAuthenticationError {
-      throw VaultDecryptionException('主密码错误或数据完整性校验失败');
+      throw VaultDecryptionException(
+        authFailureMessage ?? '数据解密校验失败，文件可能已损坏或密钥不匹配',
+        isAuthFailure: true,
+      );
+    } on StateError catch (e) {
+      AppDiagnostics.record(
+        'crypto.aes_gcm',
+        'AES-GCM native decrypt error',
+        error: e,
+      );
+      throw VaultDecryptionException('解密失败: ${e.message}');
     } on Exception catch (e) {
       AppDiagnostics.record(
         'crypto.aes_gcm',
@@ -514,6 +532,7 @@ class VaultCrypto {
     EncryptedBlob blob,
     Uint8List key, {
     Uint8List? aad,
+    String? authFailureMessage,
   }) async {
     try {
       final ciphertext = Uint8List.fromList(base64Decode(blob.ciphertextBase64));
@@ -525,6 +544,7 @@ class VaultCrypto {
         tag: macBytes,
         key: key,
         aad: aad,
+        authFailureMessage: authFailureMessage,
       );
     } on VaultDecryptionException {
       rethrow;
@@ -588,6 +608,7 @@ class VaultCrypto {
     required String vaultId,
     int formatVersion = VaultHeader.currentFormatVersion,
     KdfParams? kdfParams,
+    String? authFailureMessage,
   }) {
     return decryptAesGcm(
       wrappedDek,
@@ -598,6 +619,7 @@ class VaultCrypto {
         allowLegacyV1: true,
         kdfParams: kdfParams,
       ),
+      authFailureMessage: authFailureMessage ?? '主密码错误，请检查后重试',
     );
   }
 
@@ -709,7 +731,473 @@ class VaultCrypto {
   }
 
   static const int maxVpaAttachmentWireBytes = 51 * 1024 * 1024;
+  static const int maxVpxContainerFileBytes = 512 * 1024 * 1024;
+  static const int _streamingVpxThresholdBytes = 16 * 1024 * 1024;
   static final RegExp _safeAttachmentIdPattern = RegExp(r'^[a-zA-Z0-9_-]+$');
+
+  /// Streaming `.vpx` exporter that encrypts [VaultData] and streams encrypted
+  /// `.vpa` attachment files directly as Base64 into [targetFile], avoiding
+  /// multi-hundred-MB RAM spikes when exporting vaults with large attachments.
+  static Future<void> encryptVaultContainerToFile({
+    required File targetFile,
+    required VaultData data,
+    required VaultHeader header,
+    required Uint8List dek,
+    Map<String, File> attachmentFiles = const {},
+    bool useIsolate = true,
+  }) async {
+    for (final entry in attachmentFiles.entries) {
+      if (!_safeAttachmentIdPattern.hasMatch(entry.key)) {
+        throw ArgumentError('Invalid attachment ID: ${entry.key}');
+      }
+      if (!await entry.value.exists()) {
+        throw VaultDecryptionException('导出备份失败：本地缺少条目引用的加密附件 ${entry.key}');
+      }
+    }
+
+    Future<({VaultHeader header, EncryptedBlob payload})> encryptCore(
+      Uint8List activeDek,
+    ) async {
+      final updatedHeader = header.copyWith(updatedAt: DateTime.now().toUtc());
+      final payloadBytes = Uint8List.fromList(utf8.encode(data.toJsonString()));
+      try {
+        final payloadBlob = await encryptAesGcm(
+          payloadBytes,
+          activeDek,
+          aad: updatedHeader.toAadBytes(),
+        );
+        return (header: updatedHeader, payload: payloadBlob);
+      } finally {
+        zeroize(payloadBytes);
+      }
+    }
+
+    final ({VaultHeader header, EncryptedBlob payload}) core;
+    if (!useIsolate) {
+      core = await encryptCore(dek);
+    } else {
+      final dekCopy = Uint8List.fromList(dek);
+      try {
+        core = await Isolate.run(() async {
+          try {
+            return await encryptCore(dekCopy);
+          } finally {
+            zeroize(dekCopy);
+          }
+        });
+      } finally {
+        zeroize(dekCopy);
+      }
+    }
+
+    final tmpFile = File(
+      '${targetFile.path}.tmp.${DateTime.now().microsecondsSinceEpoch}',
+    );
+    final sink = tmpFile.openWrite(encoding: utf8);
+    try {
+      const encoder = JsonEncoder.withIndent('  ');
+      sink.write('{\n');
+      sink.write('  "magic": "VAULTPASS_VPX",\n');
+      sink.write(
+        '  "header": ${_indentJson(encoder.convert(core.header.toJson()), 2)},\n',
+      );
+      sink.write(
+        '  "payload": ${_indentJson(encoder.convert(core.payload.toJson()), 2)}',
+      );
+      if (attachmentFiles.isNotEmpty) {
+        sink.write(',\n  "attachments": {\n');
+        final entries = attachmentFiles.entries.toList(growable: false);
+        for (var i = 0; i < entries.length; i++) {
+          final entry = entries[i];
+          sink.write('    ${jsonEncode(entry.key)}: "');
+          await _streamFileAsBase64(entry.value, sink);
+          sink.write(i + 1 < entries.length ? '",\n' : '"\n');
+        }
+        sink.write('  }\n');
+      } else {
+        sink.write('\n');
+      }
+      sink.write('}\n');
+      await sink.flush();
+      await sink.close();
+      if (await targetFile.exists()) {
+        await targetFile.delete();
+      }
+      await tmpFile.rename(targetFile.path);
+    } catch (_) {
+      try {
+        await sink.close();
+      } catch (_) {}
+      if (await tmpFile.exists()) {
+        try {
+          await tmpFile.delete();
+        } on FileSystemException {
+          // Best-effort temp cleanup.
+        }
+      }
+      rethrow;
+    }
+  }
+
+  static String _indentJson(String prettyJson, int spaces) {
+    final pad = ' ' * spaces;
+    return prettyJson.replaceAll('\n', '\n$pad');
+  }
+
+  static Future<void> _streamFileAsBase64(File source, IOSink sink) async {
+    // 48 KiB is divisible by 3 so every full chunk base64-encodes without padding.
+    const chunkBytes = 48 * 1024;
+    final raf = await source.open(mode: FileMode.read);
+    try {
+      while (true) {
+        final chunk = await raf.read(chunkBytes);
+        if (chunk.isEmpty) break;
+        sink.write(base64Encode(chunk));
+        if (chunk.length < chunkBytes) break;
+      }
+    } finally {
+      await raf.close();
+    }
+  }
+
+  /// Decrypts a `.vpx` file directly from disk with a hard size guard and
+  /// streaming attachment extraction to [stagingDir] for large backups.
+  static Future<DecryptedVaultResult> decryptVaultContainerFromFile(
+    File sourceFile, {
+    String? masterPassword,
+    Uint8List? dek,
+    required Directory stagingDir,
+    bool useIsolate = true,
+  }) async {
+    if (!await sourceFile.exists()) {
+      throw VaultDecryptionException('备份文件不存在');
+    }
+    final fileLen = await sourceFile.length();
+    if (fileLen <= 0) {
+      throw VaultDecryptionException('无效的保险库文件格式');
+    }
+    if (fileLen > maxVpxContainerFileBytes) {
+      throw VaultDecryptionException('备份文件大小超出安全上限（最大 512 MB）');
+    }
+    if (fileLen <= _streamingVpxThresholdBytes) {
+      final raw = await sourceFile.readAsString();
+      return decryptVaultContainer(
+        raw,
+        masterPassword: masterPassword,
+        dek: dek,
+        useIsolate: useIsolate,
+      );
+    }
+
+    if (!await stagingDir.exists()) {
+      await stagingDir.create(recursive: true);
+    }
+    final extracted = await _extractLargeVpxSkeletonAndAttachments(
+      sourceFile,
+      stagingDir,
+    );
+    try {
+      final decrypted = await decryptVaultContainer(
+        extracted.skeletonJson,
+        masterPassword: masterPassword,
+        dek: dek,
+        useIsolate: useIsolate,
+      );
+      return DecryptedVaultResult(
+        header: decrypted.header,
+        data: decrypted.data,
+        dek: decrypted.dek,
+        repairedVaultName: decrypted.repairedVaultName,
+        attachments: decrypted.attachments,
+        stagedAttachmentFiles: extracted.stagedFiles,
+      );
+    } catch (_) {
+      for (final f in extracted.stagedFiles.values) {
+        try {
+          if (await f.exists()) await f.delete();
+        } on FileSystemException {
+          // Best-effort cleanup.
+        }
+      }
+      rethrow;
+    }
+  }
+
+  static Future<({String skeletonJson, Map<String, File> stagedFiles})>
+      _extractLargeVpxSkeletonAndAttachments(
+    File sourceFile,
+    Directory stagingDir,
+  ) async {
+    const int maxSkeletonBytes = 32 * 1024 * 1024;
+    final raf = await sourceFile.open(mode: FileMode.read);
+    final stagedFiles = <String, File>{};
+    final skeletonBytes = BytesBuilder(copy: false);
+    const readBufSize = 64 * 1024;
+    var buf = Uint8List(0);
+    var pos = 0;
+    var eof = false;
+
+    Future<int> nextByte() async {
+      if (pos >= buf.length) {
+        if (eof) return -1;
+        buf = await raf.read(readBufSize);
+        pos = 0;
+        if (buf.isEmpty) {
+          eof = true;
+          return -1;
+        }
+      }
+      return buf[pos++];
+    }
+
+    Future<int> skipWs() async {
+      while (true) {
+        final b = await nextByte();
+        if (b == -1) return -1;
+        if (b != 0x20 && b != 0x09 && b != 0x0A && b != 0x0D) return b;
+      }
+    }
+
+    Future<String> readJsonString() async {
+      final out = <int>[];
+      var escaped = false;
+      while (true) {
+        final b = await nextByte();
+        if (b == -1) {
+          throw VaultDecryptionException('备份文件 JSON 意外截断');
+        }
+        if (escaped) {
+          out.add(b);
+          escaped = false;
+          continue;
+        }
+        if (b == 0x5C) {
+          out.add(b);
+          escaped = true;
+          continue;
+        }
+        if (b == 0x22) {
+          return jsonDecode('"${utf8.decode(out)}"') as String;
+        }
+        out.add(b);
+        if (out.length > 1024 * 1024) {
+          throw VaultDecryptionException('备份文件 JSON 字符串键过长');
+        }
+      }
+    }
+
+    Future<void> copyJsonValue(int firstByte, BytesBuilder target) async {
+      void emit(int b) {
+        target.addByte(b);
+        if (target.length > maxSkeletonBytes) {
+          throw VaultDecryptionException('备份文件元数据体超出安全上限');
+        }
+      }
+
+      emit(firstByte);
+      if (firstByte == 0x22) {
+        var escaped = false;
+        while (true) {
+          final b = await nextByte();
+          if (b == -1) throw VaultDecryptionException('备份文件 JSON 意外截断');
+          emit(b);
+          if (escaped) {
+            escaped = false;
+          } else if (b == 0x5C) {
+            escaped = true;
+          } else if (b == 0x22) {
+            return;
+          }
+        }
+      } else if (firstByte == 0x7B || firstByte == 0x5B) {
+        var depth = 1;
+        var inStr = false;
+        var escaped = false;
+        while (depth > 0) {
+          final b = await nextByte();
+          if (b == -1) throw VaultDecryptionException('备份文件 JSON 意外截断');
+          emit(b);
+          if (inStr) {
+            if (escaped) {
+              escaped = false;
+            } else if (b == 0x5C) {
+              escaped = true;
+            } else if (b == 0x22) {
+              inStr = false;
+            }
+          } else {
+            if (b == 0x22) {
+              inStr = true;
+            } else if (b == 0x7B || b == 0x5B) {
+              depth++;
+            } else if (b == 0x7D || b == 0x5D) {
+              depth--;
+            }
+          }
+        }
+      } else {
+        while (true) {
+          if (pos >= buf.length) {
+            if (eof) return;
+            buf = await raf.read(readBufSize);
+            pos = 0;
+            if (buf.isEmpty) {
+              eof = true;
+              return;
+            }
+          }
+          final b = buf[pos];
+          if (b == 0x2C ||
+              b == 0x7D ||
+              b == 0x5D ||
+              b == 0x20 ||
+              b == 0x09 ||
+              b == 0x0A ||
+              b == 0x0D) {
+            return;
+          }
+          pos++;
+          emit(b);
+        }
+      }
+    }
+
+    Future<void> streamAttachmentsObject() async {
+      var b = await skipWs();
+      if (b == 0x7D) return;
+      while (true) {
+        if (b != 0x22) {
+          throw VaultDecryptionException('备份附件索引格式损坏');
+        }
+        final attId = await readJsonString();
+        if (!_safeAttachmentIdPattern.hasMatch(attId)) {
+          throw VaultDecryptionException('备份附件条目格式无效: $attId');
+        }
+        final colon = await skipWs();
+        if (colon != 0x3A) {
+          throw VaultDecryptionException('备份附件索引格式损坏');
+        }
+        final openQuote = await skipWs();
+        if (openQuote != 0x22) {
+          throw VaultDecryptionException('备份附件条目格式无效: $attId');
+        }
+        final outFile = File(
+          '${stagingDir.path}${Platform.pathSeparator}$attId.vpa',
+        );
+        final outRaf = await outFile.open(mode: FileMode.write);
+        stagedFiles[attId] = outFile;
+        var decodedTotal = 0;
+        final b64Buf = StringBuffer();
+        try {
+          while (true) {
+            final ch = await nextByte();
+            if (ch == -1) {
+              throw VaultDecryptionException('备份附件编码被截断: $attId');
+            }
+            if (ch == 0x22) break;
+            if (ch == 0x20 || ch == 0x09 || ch == 0x0A || ch == 0x0D) {
+              continue;
+            }
+            if (ch == 0x5C) {
+              throw VaultDecryptionException('备份附件编码损坏: $attId');
+            }
+            b64Buf.writeCharCode(ch);
+            if (b64Buf.length >= 65536) {
+              final chunkStr = b64Buf.toString();
+              b64Buf.clear();
+              final decoded = base64Decode(chunkStr);
+              decodedTotal += decoded.length;
+              if (decodedTotal > maxVpaAttachmentWireBytes) {
+                throw VaultDecryptionException('备份附件大小超出安全上限: $attId');
+              }
+              await outRaf.writeFrom(decoded);
+            }
+          }
+          if (b64Buf.isNotEmpty) {
+            final decoded = base64Decode(b64Buf.toString());
+            decodedTotal += decoded.length;
+            if (decodedTotal > maxVpaAttachmentWireBytes) {
+              throw VaultDecryptionException('备份附件大小超出安全上限: $attId');
+            }
+            await outRaf.writeFrom(decoded);
+          }
+          await outRaf.flush();
+        } on FormatException {
+          throw VaultDecryptionException('备份附件编码损坏: $attId');
+        } finally {
+          await outRaf.close();
+        }
+
+        final sep = await skipWs();
+        if (sep == 0x7D) return;
+        if (sep != 0x2C) {
+          throw VaultDecryptionException('备份附件索引格式损坏');
+        }
+        b = await skipWs();
+      }
+    }
+
+    try {
+      final first = await skipWs();
+      if (first != 0x7B) {
+        throw VaultDecryptionException('无效的保险库文件格式');
+      }
+      skeletonBytes.addByte(0x7B);
+      var firstField = true;
+      var b = await skipWs();
+      while (b != 0x7D) {
+        if (b != 0x22) {
+          throw VaultDecryptionException('无效的保险库文件格式');
+        }
+        final key = await readJsonString();
+        final colon = await skipWs();
+        if (colon != 0x3A) {
+          throw VaultDecryptionException('无效的保险库文件格式');
+        }
+        final valStart = await skipWs();
+        if (valStart == -1) {
+          throw VaultDecryptionException('无效的保险库文件格式');
+        }
+        if (key == 'attachments') {
+          if (valStart == 0x7B) {
+            await streamAttachmentsObject();
+          } else if (valStart == 0x6E) {
+            final tmp = BytesBuilder();
+            await copyJsonValue(valStart, tmp);
+          } else {
+            throw VaultDecryptionException('备份附件索引格式损坏');
+          }
+        } else {
+          if (!firstField) skeletonBytes.addByte(0x2C);
+          firstField = false;
+          skeletonBytes.add(utf8.encode('${jsonEncode(key)}:'));
+          await copyJsonValue(valStart, skeletonBytes);
+        }
+        final sep = await skipWs();
+        if (sep == 0x7D) break;
+        if (sep != 0x2C) {
+          throw VaultDecryptionException('无效的保险库文件格式');
+        }
+        b = await skipWs();
+      }
+      skeletonBytes.addByte(0x7D);
+      return (
+        skeletonJson: utf8.decode(skeletonBytes.takeBytes()),
+        stagedFiles: stagedFiles,
+      );
+    } catch (_) {
+      for (final f in stagedFiles.values) {
+        try {
+          if (await f.exists()) await f.delete();
+        } on FileSystemException {
+          // Best-effort cleanup.
+        }
+      }
+      rethrow;
+    } finally {
+      await raf.close();
+    }
+  }
 
   /// Encrypts [VaultData] + [VaultHeader] into a `.vpx` JSON envelope.
   /// Optionally bundles encrypted `.vpa` attachments keyed by attachment ID.
@@ -912,6 +1400,7 @@ class VaultCrypto {
         payloadBlob,
         resolvedDek,
         aad: header.toAadBytes(),
+        authFailureMessage: '备份文件数据校验失败，文件可能已损坏',
       );
       final VaultData data;
       try {

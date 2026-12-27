@@ -15,8 +15,18 @@ data class AutofillEntry(
     val username: String,
     val password: String,
     val domain: String,
+    val domains: List<String> = emptyList(),
     val totpUri: String = "",
-)
+) {
+    val allDomains: List<String>
+        get() = if (domains.isNotEmpty()) {
+            domains
+        } else if (domain.isNotEmpty()) {
+            listOf(domain)
+        } else {
+            emptyList()
+        }
+}
 
 data class AutofillMatch(
     val entry: AutofillEntry,
@@ -39,6 +49,7 @@ data class PendingAutofillPickToken(
 
 object AutofillSessionStore {
     private const val PICK_TOKEN_TTL_MS = 300_000L
+    private const val PENDING_SAVE_TTL_MS = 300_000L
     private val secureRandom = SecureRandom()
 
     @Volatile
@@ -49,6 +60,9 @@ object AutofillSessionStore {
 
     @Volatile
     private var pendingSave: PendingSaveCredential? = null
+
+    @Volatile
+    private var pendingSaveCreatedAtMs: Long = 0L
 
     @Volatile
     private var pendingPickToken: PendingAutofillPickToken? = null
@@ -106,6 +120,8 @@ object AutofillSessionStore {
     fun clear() {
         entries = emptyList()
         unlocked = false
+        pendingSave = null
+        pendingSaveCreatedAtMs = 0L
     }
 
     fun isUnlocked(): Boolean = unlocked
@@ -118,13 +134,25 @@ object AutofillSessionStore {
     @Synchronized
     fun setPendingSave(cred: PendingSaveCredential?) {
         pendingSave = cred
+        pendingSaveCreatedAtMs = if (cred != null) SystemClock.elapsedRealtime() else 0L
     }
 
-    fun getPendingSave(): PendingSaveCredential? = pendingSave
+    @Synchronized
+    fun getPendingSave(): PendingSaveCredential? {
+        val current = pendingSave ?: return null
+        val elapsed = SystemClock.elapsedRealtime() - pendingSaveCreatedAtMs
+        if (elapsed < 0L || elapsed > PENDING_SAVE_TTL_MS) {
+            pendingSave = null
+            pendingSaveCreatedAtMs = 0L
+            return null
+        }
+        return current
+    }
 
     @Synchronized
     fun clearPendingSave() {
         pendingSave = null
+        pendingSaveCreatedAtMs = 0L
     }
 
     private val ignoredPackageSegments = setOf(
@@ -133,6 +161,28 @@ object AutofillSessionStore {
         "pro", "plus", "lite", "free", "beta", "main",
         "login", "auth", "browser",
     )
+
+    private val exactHostCloudParentSuffixes = setOf(
+        "amazonaws.com",
+        "amazonaws.com.cn",
+    )
+
+    private val equivalentDomainGroups = listOf(
+        setOf("google.com", "gmail.com", "youtube.com", "google.com.hk", "google.cn", "google.co.jp", "google.co.uk"),
+        setOf("apple.com", "icloud.com", "icloud.com.cn", "me.com", "mac.com"),
+        setOf("microsoft.com", "microsoftonline.com", "live.com", "outlook.com", "office.com", "office365.com", "msn.com", "xbox.com"),
+        setOf("taobao.com", "tmall.com", "alipay.com", "aliyun.com", "1688.com"),
+        setOf("qq.com", "wechat.com", "tencent.com"),
+        setOf("jd.com", "360buy.com"),
+        setOf("douyin.com", "bytedance.com", "feishu.cn"),
+        setOf("baidu.com"),
+    )
+
+    private val domainGroupIndex: Map<String, Int> = buildMap {
+        equivalentDomainGroups.forEachIndexed { idx, group ->
+            for (d in group) put(d, idx)
+        }
+    }
 
     private val publicMultiLevelSuffixes = setOf(
         "co.uk", "org.uk", "ac.uk", "gov.uk",
@@ -143,9 +193,14 @@ object AutofillSessionStore {
         "co.kr", "com.sg", "com.br", "com.mx",
         "co.in", "co.nz", "co.za",
         "github.io", "gitlab.io", "pages.dev",
-        "vercel.app", "netlify.app", "herokuapp.com",
-        "appspot.com", "azurewebsites.net", "amazonaws.com",
+        "vercel.app", "vercel.sh", "netlify.app", "netlify.com",
+        "herokuapp.com", "appspot.com", "azurewebsites.net",
         "cloudfront.net", "workers.dev",
+        "web.app", "firebaseapp.com", "fly.dev", "onrender.com",
+        "railway.app", "ngrok-free.app", "ngrok.io", "ngrok.app",
+        "trycloudflare.com", "hf.space", "deno.dev", "supabase.co",
+        "surge.sh", "duckdns.org", "synology.me", "myqnapcloud.com",
+        "pythonanywhere.com", "repl.co", "replit.app",
     )
 
     private val ipv4Regex = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
@@ -171,10 +226,21 @@ object AutofillSessionStore {
         if (clean.isEmpty()) return null
         val parts = clean.split('.').filter { it.isNotEmpty() }
         if (parts.size < 2) return clean
+        for (exactParent in exactHostCloudParentSuffixes) {
+            if (clean == exactParent) return null
+            if (clean.endsWith(".$exactParent")) return clean
+        }
         val lastTwo = "${parts[parts.size - 2]}.${parts[parts.size - 1]}"
         if (publicMultiLevelSuffixes.contains(lastTwo)) {
             if (parts.size < 3) return null
             return "${parts[parts.size - 3]}.$lastTwo"
+        }
+        if (parts.size >= 3) {
+            val lastThree = "${parts[parts.size - 3]}.${parts[parts.size - 2]}.${parts[parts.size - 1]}"
+            if (publicMultiLevelSuffixes.contains(lastThree)) {
+                if (parts.size < 4) return null
+                return "${parts[parts.size - 4]}.$lastThree"
+            }
         }
         return lastTwo
     }
@@ -183,6 +249,7 @@ object AutofillSessionStore {
         cleanReq: String,
         reqIsIp: Boolean,
         reqBase: String?,
+        reqGroup: Int?,
         cleanEntry: String,
     ): Boolean {
         if (cleanReq.isEmpty() || cleanEntry.isEmpty()) return false
@@ -191,7 +258,8 @@ object AutofillSessionStore {
         if (reqIsIp || isIpLiteral(cleanEntry)) return false
         if (reqBase == null) return false
         val entryBase = registrableBase(cleanEntry) ?: return false
-        return reqBase == entryBase
+        if (reqBase == entryBase) return true
+        return reqGroup != null && domainGroupIndex[entryBase] == reqGroup
     }
 
     fun findMatches(webDomain: String?, packageName: String?): List<AutofillMatch> {
@@ -205,6 +273,7 @@ object AutofillSessionStore {
 
         val reqIsIp = domain.isNotEmpty() && isIpLiteral(domain)
         val reqBase = if (domain.isNotEmpty() && !reqIsIp) registrableBase(domain) else null
+        val reqGroup = if (reqBase != null) domainGroupIndex[reqBase] else null
         val pkgParts = if (domain.isEmpty() && pkg.isNotEmpty()) {
             pkg.split('.').filter {
                 it.length >= 4 && !ignoredPackageSegments.contains(it)
@@ -214,17 +283,19 @@ object AutofillSessionStore {
         }
 
         val scored = entries.mapNotNull { entry ->
-            val eDomain = normalizeHost(entry.domain)
-            if (domain.isNotEmpty() && eDomain.isNotEmpty()) {
-                if (isStrictDomainMatchWithPrecomputed(domain, reqIsIp, reqBase, eDomain)) {
-                    val score = if (domain == eDomain) 12 else 10
-                    Triple(score, true, entry)
-                } else {
-                    null
+            val eDomains = entry.allDomains.map { normalizeHost(it) }.filter { it.isNotEmpty() }
+            if (domain.isNotEmpty() && eDomains.isNotEmpty()) {
+                var bestScore = 0
+                for (eDomain in eDomains) {
+                    if (isStrictDomainMatchWithPrecomputed(domain, reqIsIp, reqBase, reqGroup, eDomain)) {
+                        val s = if (domain == eDomain) 12 else 10
+                        if (s > bestScore) bestScore = s
+                    }
                 }
+                if (bestScore > 0) Triple(bestScore, true, entry) else null
             } else if (pkgParts.isNotEmpty()) {
                 val eTitle = entry.title.lowercase().trim()
-                if (pkgParts.any { eTitle.contains(it) || eDomain.contains(it) }) {
+                if (pkgParts.any { eTitle.contains(it) || eDomains.any { d -> d.contains(it) } }) {
                     Triple(4, false, entry)
                 } else {
                     null

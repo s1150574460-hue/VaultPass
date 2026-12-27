@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../core/diagnostics/app_diagnostics.dart';
 import '../../core/diagnostics/diagnostic_log_service.dart';
 import '../../core/platform/platform_bridge.dart';
 import '../../l10n/l10n.dart';
@@ -174,8 +175,9 @@ class _DiagnosticLogViewerDialogState
       setState(() => _loading = true);
     }
     try {
-      final stats = await DiagnosticLogService.instance.getStats();
-      final logs = await DiagnosticLogService.instance.readCombinedLogs();
+      final snapshot = await DiagnosticLogService.instance.loadViewerSnapshot();
+      final stats = snapshot.stats;
+      final logs = snapshot.logs;
       final logLines = logs.trim().isEmpty
           ? const <String>[]
           : const LineSplitter().convert(logs);
@@ -453,13 +455,17 @@ class _GitHubFeedbackDialogState extends ConsumerState<_GitHubFeedbackDialog> {
   bool _loadingLogs = true;
   bool _submitting = false;
   String _liveLogs = '';
+  int _liveLogLineCount = 0;
   String? _importedLogs;
+  int _importedLogLineCount = 0;
   String? _importedFileName;
 
   @override
   void initState() {
     super.initState();
     _importedLogs = widget.initialImportedLogs;
+    _importedLogLineCount =
+        _importedLogs != null ? _countLines(_importedLogs!) : 0;
     _importedFileName = widget.initialImportedFileName;
     _loadLiveLogs(showSpinner: false);
   }
@@ -475,12 +481,23 @@ class _GitHubFeedbackDialogState extends ConsumerState<_GitHubFeedbackDialog> {
     if (showSpinner && mounted) {
       setState(() => _loadingLogs = true);
     }
-    final logs = await DiagnosticLogService.instance.readCombinedLogs();
-    if (!mounted) return;
-    setState(() {
-      _liveLogs = logs;
-      _loadingLogs = false;
-    });
+    try {
+      final logs = await DiagnosticLogService.instance.readCombinedLogs();
+      if (!mounted) return;
+      setState(() {
+        _liveLogs = logs;
+        _liveLogLineCount = _countLines(logs);
+        _loadingLogs = false;
+      });
+    } catch (e) {
+      AppDiagnostics.record(
+        'ui.feedback',
+        'Failed to load live diagnostic logs',
+        error: e,
+      );
+      if (!mounted) return;
+      setState(() => _loadingLogs = false);
+    }
   }
 
   String get _effectiveLogs => _importedLogs ?? _liveLogs;
@@ -504,7 +521,7 @@ class _GitHubFeedbackDialogState extends ConsumerState<_GitHubFeedbackDialog> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              l10n.feedbackImportFailedToast('File exceeds 5 MB limit'),
+              l10n.feedbackImportFailedToast(l10n.feedbackLogTooLarge),
             ),
           ),
         );
@@ -517,6 +534,7 @@ class _GitHubFeedbackDialogState extends ConsumerState<_GitHubFeedbackDialog> {
       if (!mounted) return;
       setState(() {
         _importedLogs = sanitized;
+        _importedLogLineCount = _countLines(sanitized);
         _importedFileName = picked.files.single.name;
         _includeLogs = true;
       });
@@ -582,7 +600,8 @@ class _GitHubFeedbackDialogState extends ConsumerState<_GitHubFeedbackDialog> {
     final colorScheme = Theme.of(context).colorScheme;
     final borderColor = AppTheme.borderColor(context);
     final isDark = AppTheme.isDark(context);
-    final effectiveLineCount = _countLines(_effectiveLogs);
+    final effectiveLineCount =
+        _importedLogs != null ? _importedLogLineCount : _liveLogLineCount;
     final showLoggingOffBanner = !loggingEnabled &&
         !_loadingLogs &&
         _liveLogs.trim().isEmpty &&
@@ -755,11 +774,12 @@ class _GitHubFeedbackDialogState extends ConsumerState<_GitHubFeedbackDialog> {
                                         label: Text(
                                           l10n.feedbackImportedFileChip(
                                             _importedFileName ?? 'imported.log',
-                                            _countLines(_importedLogs!),
+                                            _importedLogLineCount,
                                           ),
                                         ),
                                         onDeleted: () => setState(() {
                                           _importedLogs = null;
+                                          _importedLogLineCount = 0;
                                           _importedFileName = null;
                                         }),
                                       ),

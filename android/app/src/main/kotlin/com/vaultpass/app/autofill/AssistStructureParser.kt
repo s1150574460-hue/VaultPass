@@ -95,6 +95,8 @@ object AssistStructureParser {
     fun parse(structure: AssistStructure): ParsedStructure {
         var usernameId: AutofillId? = null
         var passwordId: AutofillId? = null
+        var lastPrecedingEditTextId: AutofillId? = null
+        var lastPrecedingEditTextValue = ""
         var hasExplicitUsername = false
         var usernameValue = ""
         var passwordValue = ""
@@ -120,7 +122,10 @@ object AssistStructureParser {
             inGoneSubtree: Boolean,
         ) {
             if (isDone()) return
-            val isGone = inGoneSubtree || node.visibility == View.GONE
+            val isHidden = inGoneSubtree ||
+                node.visibility == View.GONE ||
+                node.visibility == View.INVISIBLE ||
+                node.alpha <= 0.01f
             var nodeDomain = inheritedWebDomain
             if (trustedBrowser && !node.webDomain.isNullOrEmpty()) {
                 val schemeOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -139,13 +144,15 @@ object AssistStructureParser {
                             fallbackWebDomain = candidateDomain
                         }
                     }
+                } else {
+                    nodeDomain = ""
                 }
             }
-            if (isGone && (!trustedBrowser || nodeDomain.isNotEmpty())) {
+            if (isHidden && (!trustedBrowser || nodeDomain.isNotEmpty())) {
                 return
             }
 
-            if (!isGone) {
+            if (!isHidden) {
                 val id = node.autofillId
                 if (id != null && node.autofillType != View.AUTOFILL_TYPE_NONE) {
                     val hints = node.autofillHints
@@ -180,9 +187,19 @@ object AssistStructureParser {
                         if (nodeDomain.isNotEmpty()) {
                             webDomain = nodeDomain
                         }
+                        if (usernameId == null && lastPrecedingEditTextId != null) {
+                            usernameId = lastPrecedingEditTextId
+                            usernameValue = lastPrecedingEditTextValue
+                        }
                     } else {
                         val isUsernameInput = hasAnyUsernameHint(hints) ||
                             htmlType.equals("email", ignoreCase = true) ||
+                            htmlType.equals("tel", ignoreCase = true) ||
+                            htmlName.contains("user", ignoreCase = true) ||
+                            htmlName.contains("email", ignoreCase = true) ||
+                            htmlName.contains("account", ignoreCase = true) ||
+                            htmlName.contains("login", ignoreCase = true) ||
+                            htmlName.contains("phone", ignoreCase = true) ||
                             hintText.contains("email", ignoreCase = true) ||
                             hintText.contains("user", ignoreCase = true) ||
                             hintText.contains("account", ignoreCase = true) ||
@@ -203,14 +220,10 @@ object AssistStructureParser {
                                 webDomain = nodeDomain
                             }
                         } else if (node.className?.contains("EditText") == true &&
-                            usernameId == null &&
                             passwordId == null
                         ) {
-                            usernameId = id
-                            usernameValue = extractNodeText(node)
-                            if (nodeDomain.isNotEmpty() && webDomain.isEmpty()) {
-                                webDomain = nodeDomain
-                            }
+                            lastPrecedingEditTextId = id
+                            lastPrecedingEditTextValue = extractNodeText(node)
                         }
                     }
                 }
@@ -218,7 +231,7 @@ object AssistStructureParser {
 
             if (isDone()) return
             for (i in 0 until node.childCount) {
-                walk(node.getChildAt(i), nodeDomain, isGone)
+                walk(node.getChildAt(i), nodeDomain, isHidden)
                 if (isDone()) return
             }
         }

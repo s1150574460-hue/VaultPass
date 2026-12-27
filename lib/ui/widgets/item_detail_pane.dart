@@ -7,8 +7,10 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../core/crypto/vault_crypto.dart';
 import '../../core/diagnostics/app_diagnostics.dart';
@@ -22,6 +24,7 @@ import '../screens/item_editor_screen.dart';
 import '../theme/app_theme.dart';
 import 'category_icon.dart';
 import 'totp_code_preview.dart';
+import 'vp_components.dart';
 
 /// Shared item detail content supporting both standalone screen (Mobile) and embedded pane (Desktop).
 class ItemDetailPane extends ConsumerStatefulWidget {
@@ -92,8 +95,13 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
     }
   }
 
+  bool _isMaskable(ItemField field) =>
+      field.isSensitive ||
+      field.type == FieldType.password ||
+      field.type == FieldType.pin;
+
   bool _isFieldRevealed(ItemField field, bool hideSensitive) =>
-      !field.isSensitive ||
+      !_isMaskable(field) ||
       (_fieldRevealOverrides[field.id] ?? !hideSensitive);
 
   void _applyExternalReveal(VaultItem? item, bool reveal) {
@@ -234,8 +242,12 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
       }
 
       final tmpDir = await getTemporaryDirectory();
+      final shareDir = Directory(
+        '${tmpDir.path}${Platform.pathSeparator}vp_ephemeral_share${Platform.pathSeparator}${const Uuid().v4()}',
+      );
+      await shareDir.create(recursive: true);
       final safeName = att.fileName.replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1F]'), '_');
-      final tmpFile = File('${tmpDir.path}${Platform.pathSeparator}$safeName');
+      final tmpFile = File('${shareDir.path}${Platform.pathSeparator}$safeName');
       await notifier.exportAttachmentToFile(item, att, tmpFile);
       try {
         await Share.shareXFiles([XFile(tmpFile.path)], text: att.fileName);
@@ -243,11 +255,13 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
         unawaited(
           Future<void>.delayed(const Duration(seconds: 60), () async {
             try {
-              if (await tmpFile.exists()) await tmpFile.delete();
+              if (await shareDir.exists()) {
+                await shareDir.delete(recursive: true);
+              }
             } on FileSystemException catch (e) {
               AppDiagnostics.record(
                 'ui.temp_cleanup',
-                'Failed to delete temporary decrypted attachment file',
+                'Failed to delete temporary decrypted attachment directory',
                 error: e,
                 level: AppDiagnosticLevel.error,
               );
@@ -283,6 +297,7 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
       return;
     }
     try {
+      if (!mounted) return;
       await ref.read(vaultSessionProvider.notifier).addAttachmentToItem(item, file);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -437,21 +452,23 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
     VaultSessionNotifier notifier,
   ) {
     final l10n = context.l10n;
+    final tokens = context.vpTokens;
     return [
       IconButton(
         tooltip: item.isFavorite
             ? l10n.detailUnfavoriteTooltip
             : l10n.detailFavoriteTooltip,
         icon: Icon(
-          item.isFavorite ? Icons.star_rounded : Icons.star_outline_rounded,
-          color: item.isFavorite ? Colors.amber : null,
+          LucideIcons.star,
+          size: 18,
+          color: item.isFavorite ? tokens.warning : null,
         ),
         onPressed: () => notifier.toggleFavorite(item),
       ),
       if (!item.isDeleted)
         IconButton(
           tooltip: l10n.actionEdit,
-          icon: const Icon(Icons.edit_outlined),
+          icon: const Icon(LucideIcons.pencil, size: 17.5),
           onPressed: () async {
             if (widget.onEdit != null) {
               widget.onEdit!(item);
@@ -466,6 +483,9 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
           },
         ),
       PopupMenuButton<String>(
+        position: PopupMenuPosition.under,
+        offset: const Offset(0, 4),
+        icon: const Icon(LucideIcons.ellipsisVertical, size: 18),
         onSelected: (action) async {
           if (action == 'trash') {
             await notifier.moveToTrash(item);
@@ -483,8 +503,27 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
           } else if (action == 'restore') {
             await notifier.restoreFromTrash(item);
           } else if (action == 'delete_perm') {
-            await notifier.deletePermanently(item);
-            _closeAfterRemoval();
+            final confirmed = await showDialog<bool>(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                title: Text(l10n.detailMenuDeletePerm),
+                content: Text(item.title),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx, false),
+                    child: Text(l10n.actionCancel),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(ctx, true),
+                    child: Text(l10n.actionDelete),
+                  ),
+                ],
+              ),
+            );
+            if (confirmed == true && mounted) {
+              await notifier.deletePermanently(item);
+              _closeAfterRemoval();
+            }
           } else if (action == 'history') {
             _showHistory(item);
           }
@@ -521,7 +560,7 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
       if (widget.embedded && widget.onClose != null)
         IconButton(
           tooltip: l10n.detailBackHomeTooltip,
-          icon: const Icon(Icons.close_rounded),
+          icon: const Icon(LucideIcons.x, size: 18),
           onPressed: widget.onClose,
         ),
     ];
@@ -544,7 +583,7 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
       vaultSessionProvider.select((s) => _findItem(s)),
     );
     if (item == null) {
-      return Center(
+      final content = Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -558,6 +597,11 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
             ],
           ],
         ),
+      );
+      if (widget.embedded) return content;
+      return Scaffold(
+        appBar: AppBar(),
+        body: content,
       );
     }
 
@@ -593,117 +637,84 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
       }
     }
 
-    final body = ListView(
-      primary: false,
-      padding: EdgeInsets.all(widget.embedded ? 22 : 16),
+    final tokens = context.vpTokens;
+    final cs = Theme.of(context).colorScheme;
+    final catColor = colorForCategory(item.category);
+
+    final bodyContent = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (item.isArchived && !item.isDeleted) ...[
-          Card(
-            color: Theme.of(context).colorScheme.surfaceContainerHighest,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              child: Row(
-                children: [
-                  const Icon(Icons.archive_outlined, size: 18),
-                  const SizedBox(width: 10),
-                  Expanded(child: Text(l10n.detailArchivedBanner)),
-                  TextButton(
-                    onPressed: () async {
-                      final isArchivedView =
-                          ref.read(vaultSessionProvider).filter.kind ==
-                              BrowseFilterKind.archived;
-                      await notifier.unarchiveItem(item);
-                      if (isArchivedView) {
-                        _closeAfterRemoval();
-                      }
-                    },
-                    child: Text(l10n.menuItemUnarchive),
-                  ),
-                ],
-              ),
+          VpBanner(
+            tone: VpBannerTone.warning,
+            icon: LucideIcons.archive,
+            message: l10n.detailArchivedBanner,
+            trailing: TextButton(
+              onPressed: () async {
+                final isArchivedView =
+                    ref.read(vaultSessionProvider).filter.kind ==
+                        BrowseFilterKind.archived;
+                await notifier.unarchiveItem(item);
+                if (isArchivedView) {
+                  _closeAfterRemoval();
+                }
+              },
+              child: Text(l10n.menuItemUnarchive),
             ),
           ),
           const SizedBox(height: 12),
         ],
         if (breachCount != null) ...[
-          Card(
-            color: Theme.of(context).colorScheme.errorContainer,
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.warning_amber_rounded,
-                    color: Theme.of(context).colorScheme.onErrorContainer,
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      l10n.detailBreachWarning(breachCount),
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.onErrorContainer,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+          VpBanner(
+            tone: VpBannerTone.danger,
+            icon: LucideIcons.shieldAlert,
+            message: l10n.detailBreachWarning(breachCount),
           ),
           const SizedBox(height: 12),
         ],
         if (pendingAutofill != null && !item.isDeleted && !item.isArchived) ...[
-          Card(
-            color: Theme.of(context).colorScheme.primaryContainer,
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Row(
-                children: [
-                  const Icon(Icons.auto_fix_high_rounded),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      l10n.detailAutofillTo(pendingAutofill.displayTarget),
-                    ),
-                  ),
-                  FilledButton(
-                    onPressed: () => notifier.fulfillAutofill(item),
-                    child: Text(l10n.actionFill),
-                  ),
-                ],
-              ),
+          VpBanner(
+            tone: VpBannerTone.accent,
+            icon: LucideIcons.wandSparkles,
+            message: l10n.detailAutofillTo(pendingAutofill.displayTarget),
+            trailing: FilledButton(
+              onPressed: () => notifier.fulfillAutofill(item),
+              child: Text(l10n.actionFill),
             ),
           ),
           const SizedBox(height: 12),
         ],
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(
-              children: [
-                ItemAvatar(item: item, size: 52),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        item.title,
-                        style: Theme.of(context)
-                            .textTheme
-                            .titleLarge
-                            ?.copyWith(fontWeight: FontWeight.bold),
+        VpSurfaceCard(
+          padding: const EdgeInsets.all(18),
+          child: Row(
+            children: [
+              ItemAvatar(item: item, size: 52),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.title,
+                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.2,
+                          ),
+                    ),
+                    const SizedBox(height: 6),
+                    VpBadge(
+                      label: item.category.localizedLabel(l10n),
+                      color: catColor,
+                      backgroundColor: catColor.withValues(
+                        alpha: tokens.isDark ? 0.18 : 0.10,
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        item.category.localizedLabel(l10n),
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ],
-                  ),
+                      fontSize: 11.5,
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 12),
@@ -730,166 +741,238 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
           const SizedBox(height: 12),
         ],
         if (visibleStandardFields.isNotEmpty)
-          Card(
+          VpSurfaceCard(
             child: Column(
-              children: visibleStandardFields.map((field) {
-                final fieldLabel = localizedFieldLabel(field, l10n);
-                final revealed = _isFieldRevealed(field, hideSensitive);
-                final displayValue = (field.isSensitive && !revealed)
-                    ? '•' * field.value.length.clamp(6, 16)
-                    : field.value;
-
-                return Column(
-                  children: [
-                    ListTile(
-                      title: Text(
-                        fieldLabel,
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                      subtitle: Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: Text(
-                          displayValue,
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontFamily: (field.type == FieldType.password ||
-                                    field.type == FieldType.pin ||
-                                    field.type == FieldType.cardNumber ||
-                                    field.type == FieldType.passkey)
-                                ? 'monospace'
-                                : null,
-                          ),
-                        ),
-                      ),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (field.isSensitive)
-                            IconButton(
-                              icon: Icon(
-                                revealed
-                                    ? Icons.visibility_off_outlined
-                                    : Icons.visibility_outlined,
-                              ),
-                              onPressed: () {
-                                setState(() {
-                                  _fieldRevealOverrides[field.id] = !revealed;
-                                });
-                                if (field.type == FieldType.password) {
-                                  final pwdIds =
-                                      _passwordFieldIds(item).toList();
-                                  final allRevealed = pwdIds.isNotEmpty &&
-                                      pwdIds.every(
-                                        (id) =>
-                                            _fieldRevealOverrides[id] ??
-                                            !hideSensitive,
-                                      );
-                                  widget.onRevealPasswordsChanged
-                                      ?.call(allRevealed);
-                                }
-                              },
-                            ),
-                          IconButton(
-                            icon: const Icon(Icons.copy_rounded),
-                            onPressed: () => _copy(fieldLabel, field.value),
-                          ),
-                        ],
-                      ),
+              children: [
+                for (var idx = 0; idx < visibleStandardFields.length; idx++) ...[
+                  if (idx > 0)
+                    Divider(
+                      height: 1,
+                      indent: 16,
+                      endIndent: 16,
+                      color: tokens.borderSubtle,
                     ),
-                    if (field.type == FieldType.password)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                        child: PasswordStrengthMeter(password: field.value),
-                      ),
-                  ],
-                );
-              }).toList(),
+                  Builder(
+                    builder: (context) {
+                      final field = visibleStandardFields[idx];
+                      final fieldLabel = localizedFieldLabel(field, l10n);
+                      final maskable = _isMaskable(field);
+                      final revealed = _isFieldRevealed(field, hideSensitive);
+                      final isPasswordLike = field.type == FieldType.password ||
+                          field.type == FieldType.pin;
+                      final isMonoField = isPasswordLike ||
+                          field.type == FieldType.cardNumber ||
+                          field.type == FieldType.passkey;
+
+                      final Widget valueWidget;
+                      if (maskable && !revealed) {
+                        valueWidget = Text(
+                          '•' * field.value.length.clamp(6, 16),
+                          style: AppTheme.monoStyle(
+                            context,
+                            fontSize: 16,
+                            letterSpacing: 2.0,
+                            color: cs.onSurfaceVariant,
+                          ),
+                        );
+                      } else if (isPasswordLike) {
+                        valueWidget = VpStyledPasswordText(
+                          field.value,
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w600,
+                        );
+                      } else {
+                        valueWidget = Text(
+                          field.value,
+                          style: isMonoField
+                              ? AppTheme.monoStyle(
+                                  context,
+                                  fontSize: 15,
+                                  color: cs.onSurface,
+                                )
+                              : TextStyle(
+                                  fontSize: 15,
+                                  color: cs.onSurface,
+                                  height: 1.4,
+                                ),
+                        );
+                      }
+
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          InkWell(
+                            hoverColor: tokens.hoverBg,
+                            onTap: () => _copy(fieldLabel, field.value),
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 12, 10, 12),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.center,
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          fieldLabel,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w500,
+                                            color: cs.onSurfaceVariant,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        valueWidget,
+                                      ],
+                                    ),
+                                  ),
+                                  if (maskable)
+                                    IconButton(
+                                      tooltip: revealed
+                                          ? l10n.tooltipHideContent
+                                          : l10n.tooltipShowContent,
+                                      iconSize: 17,
+                                      color: cs.onSurfaceVariant,
+                                      icon: Icon(
+                                        revealed
+                                            ? LucideIcons.eyeOff
+                                            : LucideIcons.eye,
+                                      ),
+                                      onPressed: () {
+                                        setState(() {
+                                          _fieldRevealOverrides[field.id] =
+                                              !revealed;
+                                        });
+                                        if (field.type == FieldType.password) {
+                                          final pwdIds =
+                                              _passwordFieldIds(item).toList();
+                                          final allRevealed = pwdIds
+                                                  .isNotEmpty &&
+                                              pwdIds.every(
+                                                (id) =>
+                                                    _fieldRevealOverrides[id] ??
+                                                    !hideSensitive,
+                                              );
+                                          widget.onRevealPasswordsChanged
+                                              ?.call(allRevealed);
+                                        }
+                                      },
+                                    ),
+                                  IconButton(
+                                    tooltip: l10n.pwdGenCopy,
+                                    iconSize: 16.5,
+                                    color: cs.onSurfaceVariant,
+                                    icon: const Icon(LucideIcons.copy),
+                                    onPressed: () =>
+                                        _copy(fieldLabel, field.value),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          if (field.type == FieldType.password)
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                              child:
+                                  PasswordStrengthMeter(password: field.value),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
+                ],
+              ],
             ),
           ),
         if (item.attachments.isNotEmpty || !item.isDeleted) ...[
           const SizedBox(height: 12),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Flexible(
-                        child: Text(
-                          l10n.detailAttHeader(item.attachments.length),
-                          style: Theme.of(context)
-                              .textTheme
-                              .titleSmall
-                              ?.copyWith(fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                      if (!item.isDeleted)
-                        TextButton.icon(
-                          onPressed: () => _addAttachmentQuick(item),
-                          icon: const Icon(Icons.attach_file_rounded, size: 18),
-                          label: Text(l10n.detailAttAddBtn),
-                        ),
-                    ],
-                  ),
-                  if (item.attachments.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 4),
+          VpSurfaceCard(
+            padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Flexible(
                       child: Text(
-                        l10n.detailAttEmptyHint,
-                        style: Theme.of(context).textTheme.bodySmall,
+                        l10n.detailAttHeader(item.attachments.length),
+                        style: Theme.of(context)
+                            .textTheme
+                            .titleSmall
+                            ?.copyWith(fontWeight: FontWeight.w600),
                       ),
-                    )
-                  else
-                    ...item.attachments.map((att) {
-                      final canPreview = _isPreviewableAttachment(att);
-                      return ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        leading: Icon(
-                          att.mimeType.startsWith('image/')
-                              ? Icons.image_outlined
-                              : (att.mimeType == 'application/pdf'
-                                  ? Icons.picture_as_pdf_outlined
-                                  : Icons.insert_drive_file_outlined),
-                        ),
-                        title: Text(
-                          att.fileName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        subtitle: Text(
-                          '${l10n.detailAttChunkMeta(_formatAttachmentSize(att.sizeBytes), att.chunkCount)}'
-                          '${_dateFmt.format(att.createdAt.toLocal())}',
-                        ),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (canPreview)
-                              IconButton(
-                                tooltip: l10n.detailAttPreviewTooltip,
-                                icon: const Icon(Icons.visibility_outlined),
-                                onPressed: () => _previewAttachment(item, att),
-                              ),
+                    ),
+                    if (!item.isDeleted)
+                      TextButton.icon(
+                        onPressed: () => _addAttachmentQuick(item),
+                        icon: const Icon(LucideIcons.paperclip, size: 15),
+                        label: Text(l10n.detailAttAddBtn),
+                      ),
+                  ],
+                ),
+                if (item.attachments.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      l10n.detailAttEmptyHint,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  )
+                else
+                  ...item.attachments.map((att) {
+                    final canPreview = _isPreviewableAttachment(att);
+                    return ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(
+                        att.mimeType.startsWith('image/')
+                            ? LucideIcons.image
+                            : LucideIcons.file,
+                        size: 18,
+                        color: cs.onSurfaceVariant,
+                      ),
+                      title: Text(
+                        att.fileName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: Text(
+                        '${l10n.detailAttChunkMeta(_formatAttachmentSize(att.sizeBytes), att.chunkCount)}'
+                        '${_dateFmt.format(att.createdAt.toLocal())}',
+                      ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (canPreview)
                             IconButton(
-                              tooltip: l10n.detailAttExportTooltip,
-                              icon: const Icon(Icons.download_outlined),
-                              onPressed: () => _exportAttachment(item, att),
+                              tooltip: l10n.detailAttPreviewTooltip,
+                              iconSize: 17,
+                              icon: const Icon(LucideIcons.eye),
+                              onPressed: () => _previewAttachment(item, att),
                             ),
-                            if (!item.isDeleted)
-                              IconButton(
-                                tooltip: l10n.detailAttDeleteTooltip,
-                                icon: const Icon(Icons.delete_outline_rounded),
-                                onPressed: () => _deleteAttachment(item, att),
+                          IconButton(
+                            tooltip: l10n.detailAttExportTooltip,
+                            iconSize: 17,
+                            icon: const Icon(LucideIcons.download),
+                            onPressed: () => _exportAttachment(item, att),
+                          ),
+                          if (!item.isDeleted)
+                            IconButton(
+                              tooltip: l10n.detailAttDeleteTooltip,
+                              iconSize: 17,
+                              icon: Icon(
+                                LucideIcons.trash2,
+                                color: tokens.danger,
                               ),
-                          ],
-                        ),
-                      );
-                    }),
-                ],
-              ),
+                              onPressed: () => _deleteAttachment(item, att),
+                            ),
+                        ],
+                      ),
+                    );
+                  }),
+              ],
             ),
           ),
         ],
@@ -898,16 +981,42 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
           Wrap(
             spacing: 8,
             runSpacing: 8,
-            children: item.tags.map((t) => Chip(label: Text('#$t'))).toList(),
+            children: item.tags
+                .map(
+                  (t) => VpBadge(
+                    icon: LucideIcons.tag,
+                    label: t,
+                    color: cs.onSurfaceVariant,
+                    backgroundColor: tokens.subtleSurfaceBg,
+                    pill: true,
+                  ),
+                )
+                .toList(),
           ),
         ],
-        const SizedBox(height: 16),
+        const SizedBox(height: 18),
         Text(
           l10n.detailLastUpdated(
             _dateTimeFmt.format(item.updatedAt.toLocal()),
           ),
-          style: Theme.of(context).textTheme.bodySmall,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: cs.onSurfaceVariant,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
           textAlign: TextAlign.center,
+        ),
+      ],
+    );
+
+    final body = ListView(
+      primary: false,
+      padding: EdgeInsets.all(widget.embedded ? 22 : 16),
+      children: [
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 820),
+            child: bodyContent,
+          ),
         ),
       ],
     );
@@ -923,48 +1032,20 @@ class _ItemDetailPaneState extends ConsumerState<ItemDetailPane> {
     }
 
     return Container(
-      color: AppTheme.canvasBg(context),
+      color: tokens.canvasBg,
       child: Column(
         children: [
-          Container(
-            height: 50,
-            padding: const EdgeInsets.symmetric(horizontal: 18),
-            decoration: BoxDecoration(
-              color: AppTheme.listBg(context),
-              border: Border(
-                bottom: BorderSide(color: AppTheme.borderColor(context)),
+          VpPaneHeader(
+            title: item.title,
+            badge: VpBadge(
+              label: item.category.localizedLabel(l10n),
+              color: catColor,
+              backgroundColor: catColor.withValues(
+                alpha: tokens.isDark ? 0.18 : 0.10,
               ),
+              fontSize: 11,
             ),
-            child: Row(
-              children: [
-                Flexible(
-                  child: Text(
-                    item.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: AppTheme.selectedTileBg(context),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Text(
-                    item.category.localizedLabel(l10n),
-                    style: const TextStyle(fontSize: 11.5),
-                  ),
-                ),
-                const Spacer(),
-                ..._buildActionButtons(context, item, notifier),
-              ],
-            ),
+            actions: _buildActionButtons(context, item, notifier),
           ),
           Expanded(child: body),
         ],
@@ -1062,8 +1143,9 @@ class _PrimaryTotpCardState extends ConsumerState<_PrimaryTotpCard> {
   }
 
   Future<void> _refreshTotp() async {
-    final visible = ref.read(appWindowVisibleProvider) &&
-        (!mounted || TickerMode.of(context));
+    if (!mounted) return;
+    final visible =
+        ref.read(appWindowVisibleProvider) && TickerMode.of(context);
     final rawTotp = widget.rawTotp;
     final TotpConfig? cfg = (rawTotp == null || rawTotp.trim().isEmpty)
         ? null
@@ -1138,47 +1220,78 @@ class _PrimaryTotpCardState extends ConsumerState<_PrimaryTotpCard> {
 
     final code = _totpCode;
     if (code == null) return const SizedBox.shrink();
+    final tokens = context.vpTokens;
+    final cs = Theme.of(context).colorScheme;
+    final isUrgent = _totpRemaining <= 5;
+    final accentColor = isUrgent ? tokens.danger : cs.primary;
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
-      child: Card(
-        child: ListTile(
-          leading: SizedBox(
-            width: 36,
-            height: 36,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                RepaintBoundary(
-                  child: CircularProgressIndicator(
-                    value: _totpRemaining / _totpPeriod,
-                    strokeWidth: 3.5,
+      child: VpSurfaceCard(
+        borderColor: isUrgent ? tokens.danger.withValues(alpha: 0.5) : null,
+        onTap: () => widget.onCopy(code),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 38,
+              height: 38,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  RepaintBoundary(
+                    child: CircularProgressIndicator(
+                      value: (_totpRemaining / _totpPeriod).clamp(0.0, 1.0),
+                      strokeWidth: 3.2,
+                      backgroundColor: tokens.subtleSurfaceBg,
+                      valueColor: AlwaysStoppedAnimation<Color>(accentColor),
+                    ),
                   ),
-                ),
-                Text(
-                  '$_totpRemaining',
-                  style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
+                  Text(
+                    '$_totpRemaining',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: isUrgent ? tokens.danger : cs.onSurface,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-          title: Text(
-            TotpService.formatCode(code),
-            style: const TextStyle(
-              fontFamily: 'monospace',
-              fontSize: 24,
-              fontWeight: FontWeight.bold,
-              letterSpacing: 2,
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    TotpService.formatCode(code),
+                    style: AppTheme.monoStyle(
+                      context,
+                      fontSize: 24,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 2,
+                      color: isUrgent ? tokens.danger : cs.onSurface,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    l10n.detailTotpSubtitle,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: cs.onSurfaceVariant,
+                        ),
+                  ),
+                ],
+              ),
             ),
-          ),
-          subtitle: Text(l10n.detailTotpSubtitle),
-          trailing: IconButton(
-            icon: const Icon(Icons.copy_rounded),
-            onPressed: () => widget.onCopy(code),
-          ),
+            IconButton(
+              tooltip: l10n.detailTotpCopyLabel,
+              iconSize: 17,
+              color: cs.onSurfaceVariant,
+              icon: const Icon(LucideIcons.copy),
+              onPressed: () => widget.onCopy(code),
+            ),
+          ],
         ),
       ),
     );

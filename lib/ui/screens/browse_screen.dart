@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
-import '../theme/app_theme.dart';
 import '../widgets/item_list_pane.dart';
 import '../widgets/new_item_picker.dart';
 import 'item_detail_screen.dart';
@@ -33,7 +33,7 @@ class BrowseScreen extends ConsumerWidget {
         leading: onOpenDrawer != null
             ? IconButton(
                 tooltip: l10n.browseOpenMenuTooltip,
-                icon: const Icon(Icons.menu_rounded),
+                icon: const Icon(LucideIcons.menu, size: 20),
                 onPressed: onOpenDrawer,
               )
             : null,
@@ -45,20 +45,21 @@ class BrowseScreen extends ConsumerWidget {
         actions: [
           IconButton(
             tooltip: l10n.homeToolbarLockTooltip,
-            icon: const Icon(Icons.lock_outline_rounded),
+            icon: const Icon(LucideIcons.lock, size: 19),
             onPressed: notifier.lockAll,
           ),
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: AppTheme.brandBlue,
-        foregroundColor: Colors.white,
+        backgroundColor: Theme.of(context).colorScheme.primary,
+        foregroundColor: Theme.of(context).colorScheme.onPrimary,
         onPressed: () => showNewItemCategoryPicker(context),
-        icon: const Icon(Icons.add_rounded),
+        icon: const Icon(LucideIcons.plus, size: 18),
         label: Text(l10n.actionNewItem),
       ),
       body: ItemListPane(
         highlightSelection: false,
+        keyboardNavigationEnabled: false,
         bottomPadding: 88,
         onItemTap: (item) {
           Navigator.push(

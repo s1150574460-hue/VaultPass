@@ -84,6 +84,7 @@ class _IpcSessionState {
   int sessionEpoch = 0;
   int lastRxSeq = 0;
   int txSeq = 0;
+  bool disposed = false;
   Future<void> rxQueue = Future.value();
   Future<void> txQueue = Future.value();
 
@@ -120,6 +121,7 @@ class _IpcSessionState {
   }
 
   void dispose() {
+    disposed = true;
     clearPending();
     sessionEpoch++;
     if (sessionKey != null) {
@@ -303,7 +305,13 @@ class BrowserIpcServer {
 
   Future<void> rejectPendingPairing(int connectionId) async {
     final s = _sessions[connectionId];
-    if (s == null) return;
+    if (s == null) {
+      if (_activePairingConnectionId == connectionId) {
+        _activePairingConnectionId = null;
+        onPendingPairingChanged(null);
+      }
+      return;
+    }
     final wasActive =
         _activePairingConnectionId == connectionId && s.pendingCode != null;
     s.clearPending();
@@ -526,30 +534,61 @@ class BrowserIpcServer {
       }
 
       // First-time 6-digit pairing challenge.
+      // Reject concurrent unauthenticated pairing hijacks while another active
+      // connection has a non-expired pairing dialog open on the desktop.
+      final activePairCid = _activePairingConnectionId;
+      if (activePairCid != null && activePairCid != session.connectionId) {
+        final activePairSession = _sessions[activePairCid];
+        final activeExpires = activePairSession?.pendingExpiresAt;
+        if (activePairSession != null &&
+            !activePairSession.disposed &&
+            activePairSession.pendingCode != null &&
+            activeExpires != null &&
+            !_now().toUtc().isAfter(activeExpires)) {
+          await _sendJson(session.connectionId, {
+            'type': 'error',
+            'code': 'PAIR_BUSY',
+            'message': '桌面端已有正在进行的配对请求，请先完成或取消当前配对',
+          });
+          return;
+        }
+        activePairSession?.clearPending();
+        _activePairingConnectionId = null;
+      }
+
       final code = _generate6DigitCode();
       final expiresAt = _now().toUtc().add(const Duration(minutes: 2));
 
+      final pairKey = await _hkdfDerive(
+        sharedBytes,
+        salt: serverNonce,
+        info: 'vaultpass-pair-v1',
+      );
+      final pairingSecret = await _hkdfDerive(
+        sharedBytes,
+        salt: serverNonce,
+        info: 'vaultpass-pairing-secret-v1|$code',
+      );
+      final sessionKey = await _hkdfDerive(
+        sharedBytes,
+        salt: serverNonce,
+        info: 'vaultpass-session-v1|$clientId',
+      );
+      if (session.disposed || _sessions[session.connectionId] != session) {
+        VaultCrypto.zeroize(pairKey);
+        VaultCrypto.zeroize(pairingSecret);
+        VaultCrypto.zeroize(sessionKey);
+        return;
+      }
       session.pendingClientName = clientName;
       session.pendingOrigin = origin;
       session.pendingCode = code;
       session.pendingExpiresAt = expiresAt;
       session.remainingAttempts = 3;
       session.pendingServerNonce = Uint8List.fromList(serverNonce);
-      session.pendingPairKey = await _hkdfDerive(
-        sharedBytes,
-        salt: serverNonce,
-        info: 'vaultpass-pair-v1',
-      );
-      session.pendingPairingSecret = await _hkdfDerive(
-        sharedBytes,
-        salt: serverNonce,
-        info: 'vaultpass-pairing-secret-v1|$code',
-      );
-      session.pendingSessionKey = await _hkdfDerive(
-        sharedBytes,
-        salt: serverNonce,
-        info: 'vaultpass-session-v1|$clientId',
-      );
+      session.pendingPairKey = pairKey;
+      session.pendingPairingSecret = pairingSecret;
+      session.pendingSessionKey = sessionKey;
 
       _activePairingConnectionId = session.connectionId;
       onPendingPairingChanged(
@@ -619,6 +658,7 @@ class BrowserIpcServer {
     }
 
     final expected = await _hmacMac(pairKey, 'pair|$clientId|$code');
+    if (session.disposed || _sessions[session.connectionId] != session) return;
     final matched =
         proofBytes != null && _constantTimeEquals(expected, proofBytes);
 
@@ -964,17 +1004,15 @@ class BrowserIpcServer {
           };
         }
         final nowUtc = _now().toUtc();
-        if (mode == 'password') {
-          final remainingSec = _remainingCooldownSeconds(cooldownKey, nowUtc);
-          if (remainingSec > 0) {
-            return {
-              'id': reqId,
-              'ok': false,
-              'code': 'UNLOCK_RATE_LIMITED',
-              'error': '密码错误次数过多，请 $remainingSec 秒后再试',
-              'data': {'retryAfterSeconds': remainingSec},
-            };
-          }
+        final remainingSec = _remainingCooldownSeconds(cooldownKey, nowUtc);
+        if (remainingSec > 0) {
+          return {
+            'id': reqId,
+            'ok': false,
+            'code': 'UNLOCK_RATE_LIMITED',
+            'error': '${mode == 'pin' ? 'PIN 码' : '密码'}错误次数过多，请 $remainingSec 秒后再试',
+            'data': {'retryAfterSeconds': remainingSec},
+          };
         }
         if (_unlockInFlight) {
           return {
@@ -992,11 +1030,9 @@ class BrowserIpcServer {
             mode: mode,
           );
           if (result.ok) {
-            if (mode == 'password') {
-              _clearCooldownForKey(cooldownKey);
-              if (result.vaultId != null && result.vaultId!.isNotEmpty) {
-                _clearCooldownForKey(result.vaultId!);
-              }
+            _clearCooldownForKey(cooldownKey);
+            if (result.vaultId != null && result.vaultId!.isNotEmpty) {
+              _clearCooldownForKey(result.vaultId!);
             }
             return {
               'id': reqId,
@@ -1012,7 +1048,7 @@ class BrowserIpcServer {
           final failureCode = (result.code != null && result.code!.isNotEmpty)
               ? result.code!
               : 'UNLOCK_FAILED';
-          if (mode == 'password' && failureCode == 'INVALID_PASSWORD') {
+          if (failureCode == 'INVALID_PASSWORD') {
             final effectiveKey =
                 (result.vaultId != null && result.vaultId!.isNotEmpty)
                     ? result.vaultId!
@@ -1028,7 +1064,7 @@ class BrowserIpcServer {
                 'ok': false,
                 'code': 'UNLOCK_RATE_LIMITED',
                 'error':
-                    '密码错误次数过多，请 ${unlockCooldownDuration.inSeconds} 秒后再试',
+                    '${mode == 'pin' ? 'PIN 码' : '密码'}错误次数过多，请 ${unlockCooldownDuration.inSeconds} 秒后再试',
                 'data': {
                   'retryAfterSeconds': unlockCooldownDuration.inSeconds,
                   if (result.canUsePin != null) 'canUsePin': result.canUsePin,
@@ -1111,7 +1147,7 @@ class BrowserIpcServer {
         final itemId = params['itemId'] as String? ?? '';
         final url = params['url'] as String? ?? '';
         final item = getActiveItems().where((i) => i.id == itemId).firstOrNull;
-        if (item == null) {
+        if (item == null || item.isDeleted || item.isArchived) {
           return {
             'id': reqId,
             'ok': false,
@@ -1135,7 +1171,8 @@ class BrowserIpcServer {
             'error': '当前页面域名与凭据域名不匹配',
           };
         }
-        final totpCfg = _parseItemTotp(item);
+        final summary = _extractItemCredentialSummary(item);
+        final totpCfg = summary.totpCfg;
         final liveTotp = totpCfg != null
             ? await _computeLiveTotp(totpCfg, _now().toUtc())
             : null;
@@ -1145,10 +1182,10 @@ class BrowserIpcServer {
           'data': {
             'id': item.id,
             'title': item.title,
-            'username': item.preferredAutofillAccount ?? '',
-            'email': item.primaryEmail ?? '',
-            'phone': item.primaryPhone ?? '',
-            'accountName': item.primaryUsername ?? '',
+            'username': summary.preferredAccount,
+            'email': summary.email,
+            'phone': summary.phone,
+            'accountName': summary.accountName,
             'password': item.primaryPassword ?? '',
             'totp': liveTotp?.code ?? '',
             if (liveTotp != null) ...{
@@ -1385,6 +1422,23 @@ class BrowserIpcServer {
     return list.isEmpty ? null : list.first;
   }
 
+  /// Strict single-URL host extractor for live browser tab / RPC URLs.
+  /// Rejects non-HTTP(S) schemes, multi-token delimiter strings, and schemeless
+  /// URIs (e.g. `file:///a;github.com`, `mailto:user@github.com`).
+  static String? extractTabHost(String rawUrl) {
+    final clean = rawUrl.trim();
+    if (clean.isEmpty) return null;
+    if (RegExp(r'[\s,;，；\r\n]').hasMatch(clean)) return null;
+    final uri = Uri.tryParse(clean);
+    if (uri == null || !uri.hasScheme) return null;
+    final scheme = uri.scheme.toLowerCase();
+    if (scheme != 'http' && scheme != 'https') return null;
+    if (uri.host.isEmpty) return null;
+    final norm = _normalizeHost(uri.host);
+    if (!_looksLikeValidHost(norm)) return null;
+    return norm;
+  }
+
   static String? _extractSingleHost(String rawToken) {
     var clean = rawToken.trim();
     while (clean.isNotEmpty &&
@@ -1494,6 +1548,14 @@ class BrowserIpcServer {
     return map;
   }();
 
+  /// Multi-depth cloud infrastructure domains where tenant isolation lives at
+  /// variable depth (e.g. `bucket.s3.amazonaws.com`, `bucket.s3.us-east-1.amazonaws.com`,
+  /// `app.us-east-1.elb.amazonaws.com`) and must never match across sibling tenants.
+  static const Set<String> _exactHostCloudParentSuffixes = {
+    'amazonaws.com',
+    'amazonaws.com.cn',
+  };
+
   static const Set<String> _multiLabelPublicSuffixes = {
     'co.uk',
     'org.uk',
@@ -1525,13 +1587,33 @@ class BrowserIpcServer {
     'gitlab.io',
     'pages.dev',
     'vercel.app',
+    'vercel.sh',
     'netlify.app',
+    'netlify.com',
     'herokuapp.com',
     'appspot.com',
     'azurewebsites.net',
-    'amazonaws.com',
     'cloudfront.net',
     'workers.dev',
+    'web.app',
+    'firebaseapp.com',
+    'fly.dev',
+    'onrender.com',
+    'railway.app',
+    'ngrok-free.app',
+    'ngrok.io',
+    'ngrok.app',
+    'trycloudflare.com',
+    'hf.space',
+    'deno.dev',
+    'supabase.co',
+    'surge.sh',
+    'duckdns.org',
+    'synology.me',
+    'myqnapcloud.com',
+    'pythonanywhere.com',
+    'repl.co',
+    'replit.app',
   };
 
   static String _normalizeHost(String host) {
@@ -1571,10 +1653,24 @@ class BrowserIpcServer {
     if (clean.isEmpty) return null;
     final parts = clean.split('.').where((p) => p.isNotEmpty).toList();
     if (parts.length < 2) return clean;
+    for (final exactParent in _exactHostCloudParentSuffixes) {
+      if (clean == exactParent) return null;
+      if (clean.endsWith('.$exactParent')) {
+        return clean;
+      }
+    }
     final lastTwo = '${parts[parts.length - 2]}.${parts[parts.length - 1]}';
     if (_multiLabelPublicSuffixes.contains(lastTwo)) {
       if (parts.length < 3) return null;
       return '${parts[parts.length - 3]}.$lastTwo';
+    }
+    if (parts.length >= 3) {
+      final lastThree =
+          '${parts[parts.length - 3]}.${parts[parts.length - 2]}.${parts[parts.length - 1]}';
+      if (_multiLabelPublicSuffixes.contains(lastThree)) {
+        if (parts.length < 4) return null;
+        return '${parts[parts.length - 4]}.$lastThree';
+      }
     }
     return lastTwo;
   }
@@ -1601,7 +1697,7 @@ class BrowserIpcServer {
   }
 
   static bool itemMatchesUrl(VaultItem item, String rawUrl) {
-    final tabHost = extractHost(rawUrl);
+    final tabHost = extractTabHost(rawUrl);
     if (tabHost == null) return false;
     final cleanTab = _normalizeHost(tabHost);
     if (cleanTab.isEmpty) return false;
@@ -1651,7 +1747,7 @@ class BrowserIpcServer {
     List<VaultItem> items,
     String rawUrl,
   ) {
-    final tabHost = extractHost(rawUrl);
+    final tabHost = extractTabHost(rawUrl);
     if (tabHost == null) return const [];
     final cleanTab = _normalizeHost(tabHost);
     if (cleanTab.isEmpty) return const [];

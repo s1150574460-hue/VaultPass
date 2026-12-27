@@ -582,6 +582,21 @@ class AppLocalizationsEs extends AppLocalizations {
   String get settingsThemeDark => 'Oscuro';
 
   @override
+  String get settingsAccentTitle => 'Color de énfasis';
+
+  @override
+  String get settingsAccentBlue => 'Azul Vault';
+
+  @override
+  String get settingsAccentIndigo => 'Índigo';
+
+  @override
+  String get settingsAccentEmerald => 'Esmeralda';
+
+  @override
+  String get settingsAccentTeal => 'Verde azulado';
+
+  @override
   String get settingsLanguage => 'Idioma';
 
   @override
@@ -2536,4 +2551,129 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get feedbackLaunchFailedToast =>
       'No se pudo abrir el navegador. El informe completo se copió al portapapeles para pegarlo en GitHub Issues';
+
+  @override
+  String get editorVaultLockedError => 'La bóveda está bloqueada';
+
+  @override
+  String get editorDiscardTitle => '¿Descartar los cambios sin guardar?';
+
+  @override
+  String get editorDiscardMessage =>
+      'Tienes cambios sin guardar. Si sales ahora se perderán.';
+
+  @override
+  String get editorDiscardBtn => 'Descartar';
+
+  @override
+  String get settingsAutofillOpenFailed =>
+      'No se pudo abrir la configuración de autocompletado del sistema. Activa VaultPass manualmente en Ajustes del sistema.';
+
+  @override
+  String importSkippedSuffix(Object count) {
+    return ' (se omitieron $count registros no válidos o eliminados)';
+  }
+
+  @override
+  String get feedbackLogTooLarge => 'El archivo supera el límite de 5 MB';
+
+  @override
+  String get exportFormatVpxLabel => 'Copia cifrada (.vpx)';
+
+  @override
+  String get exportFormatVpxDesc =>
+      'Cifrado de extremo a extremo Argon2id + AES-256-GCM con todos los datos intactos. Recomendado para copias y migración.';
+
+  @override
+  String get exportFormatJsonLabel => 'Archivo JSON (.json)';
+
+  @override
+  String get exportFormatJsonDesc =>
+      'Texto plano estructurado que conserva categorías, campos personalizados, etiquetas y favoritos.';
+
+  @override
+  String get exportFormatCsvLabel => 'Tabla CSV (.csv)';
+
+  @override
+  String get exportFormatCsvDesc =>
+      'Tabla en texto plano estándar (UTF-8 con BOM para Excel), compatible con los principales gestores.';
+
+  @override
+  String get exportFormatTxtLabel => 'Texto plano (.txt)';
+
+  @override
+  String get exportFormatTxtDesc =>
+      'Bloques legibles para revisión manual, impresión o reimportación en VaultPass.';
+
+  @override
+  String get templateGroupTechAndCloud => 'Tecnología y Nube';
+
+  @override
+  String get templateGroupSocial => 'Social';
+
+  @override
+  String get templateGroupShoppingAndPay => 'Compras y Pago';
+
+  @override
+  String get templateGroupGaming => 'Juegos';
+
+  @override
+  String get templateGroupMedia => 'Medios';
+
+  @override
+  String get templateGroupDevAndWork => 'Desarrollo y Trabajo';
+
+  @override
+  String get pwdWarn1 =>
+      'Las filas consecutivas del teclado son fáciles de adivinar';
+
+  @override
+  String get pwdWarn2 =>
+      'Los patrones cortos de teclado son fáciles de adivinar';
+
+  @override
+  String get pwdWarn3 =>
+      'Los caracteres repetidos como \"aaa\" son fáciles de descifrar';
+
+  @override
+  String get pwdWarn4 => 'Los patrones repetidos son solo un poco más seguros';
+
+  @override
+  String get pwdWarn5 => 'Esta es una de las 10 contraseñas más comunes';
+
+  @override
+  String get pwdWarn6 => 'Esta es una de las 100 contraseñas más comunes';
+
+  @override
+  String get pwdWarn7 => 'Esta es una contraseña muy común';
+
+  @override
+  String get pwdWarn8 => 'Se parece a una contraseña muy utilizada';
+
+  @override
+  String get pwdWarn9 =>
+      'Las secuencias como \"abc\" o \"1234\" son fáciles de adivinar';
+
+  @override
+  String get pwdWarn10 => 'Los años recientes son fáciles de adivinar';
+
+  @override
+  String get pwdWarn11 => 'Una sola palabra común es fácil de descifrar';
+
+  @override
+  String get pwdWarn12 => 'Las fechas suelen ser fáciles de adivinar';
+
+  @override
+  String get pwdWarn13 =>
+      'Los nombres y apellidos solos son fáciles de adivinar';
+
+  @override
+  String get pwdWarn14 => 'Contiene un nombre o apellido común';
+
+  @override
+  String get pwdWarn15 => 'Contraseña débil de uso común';
+
+  @override
+  String get pwdWarn16 =>
+      'Contiene palabras débiles, patrones de teclado o años';
 }

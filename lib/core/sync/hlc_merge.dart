@@ -8,6 +8,7 @@ import 'hlc.dart';
 /// Field-level Hybrid Logical Clock stamping and CRDT-style LWW merge engine.
 class HlcMergeEngine {
   static final Sha256 _sha256 = Sha256();
+  static final Expando<String> _itemHashCache = Expando<String>('hlcItemHash');
   static const String kTitle = 'title';
   static const String kSubtitle = 'subtitle';
   static const String kCategory = 'category';
@@ -19,6 +20,7 @@ class HlcMergeEngine {
   static const String kAttachments = 'attachments';
 
   static String fieldKey(String fieldId) => 'field:$fieldId';
+  static String attachmentKey(String attId) => 'att:$attId';
 
   static void validateItemHlcs(VaultItem item) {
     if (item.itemHlc.isNotEmpty && HlcTimestamp.tryParse(item.itemHlc) == null) {
@@ -65,12 +67,36 @@ class HlcMergeEngine {
 
   /// Stamps [next.itemHlc] and updates [next.fieldHlcs] ONLY for properties/fields
   /// that changed relative to [previous] (or all fields when [previous] is null).
+  /// Guarantees causal monotonicity over [previous]'s existing HLCs.
   static VaultItem stampItemChanges({
     VaultItem? previous,
     required VaultItem next,
     required HlcTimestamp hlc,
   }) {
-    final hlcStr = hlc.toString();
+    var effectiveHlc = hlc;
+    if (previous != null) {
+      var maxPrev = effectiveItemHlc(previous);
+      for (final raw in previous.fieldHlcs.values) {
+        final parsed = HlcTimestamp.tryParse(raw);
+        if (parsed != null && parsed.compareTo(maxPrev) > 0) {
+          maxPrev = parsed;
+        }
+      }
+      if (effectiveHlc.compareTo(maxPrev) <= 0) {
+        var nextMs = maxPrev.physicalMs;
+        var nextLogical = maxPrev.logical + 1;
+        if (nextLogical > HlcTimestamp.maxLogical) {
+          nextMs += 1;
+          nextLogical = 0;
+        }
+        effectiveHlc = HlcTimestamp(
+          physicalMs: nextMs,
+          logical: nextLogical,
+          nodeId: hlc.nodeId,
+        );
+      }
+    }
+    final hlcStr = effectiveHlc.toString();
     final map = Map<String, String>.from(previous?.fieldHlcs ?? next.fieldHlcs);
 
     if (previous == null) {
@@ -85,6 +111,9 @@ class HlcMergeEngine {
       map[kAttachments] = hlcStr;
       for (final f in next.fields) {
         map[fieldKey(f.id)] = hlcStr;
+      }
+      for (final a in next.attachments) {
+        map[attachmentKey(a.id)] = hlcStr;
       }
       return next.copyWith(itemHlc: hlcStr, fieldHlcs: map);
     }
@@ -116,6 +145,25 @@ class HlcMergeEngine {
     if (previous.iconName != next.iconName) map[kIconName] = hlcStr;
     if (!_attachmentsEqual(previous.attachments, next.attachments)) {
       map[kAttachments] = hlcStr;
+    }
+
+    final prevAtts = {for (final a in previous.attachments) a.id: a};
+    final nextAtts = {for (final a in next.attachments) a.id: a};
+    for (final a in next.attachments) {
+      final prev = prevAtts[a.id];
+      if (prev == null ||
+          prev.sha256Hex != a.sha256Hex ||
+          prev.fileName != a.fileName ||
+          prev.mimeType != a.mimeType) {
+        map[attachmentKey(a.id)] = hlcStr;
+      } else {
+        map.putIfAbsent(attachmentKey(a.id), () => prevBaseHlcStr);
+      }
+    }
+    for (final oldAttId in prevAtts.keys) {
+      if (!nextAtts.containsKey(oldAttId)) {
+        map[attachmentKey(oldAttId)] = hlcStr;
+      }
     }
 
     final prevFields = {for (final f in previous.fields) f.id: f};
@@ -170,6 +218,13 @@ class HlcMergeEngine {
     final remoteBaseHlc = effectiveItemHlc(remote);
     final mergedFieldHlcs = <String, String>{};
 
+    String canonicalValue(Object? v) {
+      if (v == null) return '';
+      if (v is DateTime) return v.toUtc().toIso8601String();
+      if (v is List || v is Map) return jsonEncode(v);
+      return v.toString();
+    }
+
     T pickProp<T>(
       String key,
       T localVal,
@@ -182,8 +237,15 @@ class HlcMergeEngine {
         mergedFieldHlcs[key] = rHlc.toString();
         return remoteVal;
       }
+      if (cmp < 0) {
+        mergedFieldHlcs[key] = lHlc.toString();
+        return localVal;
+      }
+      // Deterministic commutative tie-break when HLCs are identical.
+      final lStr = canonicalValue(localVal);
+      final rStr = canonicalValue(remoteVal);
       mergedFieldHlcs[key] = lHlc.toString();
-      return localVal;
+      return rStr.compareTo(lStr) > 0 ? remoteVal : localVal;
     }
 
     final title = pickProp(kTitle, local.title, remote.title);
@@ -197,40 +259,120 @@ class HlcMergeEngine {
     final deletedAt = pickProp(kDeletedAt, local.deletedAt, remote.deletedAt);
     final iconName = pickProp(kIconName, local.iconName, remote.iconName);
 
-    // Merge attachments
+    // Merge attachments (per-attachment HLC union + tombstone when available,
+    // deterministic canonical order to prevent multi-device WebDAV ping-pong).
     final lAttHlc =
         _effectiveFieldHlcWithBase(local, kAttachments, localBaseHlc);
     final rAttHlc =
         _effectiveFieldHlcWithBase(remote, kAttachments, remoteBaseHlc);
+    final hasPerAttHlcs = local.fieldHlcs.keys.any((k) => k.startsWith('att:')) ||
+        remote.fieldHlcs.keys.any((k) => k.startsWith('att:'));
     final List<VaultAttachment> attachments;
     final attCmp = rAttHlc.compareTo(lAttHlc);
-    if (attCmp > 0) {
+
+    if (hasPerAttHlcs || attCmp == 0) {
+      final localAttsMap = {for (final a in local.attachments) a.id: a};
+      final remoteAttsMap = {for (final a in remote.attachments) a.id: a};
+      final allAttIds = <String>{
+        ...localAttsMap.keys,
+        ...remoteAttsMap.keys,
+        for (final k in [...local.fieldHlcs.keys, ...remote.fieldHlcs.keys])
+          if (k.startsWith('att:')) k.substring(4),
+      };
+      final mergedAtts = <VaultAttachment>[];
+      for (final aid in allAttIds) {
+        final ak = attachmentKey(aid);
+        final la = localAttsMap[aid];
+        final ra = remoteAttsMap[aid];
+        final laHlc = _effectiveFieldHlcWithBase(local, ak, localBaseHlc);
+        final raHlc = _effectiveFieldHlcWithBase(remote, ak, remoteBaseHlc);
+
+        if (la != null && ra != null) {
+          final cmp = raHlc.compareTo(laHlc);
+          if (cmp > 0) {
+            mergedAtts.add(ra);
+            mergedFieldHlcs[ak] = raHlc.toString();
+          } else if (cmp < 0) {
+            mergedAtts.add(la);
+            mergedFieldHlcs[ak] = laHlc.toString();
+          } else {
+            final pickRemote =
+                jsonEncode(ra.toJson()).compareTo(jsonEncode(la.toJson())) > 0;
+            mergedAtts.add(pickRemote ? ra : la);
+            mergedFieldHlcs[ak] = laHlc.toString();
+          }
+        } else if (la != null && ra == null) {
+          final remoteDeletedWins =
+              remote.fieldHlcs.containsKey(ak) && raHlc.compareTo(laHlc) >= 0;
+          if (remoteDeletedWins) {
+            mergedFieldHlcs[ak] = raHlc.toString();
+          } else {
+            mergedAtts.add(la);
+            mergedFieldHlcs[ak] = laHlc.toString();
+          }
+        } else if (la == null && ra != null) {
+          final localDeletedWins =
+              local.fieldHlcs.containsKey(ak) && laHlc.compareTo(raHlc) >= 0;
+          if (localDeletedWins) {
+            mergedFieldHlcs[ak] = laHlc.toString();
+          } else {
+            mergedAtts.add(ra);
+            mergedFieldHlcs[ak] = raHlc.toString();
+          }
+        } else {
+          final hasL = local.fieldHlcs.containsKey(ak);
+          final hasR = remote.fieldHlcs.containsKey(ak);
+          final chosen = (hasL && hasR)
+              ? (raHlc.compareTo(laHlc) > 0 ? raHlc : laHlc)
+              : (hasL ? laHlc : (hasR ? raHlc : null));
+          if (chosen != null) {
+            mergedFieldHlcs[ak] = chosen.toString();
+          }
+        }
+      }
+      mergedAtts.sort((a, b) {
+        final tCmp = a.createdAt.toUtc().compareTo(b.createdAt.toUtc());
+        if (tCmp != 0) return tCmp;
+        return a.id.compareTo(b.id);
+      });
+      attachments = mergedAtts;
+      mergedFieldHlcs[kAttachments] =
+          attCmp >= 0 ? rAttHlc.toString() : lAttHlc.toString();
+    } else if (attCmp > 0) {
       attachments = List<VaultAttachment>.from(remote.attachments);
       mergedFieldHlcs[kAttachments] = rAttHlc.toString();
-    } else if (attCmp < 0) {
+    } else {
       attachments = List<VaultAttachment>.from(local.attachments);
       mergedFieldHlcs[kAttachments] = lAttHlc.toString();
-    } else {
-      final byId = <String, VaultAttachment>{};
-      for (final a in local.attachments) {
-        byId[a.id] = a;
-      }
-      for (final a in remote.attachments) {
-        byId.putIfAbsent(a.id, () => a);
-      }
-      attachments = byId.values.toList();
-      if (attachments.isNotEmpty) {
-        mergedFieldHlcs[kAttachments] = lAttHlc.toString();
-      }
     }
 
-    // Merge individual fields + field deletion tombstones
+    // Merge individual fields + field deletion tombstones using a strictly
+    // commutative canonical primary ordering so both devices produce identical hashes.
     final localFieldsMap = {for (final f in local.fields) f.id: f};
     final remoteFieldsMap = {for (final f in remote.fields) f.id: f};
+    final baseCmp = remoteBaseHlc.compareTo(localBaseHlc);
+    final bool remoteLeadsOrder;
+    if (baseCmp != 0) {
+      remoteLeadsOrder = baseCmp > 0;
+    } else {
+      final localOrderSig = local.fields.map((f) => f.id).join('\x00');
+      final remoteOrderSig = remote.fields.map((f) => f.id).join('\x00');
+      final sigCmp = remoteOrderSig.compareTo(localOrderSig);
+      if (sigCmp != 0) {
+        remoteLeadsOrder = sigCmp > 0;
+      } else {
+        remoteLeadsOrder = jsonEncode(remote.fields.map((f) => f.toJson()).toList())
+                .compareTo(jsonEncode(local.fields.map((f) => f.toJson()).toList())) >
+            0;
+      }
+    }
+    final primaryFields = remoteLeadsOrder ? remote.fields : local.fields;
+    final secondaryFields = remoteLeadsOrder ? local.fields : remote.fields;
+    final primaryIds = {for (final f in primaryFields) f.id};
     final orderedFieldIds = <String>[
-      for (final f in local.fields) f.id,
-      for (final f in remote.fields)
-        if (!localFieldsMap.containsKey(f.id)) f.id,
+      for (final f in primaryFields) f.id,
+      for (final f in secondaryFields)
+        if (!primaryIds.contains(f.id)) f.id,
     ];
     final tombstoneFieldIds = <String>{
       for (final k in [...local.fieldHlcs.keys, ...remote.fieldHlcs.keys])
@@ -246,26 +388,33 @@ class HlcMergeEngine {
       final rHlc = _effectiveFieldHlcWithBase(remote, fk, remoteBaseHlc);
 
       if (lf != null && rf != null) {
-        if (rHlc.compareTo(lHlc) > 0) {
+        final fCmp = rHlc.compareTo(lHlc);
+        if (fCmp > 0) {
           mergedFields.add(rf);
           mergedFieldHlcs[fk] = rHlc.toString();
-        } else {
+        } else if (fCmp < 0) {
           mergedFields.add(lf);
+          mergedFieldHlcs[fk] = lHlc.toString();
+        } else {
+          final pickRemote =
+              jsonEncode(rf.toJson()).compareTo(jsonEncode(lf.toJson())) > 0;
+          mergedFields.add(pickRemote ? rf : lf);
           mergedFieldHlcs[fk] = lHlc.toString();
         }
       } else if (lf != null && rf == null) {
-        final remoteDeletedLater =
-            remote.fieldHlcs.containsKey(fk) && rHlc.compareTo(lHlc) > 0;
-        if (remoteDeletedLater) {
+        // Consistent deletion-wins tie-break on exact equal HLC (commutative).
+        final remoteDeletedWins =
+            remote.fieldHlcs.containsKey(fk) && rHlc.compareTo(lHlc) >= 0;
+        if (remoteDeletedWins) {
           mergedFieldHlcs[fk] = rHlc.toString();
         } else {
           mergedFields.add(lf);
           mergedFieldHlcs[fk] = lHlc.toString();
         }
       } else if (lf == null && rf != null) {
-        final localDeletedLater =
+        final localDeletedWins =
             local.fieldHlcs.containsKey(fk) && lHlc.compareTo(rHlc) >= 0;
-        if (localDeletedLater) {
+        if (localDeletedWins) {
           mergedFieldHlcs[fk] = lHlc.toString();
         } else {
           mergedFields.add(rf);
@@ -277,10 +426,20 @@ class HlcMergeEngine {
     for (final tid in tombstoneFieldIds) {
       final fk = fieldKey(tid);
       if (!mergedFieldHlcs.containsKey(fk)) {
-        final lHlc = _effectiveFieldHlcWithBase(local, fk, localBaseHlc);
-        final rHlc = _effectiveFieldHlcWithBase(remote, fk, remoteBaseHlc);
-        mergedFieldHlcs[fk] =
-            (rHlc.compareTo(lHlc) > 0 ? rHlc : lHlc).toString();
+        final hasLocal = local.fieldHlcs.containsKey(fk);
+        final hasRemote = remote.fieldHlcs.containsKey(fk);
+        final lHlc = hasLocal
+            ? _effectiveFieldHlcWithBase(local, fk, localBaseHlc)
+            : null;
+        final rHlc = hasRemote
+            ? _effectiveFieldHlcWithBase(remote, fk, remoteBaseHlc)
+            : null;
+        final chosen = (lHlc != null && rHlc != null)
+            ? (rHlc.compareTo(lHlc) > 0 ? rHlc : lHlc)
+            : (lHlc ?? rHlc);
+        if (chosen != null) {
+          mergedFieldHlcs[fk] = chosen.toString();
+        }
       }
     }
 
@@ -290,7 +449,11 @@ class HlcMergeEngine {
       historyByKey['${h.value}|${h.changedAt.toUtc().toIso8601String()}'] = h;
     }
     final mergedHistory = historyByKey.values.toList()
-      ..sort((a, b) => a.changedAt.compareTo(b.changedAt));
+      ..sort((a, b) {
+        final tCmp = a.changedAt.compareTo(b.changedAt);
+        if (tCmp != 0) return tCmp;
+        return a.value.compareTo(b.value);
+      });
 
     final maxHlc =
         remoteBaseHlc.compareTo(localBaseHlc) > 0 ? remoteBaseHlc : localBaseHlc;
@@ -300,6 +463,11 @@ class HlcMergeEngine {
     final createdAt = remote.createdAt.isBefore(local.createdAt)
         ? remote.createdAt
         : local.createdAt;
+
+    final sortedFieldHlcs = <String, String>{
+      for (final k in (mergedFieldHlcs.keys.toList()..sort()))
+        k: mergedFieldHlcs[k]!,
+    };
 
     final merged = VaultItem(
       id: local.id,
@@ -317,12 +485,16 @@ class HlcMergeEngine {
       passwordHistory: mergedHistory,
       attachments: attachments,
       itemHlc: maxHlc.toString(),
-      fieldHlcs: mergedFieldHlcs,
+      fieldHlcs: sortedFieldHlcs,
       iconName: iconName,
     );
 
-    final changedFromLocal = !_contentEquals(merged, local);
-    final changedFromRemote = !_contentEquals(merged, remote);
+    final changedFromLocal = !_contentEquals(merged, local) ||
+        merged.itemHlc != local.itemHlc ||
+        !_mapEquals(merged.fieldHlcs, local.fieldHlcs);
+    final changedFromRemote = !_contentEquals(merged, remote) ||
+        merged.itemHlc != remote.itemHlc ||
+        !_mapEquals(merged.fieldHlcs, remote.fieldHlcs);
     return (
       merged: merged,
       changedFromLocal: changedFromLocal,
@@ -331,14 +503,35 @@ class HlcMergeEngine {
   }
 
   /// Canonical SHA-256 hash of [item] used by remote `manifest.json` diffing.
+  /// Memoized per immutable [VaultItem] instance to avoid O(N) re-hashing on every sync.
   static Future<String> computeItemHash(VaultItem item) async {
-    final encoded = utf8.encode(jsonEncode(item.toJson()));
+    final cached = _itemHashCache[item];
+    if (cached != null) return cached;
+    final json = item.toJson();
+    final rawHlcs = json['fieldHlcs'];
+    if (rawHlcs is Map && rawHlcs.isNotEmpty) {
+      final sortedKeys = rawHlcs.keys.map((e) => e.toString()).toList()..sort();
+      json['fieldHlcs'] = <String, Object?>{
+        for (final k in sortedKeys) k: rawHlcs[k],
+      };
+    }
+    final encoded = utf8.encode(jsonEncode(json));
     final digest = await _sha256.hash(encoded);
     final sb = StringBuffer();
     for (final b in digest.bytes) {
       sb.write(b.toRadixString(16).padLeft(2, '0'));
     }
-    return sb.toString();
+    final hash = sb.toString();
+    _itemHashCache[item] = hash;
+    return hash;
+  }
+
+  static bool _mapEquals(Map<String, String> a, Map<String, String> b) {
+    if (a.length != b.length) return false;
+    for (final entry in a.entries) {
+      if (b[entry.key] != entry.value) return false;
+    }
+    return true;
   }
 
   static bool _listEquals(List<String> a, List<String> b) {
@@ -364,7 +557,10 @@ class HlcMergeEngine {
   ) {
     if (a.length != b.length) return false;
     for (var i = 0; i < a.length; i++) {
-      if (a[i].id != b[i].id || a[i].sha256Hex != b[i].sha256Hex) {
+      if (a[i].id != b[i].id ||
+          a[i].sha256Hex != b[i].sha256Hex ||
+          a[i].fileName != b[i].fileName ||
+          a[i].mimeType != b[i].mimeType) {
         return false;
       }
     }

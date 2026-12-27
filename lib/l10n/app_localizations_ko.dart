@@ -556,6 +556,21 @@ class AppLocalizationsKo extends AppLocalizations {
   String get settingsThemeDark => '다크';
 
   @override
+  String get settingsAccentTitle => '강조 색상';
+
+  @override
+  String get settingsAccentBlue => '볼트 블루';
+
+  @override
+  String get settingsAccentIndigo => '인디고';
+
+  @override
+  String get settingsAccentEmerald => '에메랄드';
+
+  @override
+  String get settingsAccentTeal => '틸';
+
+  @override
   String get settingsLanguage => '언어';
 
   @override
@@ -2468,4 +2483,123 @@ class AppLocalizationsKo extends AppLocalizations {
   @override
   String get feedbackLaunchFailedToast =>
       '브라우저를 열 수 없습니다. 전체 피드백 내용을 클립보드에 복사했으니 GitHub Issues에 붙여넣어 제출하세요';
+
+  @override
+  String get editorVaultLockedError => '보관함이 잠겨 있습니다';
+
+  @override
+  String get editorDiscardTitle => '저장하지 않은 변경 사항을 버릴까요?';
+
+  @override
+  String get editorDiscardMessage =>
+      '저장하지 않은 변경 사항이 있습니다. 지금 나가면 변경 내용이 사라집니다.';
+
+  @override
+  String get editorDiscardBtn => '버리기';
+
+  @override
+  String get settingsAutofillOpenFailed =>
+      '시스템 자동 완성 설정을 열 수 없습니다. 시스템 설정에서 VaultPass를 직접 활성화해 주세요.';
+
+  @override
+  String importSkippedSuffix(Object count) {
+    return ' (유효하지 않거나 삭제된 항목 $count개 건너뜀)';
+  }
+
+  @override
+  String get feedbackLogTooLarge => '파일 크기가 5 MB 제한을 초과했습니다';
+
+  @override
+  String get exportFormatVpxLabel => '암호화 백업 (.vpx)';
+
+  @override
+  String get exportFormatVpxDesc =>
+      'Argon2id + AES-256-GCM 종단 간 암호화로 모든 데이터를 보존합니다. 백업 및 기기 이전에 권장됩니다.';
+
+  @override
+  String get exportFormatJsonLabel => 'JSON 파일 (.json)';
+
+  @override
+  String get exportFormatJsonDesc =>
+      '카테고리, 사용자 지정 필드, 태그 및 즐겨찾기를 보존하는 구조화된 평문 형식입니다.';
+
+  @override
+  String get exportFormatCsvLabel => 'CSV 표 (.csv)';
+
+  @override
+  String get exportFormatCsvDesc =>
+      'Excel 호환 UTF-8 BOM이 포함된 일반 평문 표로 주요 비밀번호 관리자와 호환됩니다.';
+
+  @override
+  String get exportFormatTxtLabel => '일반 텍스트 (.txt)';
+
+  @override
+  String get exportFormatTxtDesc =>
+      '항목별로 정리되어 직접 확인, 인쇄 또는 VaultPass 재가져오기에 적합합니다.';
+
+  @override
+  String get templateGroupTechAndCloud => '기술 및 클라우드';
+
+  @override
+  String get templateGroupSocial => '소셜';
+
+  @override
+  String get templateGroupShoppingAndPay => '쇼핑 및 결제';
+
+  @override
+  String get templateGroupGaming => '게임';
+
+  @override
+  String get templateGroupMedia => '미디어';
+
+  @override
+  String get templateGroupDevAndWork => '개발 및 업무';
+
+  @override
+  String get pwdWarn1 => '키보드 연속 배열은 추측하기 매우 쉽습니다';
+
+  @override
+  String get pwdWarn2 => '짧은 키보드 패턴은 추측하기 쉽습니다';
+
+  @override
+  String get pwdWarn3 => '문자 반복(예: aaa)은 쉽게 해독됩니다';
+
+  @override
+  String get pwdWarn4 => '반복 패턴은 단순 반복보다 약간만 안전합니다';
+
+  @override
+  String get pwdWarn5 => '전 세계 상위 10개 고위험 비밀번호에 속합니다';
+
+  @override
+  String get pwdWarn6 => '전 세계 상위 100개 취약 비밀번호에 속합니다';
+
+  @override
+  String get pwdWarn7 => '매우 흔히 쓰이는 취약 비밀번호입니다';
+
+  @override
+  String get pwdWarn8 => '흔히 쓰이는 취약 비밀번호와 매우 유사합니다';
+
+  @override
+  String get pwdWarn9 => 'abc나 1234 같은 연속 문자는 추측하기 쉽습니다';
+
+  @override
+  String get pwdWarn10 => '최근 연도는 추측하기 쉽습니다';
+
+  @override
+  String get pwdWarn11 => '단일 일반 단어는 사전 공격에 취약합니다';
+
+  @override
+  String get pwdWarn12 => '날짜 패턴은 자주 추측됩니다';
+
+  @override
+  String get pwdWarn13 => '이름이나 성만 사용한 조합은 추측하기 쉽습니다';
+
+  @override
+  String get pwdWarn14 => '흔한 이름이나 성이 포함되어 있습니다';
+
+  @override
+  String get pwdWarn15 => '흔히 쓰이는 취약 비밀번호로 사전 공격에 쉽게 해독됩니다';
+
+  @override
+  String get pwdWarn16 => '취약한 단어, 키보드 경로 또는 연도 조합이 포함되어 있습니다';
 }

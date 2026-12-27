@@ -51,7 +51,8 @@ bool VaultPassIpcPipeServer::Start(HWND target_hwnd, UINT notify_message) {
   notify_message_ = notify_message;
   pipe_name_ = L"\\\\.\\pipe\\VaultPass_Desktop_IPC_" + user_sid_ + L"_v1";
 
-  const std::wstring sddl = L"D:P(A;;GA;;;" + user_sid_ + L")";
+  const std::wstring sddl =
+      L"D:P(A;;GA;;;" + user_sid_ + L")S:(ML;;NW;;;ME)";
   PSECURITY_DESCRIPTOR sd = nullptr;
   if (!::ConvertStringSecurityDescriptorToSecurityDescriptorW(
           sddl.c_str(), SDDL_REVISION_1, &sd, nullptr)) {
@@ -267,7 +268,9 @@ bool VaultPassIpcPipeServer::WriteExactOverlapped(HANDLE pipe, HANDLE write_ev,
 
 bool VaultPassIpcPipeServer::SendMessageToClient(int64_t connection_id,
                                                  const std::string& payload) {
-  if (!running_.load() || payload.size() > kMaxFrameBytes) return false;
+  if (!running_.load() || payload.empty() || payload.size() > kMaxFrameBytes) {
+    return false;
+  }
   std::shared_ptr<ClientEntry> client;
   {
     std::lock_guard<std::mutex> lock(clients_mutex_);
@@ -463,6 +466,10 @@ void VaultPassIpcPipeServer::AcceptLoop(HANDLE initial_pipe,
         .detach();
   }
 
+  if (pending_initial != INVALID_HANDLE_VALUE) {
+    ::CloseHandle(pending_initial);
+    pending_initial = INVALID_HANDLE_VALUE;
+  }
   ::CloseHandle(connect_ev);
   ::LocalFree(sd);
 }

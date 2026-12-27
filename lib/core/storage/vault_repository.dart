@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -11,6 +12,7 @@ import '../diagnostics/app_diagnostics.dart';
 import '../ipc/browser_ipc_protocol.dart';
 import '../models/vault_models.dart';
 import '../platform/platform_bridge.dart';
+import '../sync/hlc.dart';
 import '../sync/webdav_sync_service.dart';
 import 'attachment_store.dart';
 import 'sqlcipher_vault_store.dart';
@@ -437,9 +439,139 @@ class VaultRepository {
     );
   }
 
+  static const String _kPurgedItemsMetaKey = 'purged_items_v1';
+  static const Duration _purgedRetention = Duration(days: 90);
+  Future<void> _indexLock = Future.value();
+
+  Future<T> _withIndexLock<T>(Future<T> Function() action) {
+    final completer = Completer<T>();
+    final prev = _indexLock;
+    _indexLock = prev.then((_) async {
+      try {
+        completer.complete(await action());
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
+
+  Map<String, String> readPurgedItems(String vaultId) {
+    final store = _openStores[vaultId];
+    if (store == null || store.isClosed) return const {};
+    final raw = store.getMeta(_kPurgedItemsMetaKey);
+    if (raw == null || raw.isEmpty) return const {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) return const {};
+      final cutoffMs =
+          DateTime.now().toUtc().subtract(_purgedRetention).millisecondsSinceEpoch;
+      final out = <String, String>{};
+      for (final entry in decoded.entries) {
+        final v = entry.value;
+        if (v is! String || v.isEmpty) continue;
+        final h = HlcTimestamp.tryParse(v);
+        if (h != null && h.physicalMs >= cutoffMs) {
+          out[entry.key] = v;
+        }
+      }
+      return out;
+    } on FormatException catch (e) {
+      AppDiagnostics.record(
+        'storage.purged_items',
+        'Corrupted purged_items_v1 metadata JSON',
+        error: e,
+      );
+      return const {};
+    }
+  }
+
+  String? _serializePrunedPurgedItems(Map<String, String> purged) {
+    if (purged.isEmpty) return '';
+    final cutoffMs =
+        DateTime.now().toUtc().subtract(_purgedRetention).millisecondsSinceEpoch;
+    final pruned = <String, String>{};
+    for (final entry in purged.entries) {
+      final h = HlcTimestamp.tryParse(entry.value);
+      if (h != null && h.physicalMs >= cutoffMs) {
+        pruned[entry.key] = entry.value;
+      }
+    }
+    if (pruned.isEmpty) return '';
+    return jsonEncode(pruned);
+  }
+
+  void savePurgedItems(String vaultId, Map<String, String> purged) {
+    final store = _openStores[vaultId];
+    if (store == null || store.isClosed) return;
+    final encoded = _serializePrunedPurgedItems(purged);
+    if (encoded == null || encoded.isEmpty) {
+      store.deleteMeta(_kPurgedItemsMetaKey);
+      return;
+    }
+    store.setMeta(_kPurgedItemsMetaKey, encoded);
+  }
+
+  static const String _kHlcLastMetaKey = 'hlc_last_v1';
+  static const String _kLastSyncedItemIdsMetaKey = 'last_synced_item_ids_v1';
+
+  String? readHlcLast(String vaultId) {
+    final store = _openStores[vaultId];
+    if (store == null || store.isClosed) return null;
+    final raw = store.getMeta(_kHlcLastMetaKey);
+    return (raw == null || raw.isEmpty) ? null : raw;
+  }
+
+  void saveHlcLast(String vaultId, String hlcStr) {
+    final store = _openStores[vaultId];
+    if (store == null || store.isClosed) return;
+    if (hlcStr.isEmpty) return;
+    store.setMeta(_kHlcLastMetaKey, hlcStr);
+  }
+
+  Set<String> readLastSyncedItemIds(String vaultId) {
+    final store = _openStores[vaultId];
+    if (store == null || store.isClosed) return const {};
+    final raw = store.getMeta(_kLastSyncedItemIdsMetaKey);
+    if (raw == null || raw.isEmpty) return const {};
+    try {
+      final list = jsonDecode(raw);
+      if (list is! List) return const {};
+      return list.whereType<String>().toSet();
+    } on FormatException {
+      return const {};
+    }
+  }
+
+  void saveLastSyncedItemIds(String vaultId, Iterable<String> itemIds) {
+    final store = _openStores[vaultId];
+    if (store == null || store.isClosed) return;
+    store.setMeta(
+      _kLastSyncedItemIdsMetaKey,
+      jsonEncode(itemIds.toSet().toList(growable: false)),
+    );
+  }
+
+  Future<void> updateHeaderFromSync(
+    UnlockedVault vault,
+    VaultHeader newHeader,
+  ) async {
+    await _saveHeaderOnly(vault, newHeader);
+  }
+
   Future<VaultHeader> _readHeaderFile(File headerFile) async {
     if (!await headerFile.exists()) {
-      throw VaultDecryptionException('保险库密钥头信息 (.vph) 不存在');
+      final bakFile = File('${headerFile.path}.bak');
+      if (await bakFile.exists()) {
+        AppDiagnostics.record(
+          'storage.header',
+          'Recovering missing .vph header from .bak',
+          level: AppDiagnosticLevel.warning,
+        );
+        await bakFile.rename(headerFile.path);
+      } else {
+        throw VaultDecryptionException('保险库密钥头信息 (.vph) 不存在');
+      }
     }
     final String raw;
     try {
@@ -487,9 +619,21 @@ class VaultRepository {
     return File('${dir.path}${Platform.pathSeparator}vaults_index.json');
   }
 
-  Future<List<VaultSummary>> listVaults() async {
+  Future<List<VaultSummary>> _readRawVaultIndex() async {
     final file = await _indexFile();
-    if (!await file.exists()) return [];
+    if (!await file.exists()) {
+      final bakFile = File('${file.path}.bak');
+      if (await bakFile.exists()) {
+        AppDiagnostics.record(
+          'storage.index',
+          'Recovering missing vaults_index.json from .bak',
+          level: AppDiagnosticLevel.warning,
+        );
+        await bakFile.rename(file.path);
+      } else {
+        return [];
+      }
+    }
     final String raw;
     try {
       raw = await file.readAsString();
@@ -504,16 +648,9 @@ class VaultRepository {
     }
     try {
       final list = jsonDecode(raw) as List<dynamic>;
-      final summaries = list
+      return list
           .map((e) => VaultSummary.fromJson(e as Map<String, dynamic>))
           .toList(growable: false);
-      final existsList = await Future.wait(
-        summaries.map((v) => File(v.filePath).exists()),
-      );
-      return [
-        for (var i = 0; i < summaries.length; i++)
-          if (existsList[i]) summaries[i],
-      ];
     } on FormatException catch (e) {
       AppDiagnostics.record(
         'storage.index',
@@ -537,6 +674,18 @@ class VaultRepository {
     }
   }
 
+  Future<List<VaultSummary>> listVaults() async {
+    final summaries = await _readRawVaultIndex();
+    if (summaries.isEmpty) return [];
+    final existsList = await Future.wait(
+      summaries.map((v) => File(v.filePath).exists()),
+    );
+    return [
+      for (var i = 0; i < summaries.length; i++)
+        if (existsList[i]) summaries[i],
+    ];
+  }
+
   Future<void> _saveVaultIndex(List<VaultSummary> vaults) async {
     final file = await _indexFile();
     await _atomicWriteString(
@@ -547,7 +696,7 @@ class VaultRepository {
   }
 
   Future<void> _atomicWriteString(File target, String content) async {
-    final tmp = File('${target.path}.tmp');
+    final tmp = File('${target.path}.tmp.${DateTime.now().microsecondsSinceEpoch}');
     final bak = File('${target.path}.bak');
     await tmp.writeAsString(content, flush: true);
     if (await target.exists()) {
@@ -561,6 +710,13 @@ class VaultRepository {
     } catch (e) {
       if (!await target.exists() && await bak.exists()) {
         await bak.rename(target.path);
+      }
+      if (await tmp.exists()) {
+        try {
+          await tmp.delete();
+        } on FileSystemException {
+          // Best-effort temp cleanup.
+        }
       }
       rethrow;
     }
@@ -633,8 +789,10 @@ class VaultRepository {
         createdAt: now,
       );
 
-      final existing = await listVaults();
-      await _saveVaultIndex([...existing, summary]);
+      await _withIndexLock(() async {
+        final existing = await _readRawVaultIndex();
+        await _saveVaultIndex([...existing, summary]);
+      });
 
       return UnlockedVault(
         summary: summary,
@@ -645,6 +803,18 @@ class VaultRepository {
     } catch (_) {
       closeVaultStore(vaultId);
       VaultCrypto.zeroize(keys.dek);
+      for (final f in [
+        File(dbPath),
+        File('$dbPath-wal'),
+        File('$dbPath-shm'),
+        File(headerPath),
+      ]) {
+        try {
+          if (await f.exists()) await f.delete();
+        } on FileSystemException {
+          // Best-effort cleanup after failed vault creation.
+        }
+      }
       rethrow;
     }
   }
@@ -713,8 +883,6 @@ class VaultRepository {
 
       if (header.formatVersion < VaultHeader.currentFormatVersion) {
         try {
-          final v1AadHash =
-              await SqlcipherVaultStore.computeHeaderAadSha256(header);
           final upgradedHeader = await VaultCrypto.upgradeHeaderToV2(
             legacyHeader: header,
             dek: unlocked.dek,
@@ -723,12 +891,13 @@ class VaultRepository {
           final v2AadHash =
               await SqlcipherVaultStore.computeHeaderAadSha256(upgradedHeader);
           final store = _openStores[summary.id]!;
-          store.storeHeaderAadHash(v2AadHash);
+          store.beginHeaderAadTransition(v2AadHash);
           try {
             await _writeHeaderFile(headerFile, upgradedHeader);
+            store.commitHeaderAadTransition();
           } catch (_) {
             try {
-              store.storeHeaderAadHash(v1AadHash);
+              store.rollbackHeaderAadTransition();
             } catch (rollbackError) {
               AppDiagnostics.record(
                 'storage.migration',
@@ -778,6 +947,9 @@ class VaultRepository {
           await _readHeaderFile(
             File(_headerFilePathFromDbPath(summary.filePath)),
           );
+      if (header.vaultId != summary.id) {
+        throw VaultDecryptionException('保险库头部 ID 与索引记录不匹配');
+      }
       final aadHash = await SqlcipherVaultStore.computeHeaderAadSha256(header);
       closeVaultStore(summary.id);
       final store = SqlcipherVaultStore.open(
@@ -786,6 +958,12 @@ class VaultRepository {
       );
       try {
         store.verifyHeaderAadHash(aadHash);
+        final dbVaultId = store.getMeta('vault_id');
+        if (dbVaultId != null &&
+            dbVaultId.isNotEmpty &&
+            dbVaultId != summary.id) {
+          throw VaultDecryptionException('加密数据库内部标识与索引记录不匹配');
+        }
         final data = store.loadVaultData(vaultId: header.vaultId);
         _openStores[summary.id] = store;
         return UnlockedVault(
@@ -808,12 +986,9 @@ class VaultRepository {
     _ensureSqlcipherSummary(vault.summary);
     final existing = _openStores[vault.summary.id];
     if (existing != null && !existing.isClosed) return existing;
-    final opened = SqlcipherVaultStore.open(
-      dbPath: vault.summary.filePath,
-      dek: vault.dek,
-    );
-    _openStores[vault.summary.id] = opened;
-    return opened;
+    // Fail-closed: never silently re-open a closed SQLCipher DB from a stale
+    // async worker after lockAll() has closed all stores.
+    throw VaultDecryptionException('保险库已锁定，无法写入数据库');
   }
 
   static const String _kWebDavRemoteValidatorMetaKey =
@@ -876,18 +1051,32 @@ class VaultRepository {
 
   Future<void> deleteItemPermanently(
     UnlockedVault vault,
-    String itemId,
-  ) async {
+    String itemId, {
+    Map<String, String>? purgedItemsToSave,
+  }) async {
     final store = _getOrOpenStore(vault);
-    store.deleteItemPermanently(itemId, vault.data.updatedAt);
+    store.deleteItemPermanently(
+      itemId,
+      vault.data.updatedAt,
+      purgedJsonToSave: purgedItemsToSave == null
+          ? null
+          : _serializePrunedPurgedItems(purgedItemsToSave),
+    );
   }
 
   Future<void> deleteItemsPermanently(
     UnlockedVault vault,
-    List<String> itemIds,
-  ) async {
+    List<String> itemIds, {
+    Map<String, String>? purgedItemsToSave,
+  }) async {
     final store = _getOrOpenStore(vault);
-    store.deleteItemsPermanently(itemIds, vault.data.updatedAt);
+    store.deleteItemsPermanently(
+      itemIds,
+      vault.data.updatedAt,
+      purgedJsonToSave: purgedItemsToSave == null
+          ? null
+          : _serializePrunedPurgedItems(purgedItemsToSave),
+    );
   }
 
   /// Queries SQLCipher FTS5 across open vaults for non-sensitive field matches.
@@ -908,35 +1097,80 @@ class VaultRepository {
     return matched;
   }
 
-  Future<void> saveUnlockedVault(UnlockedVault vault) async {
+  Future<VaultHeader> saveUnlockedVault(UnlockedVault vault) async {
     final store = _getOrOpenStore(vault);
     final updatedHeader =
         vault.header.copyWith(updatedAt: DateTime.now().toUtc());
     final aadHash =
         await SqlcipherVaultStore.computeHeaderAadSha256(updatedHeader);
+    store.beginHeaderAadTransition(aadHash);
     store.replaceAllItems(vault.data, headerAadSha256: aadHash);
-    await _writeHeaderFile(
-      File(_headerFilePathFromDbPath(vault.summary.filePath)),
-      updatedHeader,
-    );
+    try {
+      await _writeHeaderFile(
+        File(_headerFilePathFromDbPath(vault.summary.filePath)),
+        updatedHeader,
+      );
+      store.commitHeaderAadTransition();
+      return updatedHeader;
+    } catch (_) {
+      try {
+        store.rollbackHeaderAadTransition();
+      } catch (rollbackErr) {
+        AppDiagnostics.record(
+          'storage.header_rollback',
+          'Failed to roll back header_aad_sha256 after .vph write error',
+          error: rollbackErr,
+          level: AppDiagnosticLevel.error,
+        );
+      }
+      rethrow;
+    }
+  }
+
+  void closeStore(String vaultId) {
+    final store = _openStores.remove(vaultId);
+    store?.close();
   }
 
   Future<void> _saveHeaderOnly(UnlockedVault vault, VaultHeader newHeader) async {
     final store = _getOrOpenStore(vault);
     final aadHash =
         await SqlcipherVaultStore.computeHeaderAadSha256(newHeader);
-    store.storeHeaderAadHash(aadHash);
-    await _writeHeaderFile(
-      File(_headerFilePathFromDbPath(vault.summary.filePath)),
-      newHeader,
-    );
+    store.beginHeaderAadTransition(aadHash);
+    try {
+      await _writeHeaderFile(
+        File(_headerFilePathFromDbPath(vault.summary.filePath)),
+        newHeader,
+      );
+      store.commitHeaderAadTransition();
+    } catch (_) {
+      try {
+        store.rollbackHeaderAadTransition();
+      } catch (rollbackErr) {
+        AppDiagnostics.record(
+          'storage.header_rollback',
+          'Failed to roll back header_aad_sha256 after .vph write error',
+          error: rollbackErr,
+          level: AppDiagnosticLevel.error,
+        );
+      }
+      rethrow;
+    }
   }
 
   Future<List<VaultSummary>> updateSummary(VaultSummary updated) async {
-    final list = await listVaults();
-    final next = list.map((v) => v.id == updated.id ? updated : v).toList();
-    await _saveVaultIndex(next);
-    return next;
+    return _withIndexLock(() async {
+      final rawList = await _readRawVaultIndex();
+      final nextRaw = rawList.map((v) => v.id == updated.id ? updated : v).toList();
+      await _saveVaultIndex(nextRaw);
+      final existsList = await Future.wait(
+        nextRaw.map((v) => File(v.filePath).exists()),
+      );
+      return [
+        for (var i = 0; i < nextRaw.length; i++)
+          if (existsList[i]) nextRaw[i],
+      ];
+    });
   }
 
   Future<bool> verifyMasterPassword(
@@ -956,6 +1190,7 @@ class VaultRepository {
         vaultId: vault.header.vaultId,
         formatVersion: vault.header.formatVersion,
         kdfParams: vault.header.kdfParams,
+        authFailureMessage: '当前主密码错误，请检查后重试',
       );
       VaultCrypto.zeroize(unwrapped);
       return true;
@@ -984,6 +1219,7 @@ class VaultRepository {
         vaultId: vault.header.vaultId,
         formatVersion: vault.header.formatVersion,
         kdfParams: vault.header.kdfParams,
+        authFailureMessage: '当前主密码错误，请检查后重试',
       );
       VaultCrypto.zeroize(unwrapped);
     } finally {
@@ -999,6 +1235,12 @@ class VaultRepository {
 
     final updated = vault.copyWith(header: newHeader);
     await _saveHeaderOnly(updated, newHeader);
+    if (vault.summary.pinEnabled) {
+      await disableQuickPin(vault.summary);
+      return updated.copyWith(
+        summary: updated.summary.copyWith(pinEnabled: false),
+      );
+    }
     return updated;
   }
 
@@ -1096,6 +1338,7 @@ class VaultRepository {
         await disableQuickPin(summary);
         throw VaultDecryptionException(
           'PIN 码连续错误 $maxPinFailedAttempts 次，已停用快捷 PIN，请使用主密码解锁',
+          isAuthFailure: true,
         );
       }
       envelope.kdfParams.validate();
@@ -1120,6 +1363,7 @@ class VaultRepository {
           await disableQuickPin(summary);
           throw VaultDecryptionException(
             'PIN 码连续错误 $maxPinFailedAttempts 次，已停用快捷 PIN，请使用主密码解锁',
+            isAuthFailure: true,
           );
         }
         await _keyStore.savePinEnvelope(
@@ -1128,6 +1372,7 @@ class VaultRepository {
         );
         throw VaultDecryptionException(
           'PIN 码错误，还可尝试 ${maxPinFailedAttempts - nextFailed} 次',
+          isAuthFailure: true,
         );
       } finally {
         VaultCrypto.zeroize(kek);
@@ -1173,22 +1418,74 @@ class VaultRepository {
     );
   }
 
+  /// Streaming `.vpx` encrypted backup importer that verifies file size bounds
+  /// and extracts large attachments directly through a temporary staging directory.
+  Future<UnlockedVault> importEncryptedBackupFromFile({
+    required File backupFile,
+    required String masterPassword,
+    String? overrideName,
+    bool preserveVaultId = true,
+  }) async {
+    final dir = await _vaultsDir();
+    final stagingDir = Directory(
+      '${dir.path}${Platform.pathSeparator}.import_stage_${_uuid.v4()}',
+    );
+    try {
+      final result = await VaultCrypto.decryptVaultContainerFromFile(
+        backupFile,
+        masterPassword: masterPassword,
+        stagingDir: stagingDir,
+        useIsolate: true,
+      );
+      return await _persistImportedVault(
+        origHeader: result.header,
+        origData: result.data,
+        dek: result.dek,
+        masterPassword: masterPassword,
+        overrideName: overrideName,
+        preserveVaultId: preserveVaultId,
+        restoredAttachments: result.attachments,
+        restoredAttachmentFiles: result.stagedAttachmentFiles,
+      );
+    } finally {
+      if (await stagingDir.exists()) {
+        try {
+          await stagingDir.delete(recursive: true);
+        } on FileSystemException {
+          // Best-effort staging cleanup.
+        }
+      }
+    }
+  }
+
   Future<UnlockedVault> importRestoredRemoteVault({
     required RestoredRemoteVault restored,
     required String masterPassword,
     String? overrideName,
     bool preserveVaultId = true,
-  }) {
-    return _persistImportedVault(
-      origHeader: restored.header,
-      origData: restored.data,
-      dek: restored.dek,
-      masterPassword: masterPassword,
-      overrideName: overrideName,
-      preserveVaultId: preserveVaultId,
-      restoredAttachments: restored.restoredAttachments,
-      attachmentsAlreadyVerified: restored.fromV2Incremental,
-    );
+  }) async {
+    try {
+      return await _persistImportedVault(
+        origHeader: restored.header,
+        origData: restored.data,
+        dek: restored.dek,
+        masterPassword: masterPassword,
+        overrideName: overrideName,
+        preserveVaultId: preserveVaultId,
+        restoredAttachments: restored.restoredAttachments,
+        restoredAttachmentFiles: restored.restoredAttachmentFiles,
+        attachmentsAlreadyVerified: restored.fromV2Incremental,
+      );
+    } finally {
+      final stageDir = restored.stagingDirectory;
+      if (stageDir != null && await stageDir.exists()) {
+        try {
+          await stageDir.delete(recursive: true);
+        } on FileSystemException {
+          // Best-effort remote staging cleanup.
+        }
+      }
+    }
   }
 
   Future<UnlockedVault> _persistImportedVault({
@@ -1199,11 +1496,15 @@ class VaultRepository {
     String? overrideName,
     bool preserveVaultId = true,
     Map<String, Uint8List> restoredAttachments = const {},
+    Map<String, File> restoredAttachmentFiles = const {},
     bool attachmentsAlreadyVerified = false,
   }) async {
     String? targetVaultId;
+    String? createdDbPath;
+    String? createdHeaderPath;
+    var createdLocalArtifacts = false;
     try {
-      final existing = await listVaults();
+      final existing = await _withIndexLock(_readRawVaultIndex);
       final safeOrigId = origHeader.vaultId;
       final hasValidOrigId = _safeVaultIdRegex.hasMatch(safeOrigId);
       final idConflict = existing.any((v) => v.id == safeOrigId);
@@ -1215,6 +1516,8 @@ class VaultRepository {
       final dir = await _vaultsDir();
       final dbPath = _dbPathForVault(dir, resolvedVaultId);
       final headerPath = _headerFilePathFromDbPath(dbPath);
+      createdDbPath = dbPath;
+      createdHeaderPath = headerPath;
       final name = (overrideName != null && overrideName.trim().isNotEmpty)
           ? overrideName.trim()
           : origHeader.vaultName;
@@ -1224,14 +1527,30 @@ class VaultRepository {
       final now = DateTime.now().toUtc();
 
       final attMetaById = <String, ({String itemId, VaultAttachment meta})>{};
+      final activeAttIds = <String>{};
       for (final item in origData.items) {
         for (final att in item.attachments) {
           attMetaById[att.id] = (itemId: item.id, meta: att);
+          if (!item.isDeleted) {
+            activeAttIds.add(att.id);
+          }
         }
       }
-      for (final attId in restoredAttachments.keys) {
+      final providedAttIds = <String>{
+        ...restoredAttachments.keys,
+        ...restoredAttachmentFiles.keys,
+      };
+      for (final attId in providedAttIds) {
         if (!attMetaById.containsKey(attId)) {
           throw VaultDecryptionException('备份包含未被引用的附件数据: $attId');
+        }
+      }
+      // SEC-04: Bidirectional completeness guard against attachment-stripping attacks.
+      for (final requiredAttId in activeAttIds) {
+        if (!providedAttIds.contains(requiredAttId)) {
+          throw VaultDecryptionException(
+            '备份缺少条目引用的加密附件 ($requiredAttId)，文件可能已损坏或被截断',
+          );
         }
       }
 
@@ -1260,7 +1579,18 @@ class VaultRepository {
               dek: dek,
             );
           }
+          for (final entry in restoredAttachmentFiles.entries) {
+            final ref = attMetaById[entry.key]!;
+            await AttachmentStore.verifyEncryptedFile(
+              vpaFile: entry.value,
+              vaultId: resolvedVaultId,
+              itemId: ref.itemId,
+              attachment: ref.meta,
+              dek: dek,
+            );
+          }
         }
+        createdLocalArtifacts = true;
         for (final entry in restoredAttachments.entries) {
           final f = await _attachmentStore.attachmentFile(
             resolvedVaultId,
@@ -1270,6 +1600,23 @@ class VaultRepository {
           await tmp.writeAsBytes(entry.value, flush: true);
           if (await f.exists()) await f.delete();
           await tmp.rename(f.path);
+        }
+        for (final entry in restoredAttachmentFiles.entries) {
+          final f = await _attachmentStore.attachmentFile(
+            resolvedVaultId,
+            entry.key,
+          );
+          if (await f.exists()) await f.delete();
+          try {
+            await entry.value.rename(f.path);
+          } on FileSystemException {
+            await entry.value.copy(f.path);
+            try {
+              if (await entry.value.exists()) await entry.value.delete();
+            } on FileSystemException {
+              // Best-effort cleanup.
+            }
+          }
         }
       } else {
         final newHeader = origHeader.copyWith(
@@ -1283,18 +1630,19 @@ class VaultRepository {
           useIsolate: true,
         );
 
+        createdLocalArtifacts = true;
         final remappedItems = <VaultItem>[];
         for (final item in origData.items) {
           var nextAtts = item.attachments;
-          if (restoredAttachments.isNotEmpty && item.attachments.isNotEmpty) {
+          if (providedAttIds.isNotEmpty && item.attachments.isNotEmpty) {
             final updatedAtts = <VaultAttachment>[];
             for (final att in item.attachments) {
               final vpaBytes = restoredAttachments[att.id];
-              if (vpaBytes != null) {
-                // Decrypt & re-bind AAD to resolvedVaultId purely in memory to
-                // avoid colliding with any existing local vault sharing safeOrigId.
+              final vpaFile = restoredAttachmentFiles[att.id];
+              if (vpaBytes != null || vpaFile != null) {
+                final srcBytes = vpaBytes ?? await vpaFile!.readAsBytes();
                 final plain = await AttachmentStore.decryptFromVpaBytes(
-                  vpaBytes: vpaBytes,
+                  vpaBytes: srcBytes,
                   vaultId: safeOrigId,
                   itemId: item.id,
                   attachment: att,
@@ -1335,6 +1683,7 @@ class VaultRepository {
       final aadHash =
           await SqlcipherVaultStore.computeHeaderAadSha256(targetHeader);
       closeVaultStore(resolvedVaultId);
+      createdLocalArtifacts = true;
       final store = SqlcipherVaultStore.open(dbPath: dbPath, dek: dek);
       try {
         store.replaceAllItems(targetData, headerAadSha256: aadHash);
@@ -1352,7 +1701,13 @@ class VaultRepository {
         storageEngine: 'sqlcipher',
         createdAt: now,
       );
-      await _saveVaultIndex([...existing, summary]);
+      await _withIndexLock(() async {
+        final rawList = await _readRawVaultIndex();
+        await _saveVaultIndex([
+          ...rawList.where((v) => v.id != resolvedVaultId),
+          summary,
+        ]);
+      });
 
       return UnlockedVault(
         summary: summary,
@@ -1363,6 +1718,31 @@ class VaultRepository {
     } catch (_) {
       if (targetVaultId != null) {
         closeVaultStore(targetVaultId);
+        if (createdLocalArtifacts) {
+          for (final p in [
+            if (createdDbPath != null) ...[
+              createdDbPath,
+              '$createdDbPath-wal',
+              '$createdDbPath-shm',
+            ],
+            if (createdHeaderPath != null) ...[
+              createdHeaderPath,
+              '$createdHeaderPath.bak',
+            ],
+          ]) {
+            try {
+              final f = File(p);
+              if (await f.exists()) await f.delete();
+            } on FileSystemException {
+              // Best-effort rollback cleanup.
+            }
+          }
+          try {
+            await _attachmentStore.deleteVaultAttachments(targetVaultId);
+          } on FileSystemException {
+            // Best-effort rollback cleanup.
+          }
+        }
       }
       VaultCrypto.zeroize(dek);
       rethrow;
@@ -1391,8 +1771,8 @@ class VaultRepository {
     }
     closeVaultStore(vaultId);
     final dir = await _vaultsDir();
-    final list = await listVaults();
-    final target = list.where((v) => v.id == vaultId).firstOrNull;
+    final rawIndex = await _withIndexLock(_readRawVaultIndex);
+    final target = rawIndex.where((v) => v.id == vaultId).firstOrNull;
     final pathsToDelete = <String>{
       _dbPathForVault(dir, vaultId),
       '${_dbPathForVault(dir, vaultId)}-wal',
@@ -1428,6 +1808,9 @@ class VaultRepository {
     await _keyStore.deletePinEnvelope(vaultId);
     await PlatformBridge.deleteHardwareKey(vaultId);
     await _keyStore.deleteWebDavConfig(vaultId);
-    await _saveVaultIndex(list.where((v) => v.id != vaultId).toList());
+    await _withIndexLock(() async {
+      final currentList = await _readRawVaultIndex();
+      await _saveVaultIndex(currentList.where((v) => v.id != vaultId).toList());
+    });
   }
 }

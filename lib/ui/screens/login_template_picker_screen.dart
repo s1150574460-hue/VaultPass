@@ -4,7 +4,19 @@ import '../../core/models/login_templates.dart';
 import '../../core/models/vault_models.dart';
 import '../../l10n/l10n.dart';
 import '../widgets/category_icon.dart';
+import '../widgets/vp_components.dart';
 import 'item_editor_screen.dart';
+
+extension _LoginTemplateGroupL10n on LoginTemplateGroup {
+  String localizedLabel(AppLocalizations l10n) => switch (this) {
+        LoginTemplateGroup.techAndCloud => l10n.templateGroupTechAndCloud,
+        LoginTemplateGroup.social => l10n.templateGroupSocial,
+        LoginTemplateGroup.shoppingAndPay => l10n.templateGroupShoppingAndPay,
+        LoginTemplateGroup.gaming => l10n.templateGroupGaming,
+        LoginTemplateGroup.media => l10n.templateGroupMedia,
+        LoginTemplateGroup.devAndWork => l10n.templateGroupDevAndWork,
+      };
+}
 
 /// List-based picker for popular website login templates (Google, Steam, Taobao, etc.).
 class LoginTemplatePickerScreen extends StatefulWidget {
@@ -96,22 +108,13 @@ class _LoginTemplatePickerScreenState extends State<LoginTemplatePickerScreen> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-            child: SearchBar(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+            child: VpSearchField(
               controller: _searchCtrl,
+              height: 38,
               hintText: l10n.templatePickerSearchHint,
-              leading: const Icon(Icons.search_rounded),
-              trailing: [
-                if (_query.isNotEmpty)
-                  IconButton(
-                    icon: const Icon(Icons.clear_rounded),
-                    onPressed: () {
-                      _searchCtrl.clear();
-                      setState(() => _query = '');
-                    },
-                  ),
-              ],
               onChanged: (v) => setState(() => _query = v),
+              onClear: () => setState(() => _query = ''),
             ),
           ),
           SizedBox(
@@ -146,7 +149,7 @@ class _LoginTemplatePickerScreenState extends State<LoginTemplatePickerScreen> {
                   (g) => Padding(
                     padding: const EdgeInsets.only(right: 8),
                     child: ChoiceChip(
-                      label: Text(g.label),
+                      label: Text(g.localizedLabel(l10n)),
                       selected: _selectedGroup == g,
                       onSelected: (_) => setState(() {
                         _popularOnly = false;
@@ -243,7 +246,7 @@ class _LoginTemplatePickerScreenState extends State<LoginTemplatePickerScreen> {
                                       borderRadius: BorderRadius.circular(8),
                                     ),
                                     child: Text(
-                                      tpl.group.label,
+                                      tpl.group.localizedLabel(l10n),
                                       style: Theme.of(context)
                                           .textTheme
                                           .labelSmall,

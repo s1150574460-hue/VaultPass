@@ -41,9 +41,51 @@ bool _hasC1Control(Iterable<int> runes) =>
 
 bool _hasNonLatin1Rune(String text) => text.runes.any((r) => r > 0xFF);
 
+/// Detects false-positive 2-byte UTF-8 pairs formed when a valid uppercase
+/// accented Latin letter (`U+00C4..U+00DF`, e.g. `Ä`, `É`, `Ö`, `Ü`, `ß`) is
+/// immediately followed by CP1252 smart punctuation (`’`, `–`, `—`, `…`, `€`, `™`)
+/// or a Latin-1 symbol (`U+00A0..U+00BF`, e.g. `»`, `°`), such as `"É’s Vault"`
+/// or `"Ö–Privat"`.
+bool _isLikelyAccentedLatinPlusPunctuation(
+  List<int> runBytes,
+  List<int> runRunes,
+) {
+  var nonAsciiByteCount = 0;
+  var i = 0;
+  while (i < runBytes.length) {
+    final b = runBytes[i];
+    if (b < 0x80) {
+      i++;
+      continue;
+    }
+    // 3-byte / 4-byte sequences (e.g. CJK mojibake `0xE0..0xF4`) are never
+    // single accented Latin letters followed by punctuation.
+    if (b >= 0xE0) {
+      return false;
+    }
+    if (b >= 0xC4 && b <= 0xDF && i + 1 < runBytes.length) {
+      final trailRune = runRunes[i + 1];
+      final isSmartPunct = trailRune > 0xFF;
+      final isLatin1Symbol = trailRune >= 0xA0 && trailRune <= 0xBF;
+      if (isSmartPunct || isLatin1Symbol) {
+        nonAsciiByteCount += 2;
+        i += 2;
+        continue;
+      }
+    }
+    return false;
+  }
+  // Reject isolated single 2-byte accented-letter + punctuation pairs.
+  return nonAsciiByteCount == 2;
+}
+
 /// Attempts one strict UTF-8 re-decode of a contiguous single-byte [runBytes]
 /// slice and checks if it converges toward valid non-Latin-1 Unicode text.
-String? _tryDecodeSingleByteRun(List<int> runBytes, {int lookaheadDepth = 2}) {
+String? _tryDecodeSingleByteRun(
+  List<int> runBytes, {
+  List<int>? runRunes,
+  int lookaheadDepth = 2,
+}) {
   if (runBytes.isEmpty) return null;
   var hasHighByte = false;
   for (final b in runBytes) {
@@ -53,6 +95,11 @@ String? _tryDecodeSingleByteRun(List<int> runBytes, {int lookaheadDepth = 2}) {
     }
   }
   if (!hasHighByte) return null;
+  if (runRunes != null &&
+      runRunes.length == runBytes.length &&
+      _isLikelyAccentedLatinPlusPunctuation(runBytes, runRunes)) {
+    return null;
+  }
 
   final String decoded;
   try {
@@ -75,6 +122,7 @@ String? _tryDecodeSingleByteRun(List<int> runBytes, {int lookaheadDepth = 2}) {
   // maps to Latin-1 code points (e.g. "Ã¤Â¸Â»" -> "ä¸»" -> "主").
   if (lookaheadDepth > 0) {
     final nextBytes = <int>[];
+    final nextRunes = <int>[];
     var allSingleByte = true;
     for (final rune in decoded.runes) {
       final b = _toSingleByte(rune);
@@ -83,10 +131,12 @@ String? _tryDecodeSingleByteRun(List<int> runBytes, {int lookaheadDepth = 2}) {
         break;
       }
       nextBytes.add(b);
+      nextRunes.add(rune);
     }
     if (allSingleByte &&
         _tryDecodeSingleByteRun(
               nextBytes,
+              runRunes: nextRunes,
               lookaheadDepth: lookaheadDepth - 1,
             ) !=
             null) {
@@ -106,27 +156,31 @@ String repairMojibakeText(String raw) {
   for (var round = 0; round < 3; round++) {
     final out = StringBuffer();
     final runBytes = <int>[];
+    final runRunes = <int>[];
     var changed = false;
 
     void flushRun() {
       if (runBytes.isEmpty) return;
       final repairedRun = _tryDecodeSingleByteRun(
         runBytes,
+        runRunes: runRunes,
         lookaheadDepth: 2 - round,
       );
       if (repairedRun != null) {
         out.write(repairedRun);
         changed = true;
       } else {
-        out.write(String.fromCharCodes(runBytes));
+        out.write(String.fromCharCodes(runRunes));
       }
       runBytes.clear();
+      runRunes.clear();
     }
 
     for (final rune in current.runes) {
       final b = _toSingleByte(rune);
       if (b != null) {
         runBytes.add(b);
+        runRunes.add(rune);
       } else {
         flushRun();
         out.writeCharCode(rune);

@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/models/vault_models.dart';
 import '../../core/platform/platform_bridge.dart';
 import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
+import '../theme/app_theme.dart';
 import '../widgets/english_ime_guard.dart';
+import '../widgets/import_export_dialogs.dart';
 import '../widgets/webdav_restore_dialog.dart';
 
 class UnlockScreen extends ConsumerStatefulWidget {
@@ -119,6 +122,42 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
     final selectedVault = session.primaryVaultSummary;
 
     if (selectedVault == null) {
+      if (session.errorMessage != null && session.errorMessage!.isNotEmpty) {
+        return Scaffold(
+          body: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.error_outline_rounded,
+                      size: 48,
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      session.errorMessage!,
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.bodyMedium,
+                    ),
+                    const SizedBox(height: 20),
+                    FilledButton.icon(
+                      onPressed: () {
+                        ref.invalidate(vaultSessionProvider);
+                      },
+                      icon: const Icon(Icons.refresh_rounded),
+                      label: Text(context.l10n.settingsAndroidAutofillRefresh),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      }
       return const Scaffold(
         body: Center(child: CircularProgressIndicator()),
       );
@@ -153,19 +192,14 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
     };
     final isPinMode = canUsePin && (_manualPinMode ?? true);
 
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final tokens = context.vpTokens;
     final colorScheme = Theme.of(context).colorScheme;
-    final topBandColor =
-        isDark ? colorScheme.surfaceContainerLow : const Color(0xFFF6F7FA);
-    final bottomAreaColor = isDark ? colorScheme.surface : Colors.white;
-    final dividerColor =
-        isDark ? colorScheme.outlineVariant : const Color(0xFFE5E7EB);
-    final inputBorderColor =
-        isDark ? colorScheme.outline : const Color(0xFFC5D8F8);
-    final submitBtnBg =
-        isDark ? colorScheme.surfaceContainerHighest : const Color(0xFFF1F3F5);
-    final switcherBg =
-        isDark ? colorScheme.surfaceContainerHigh : const Color(0xFFF3F4F6);
+    final topBandColor = tokens.sidebarBg;
+    final bottomAreaColor = tokens.listBg;
+    final dividerColor = tokens.borderSubtle;
+    final inputBorderColor = tokens.borderStrong;
+    final submitBtnBg = tokens.subtleSurfaceBg;
+    final switcherBg = tokens.subtleSurfaceBg;
 
     return Scaffold(
       backgroundColor: bottomAreaColor,
@@ -189,12 +223,12 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                       children: [
                         Expanded(
                           child: Container(
-                            color: topBandColor,
                             constraints: BoxConstraints(minHeight: topMinSpacer),
+                            color: topBandColor,
                           ),
                         ),
                         SizedBox(
-                          height: 84,
+                          height: 88,
                           child: Stack(
                             alignment: Alignment.center,
                             clipBehavior: Clip.none,
@@ -203,41 +237,73 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                                 top: -1,
                                 left: 0,
                                 right: 0,
-                                bottom: 42,
-                                child: Container(
-                                  decoration: BoxDecoration(
-                                    color: topBandColor,
-                                    border: Border(
-                                      bottom: BorderSide(
-                                        color: dividerColor,
-                                        width: 1,
+                                bottom: 44,
+                                child: Container(color: topBandColor),
+                              ),
+                              Positioned(
+                                bottom: 44,
+                                child: IgnorePointer(
+                                  child: Container(
+                                    width: 520,
+                                    height: 260,
+                                    decoration: BoxDecoration(
+                                      gradient: RadialGradient(
+                                        center: Alignment.bottomCenter,
+                                        radius: 1.0,
+                                        colors: [
+                                          tokens.accent.withValues(
+                                            alpha: tokens.isDark ? 0.18 : 0.11,
+                                          ),
+                                          tokens.accent.withValues(
+                                            alpha: tokens.isDark ? 0.08 : 0.045,
+                                          ),
+                                          tokens.accent.withValues(
+                                            alpha: tokens.isDark ? 0.02 : 0.012,
+                                          ),
+                                          topBandColor.withValues(alpha: 0.0),
+                                        ],
+                                        stops: const [0.0, 0.42, 0.76, 1.0],
                                       ),
                                     ),
                                   ),
                                 ),
                               ),
                               Positioned(
-                                top: 42,
+                                top: 44,
                                 left: 0,
                                 right: 0,
                                 bottom: 0,
                                 child: Container(color: bottomAreaColor),
                               ),
+                              Positioned(
+                                top: 43,
+                                left: 0,
+                                right: 0,
+                                height: 1,
+                                child: ColoredBox(color: dividerColor),
+                              ),
                               Container(
                                 key: const ValueKey('unlock_badge'),
-                                width: 84,
-                                height: 84,
+                                width: 88,
+                                height: 88,
                                 padding: const EdgeInsets.all(4.5),
-                                decoration: const BoxDecoration(
+                                decoration: BoxDecoration(
                                   shape: BoxShape.circle,
                                   gradient: LinearGradient(
-                                    begin: Alignment.topCenter,
-                                    end: Alignment.bottomCenter,
-                                    colors: [
-                                      Color(0xFF4F46E5),
-                                      Color(0xFF3B82F6),
-                                    ],
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                    colors: tokens.accentGradient,
                                   ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: tokens.accentGradientStart
+                                          .withValues(
+                                        alpha: tokens.isDark ? 0.36 : 0.24,
+                                      ),
+                                      blurRadius: 20,
+                                      offset: const Offset(0, 6),
+                                    ),
+                                  ],
                                 ),
                                 child: Container(
                                   decoration: BoxDecoration(
@@ -246,10 +312,10 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                                   ),
                                   child: Icon(
                                     isPinMode
-                                        ? Icons.dialpad_rounded
-                                        : Icons.key_rounded,
-                                    size: 36,
-                                    color: const Color(0xFF4361EE),
+                                        ? LucideIcons.grid3x3
+                                        : LucideIcons.keyRound,
+                                    size: 32,
+                                    color: tokens.accent,
                                   ),
                                 ),
                               ),
@@ -287,26 +353,34 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                                             .withValues(alpha: 0.7),
                                       ),
                                       filled: true,
-                                      fillColor: bottomAreaColor,
+                                      fillColor: tokens.inputBg,
                                       isDense: true,
                                       contentPadding: const EdgeInsets.only(
                                         left: 14,
                                         right: 4,
                                       ),
                                       border: OutlineInputBorder(
-                                        borderRadius: BorderRadius.circular(8),
+                                        borderRadius: BorderRadius.circular(
+                                          VaultThemeTokens.radiusMd,
+                                        ),
                                         borderSide: BorderSide(
-                                            color: inputBorderColor),
+                                          color: inputBorderColor,
+                                        ),
                                       ),
                                       enabledBorder: OutlineInputBorder(
-                                        borderRadius: BorderRadius.circular(8),
+                                        borderRadius: BorderRadius.circular(
+                                          VaultThemeTokens.radiusMd,
+                                        ),
                                         borderSide: BorderSide(
-                                            color: inputBorderColor),
+                                          color: inputBorderColor,
+                                        ),
                                       ),
                                       focusedBorder: OutlineInputBorder(
-                                        borderRadius: BorderRadius.circular(8),
-                                        borderSide: const BorderSide(
-                                          color: Color(0xFF3B82F6),
+                                        borderRadius: BorderRadius.circular(
+                                          VaultThemeTokens.radiusMd,
+                                        ),
+                                        borderSide: BorderSide(
+                                          color: tokens.accent,
                                           width: 1.5,
                                         ),
                                       ),
@@ -333,10 +407,9 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                                               ),
                                               icon: Icon(
                                                 _obscure
-                                                    ? Icons.visibility_outlined
-                                                    : Icons
-                                                        .visibility_off_outlined,
-                                                size: 19,
+                                                    ? LucideIcons.eye
+                                                    : LucideIcons.eyeOff,
+                                                size: 16.5,
                                                 color: colorScheme
                                                     .onSurfaceVariant,
                                               ),
@@ -345,42 +418,59 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                                               ),
                                             ),
                                             const SizedBox(width: 2),
-                                            Material(
-                                              color: submitBtnBg,
-                                              borderRadius:
-                                                  BorderRadius.circular(6),
-                                              child: InkWell(
-                                                borderRadius:
-                                                    BorderRadius.circular(6),
-                                                onTap: session.isBusy
-                                                    ? null
-                                                    : () => _submit(
-                                                          selectedVault,
-                                                          isPinMode,
-                                                        ),
-                                                child: SizedBox(
-                                                  width: 32,
-                                                  height: 32,
-                                                  child: Center(
-                                                    child: session.isBusy
-                                                        ? const SizedBox(
-                                                            width: 16,
-                                                            height: 16,
-                                                            child:
-                                                                CircularProgressIndicator(
-                                                              strokeWidth: 2,
+                                            ValueListenableBuilder<
+                                                TextEditingValue>(
+                                              valueListenable: _pwdCtrl,
+                                              builder: (_, val, _) {
+                                                final hasText =
+                                                    val.text.isNotEmpty &&
+                                                        !session.isBusy;
+                                                return Material(
+                                                  color: hasText
+                                                      ? tokens.accent
+                                                      : submitBtnBg,
+                                                  borderRadius:
+                                                      BorderRadius.circular(6),
+                                                  child: InkWell(
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                      6,
+                                                    ),
+                                                    onTap: session.isBusy
+                                                        ? null
+                                                        : () => _submit(
+                                                              selectedVault,
+                                                              isPinMode,
                                                             ),
-                                                          )
-                                                        : Icon(
-                                                            Icons
-                                                                .arrow_forward_rounded,
-                                                            size: 18,
-                                                            color: colorScheme
-                                                                .onSurfaceVariant,
-                                                          ),
+                                                    child: SizedBox(
+                                                      width: 32,
+                                                      height: 32,
+                                                      child: Center(
+                                                        child: session.isBusy
+                                                            ? const SizedBox(
+                                                                width: 15,
+                                                                height: 15,
+                                                                child:
+                                                                    CircularProgressIndicator(
+                                                                  strokeWidth:
+                                                                      2,
+                                                                ),
+                                                              )
+                                                            : Icon(
+                                                                LucideIcons
+                                                                    .arrowRight,
+                                                                size: 16.5,
+                                                                color: hasText
+                                                                    ? colorScheme
+                                                                        .onPrimary
+                                                                    : colorScheme
+                                                                        .onSurfaceVariant,
+                                                              ),
+                                                      ),
+                                                    ),
                                                   ),
-                                                ),
-                                              ),
+                                                );
+                                              },
                                             ),
                                           ],
                                         ),
@@ -437,7 +527,7 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                                     children: [
                                       _UnlockModeCircleButton(
                                         label: l10n.unlockUseMasterPassword,
-                                        icon: Icons.key_rounded,
+                                        icon: LucideIcons.keyRound,
                                         backgroundColor: switcherBg,
                                         iconColor: colorScheme.onSurfaceVariant,
                                         onTap: session.isBusy
@@ -450,7 +540,7 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                                           label: PlatformBridge.isDesktop
                                               ? 'Windows Hello'
                                               : l10n.unlockBiometricGeneric,
-                                          icon: Icons.fingerprint_rounded,
+                                          icon: LucideIcons.fingerprint,
                                           backgroundColor: switcherBg,
                                           iconColor:
                                               colorScheme.onSurfaceVariant,
@@ -472,7 +562,7 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                                       if (canUsePin)
                                         _UnlockModeCircleButton(
                                           label: l10n.unlockUsePin,
-                                          icon: Icons.dialpad_rounded,
+                                          icon: LucideIcons.grid3x3,
                                           backgroundColor: switcherBg,
                                           iconColor:
                                               colorScheme.onSurfaceVariant,
@@ -487,7 +577,7 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                                           label: PlatformBridge.isDesktop
                                               ? l10n.unlockWithWindowsHello
                                               : l10n.unlockWithFingerprintOrFace,
-                                          icon: Icons.fingerprint_rounded,
+                                          icon: LucideIcons.fingerprint,
                                           backgroundColor: switcherBg,
                                           iconColor:
                                               colorScheme.onSurfaceVariant,
@@ -504,20 +594,46 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                                 const SizedBox(height: 24),
                               ] else
                                 const SizedBox(height: 20),
-                              TextButton(
-                                key: const ValueKey('unlock_webdav_button'),
-                                onPressed: session.isBusy
-                                    ? null
-                                    : () =>
-                                        showRestoreFromWebDavDialog(context, ref),
-                                child: Text(
-                                  l10n.unlockRestoreFromWebDav,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: colorScheme.onSurfaceVariant
-                                        .withValues(alpha: 0.75),
+                              Wrap(
+                                alignment: WrapAlignment.center,
+                                spacing: 12,
+                                runSpacing: 4,
+                                children: [
+                                  TextButton(
+                                    key: const ValueKey('unlock_webdav_button'),
+                                    onPressed: session.isBusy
+                                        ? null
+                                        : () => showRestoreFromWebDavDialog(
+                                              context,
+                                              ref,
+                                            ),
+                                    child: Text(
+                                      l10n.unlockRestoreFromWebDav,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: colorScheme.onSurfaceVariant
+                                            .withValues(alpha: 0.75),
+                                      ),
+                                    ),
                                   ),
-                                ),
+                                  TextButton(
+                                    key: const ValueKey('unlock_vpx_button'),
+                                    onPressed: session.isBusy
+                                        ? null
+                                        : () => showRestoreFromLocalVpxDialog(
+                                              context,
+                                              ref,
+                                            ),
+                                    child: Text(
+                                      l10n.onboardingRestoreVpxBtn,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: colorScheme.onSurfaceVariant
+                                            .withValues(alpha: 0.75),
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ],
                           ),
@@ -579,6 +695,8 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                               if (vaults.length > 1)
                                 PopupMenuButton<String>(
                                   tooltip: l10n.unlockSwitchVaultTooltip,
+                                  position: PopupMenuPosition.under,
+                                  offset: const Offset(0, 6),
                                   initialValue: selectedVault.id,
                                   onSelected: (id) {
                                     _pwdCtrl.clear();
@@ -614,14 +732,18 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                                           color: colorScheme.onSurfaceVariant,
                                         ),
                                         const SizedBox(width: 6),
-                                        Text(
-                                          selectedVault.name,
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .bodySmall
-                                              ?.copyWith(
-                                                fontWeight: FontWeight.w500,
-                                              ),
+                                        Flexible(
+                                          child: Text(
+                                            selectedVault.name,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .bodySmall
+                                                ?.copyWith(
+                                                  fontWeight: FontWeight.w500,
+                                                ),
+                                          ),
                                         ),
                                         const SizedBox(width: 2),
                                         Icon(
@@ -665,6 +787,7 @@ class _UnlockModeCircleButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = context.vpTokens;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -675,19 +798,25 @@ class _UnlockModeCircleButton extends StatelessWidget {
             color: Theme.of(context).colorScheme.onSurfaceVariant,
           ),
         ),
-        const SizedBox(height: 14),
-        Material(
-          color: backgroundColor,
-          shape: const CircleBorder(),
-          elevation: 1.5,
-          shadowColor: Colors.black26,
-          child: InkWell(
-            customBorder: const CircleBorder(),
-            onTap: onTap,
-            child: SizedBox(
-              width: 48,
-              height: 48,
-              child: Icon(icon, size: 22, color: iconColor),
+        const SizedBox(height: 12),
+        Container(
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(color: tokens.borderSubtle),
+          ),
+          child: Material(
+            color: backgroundColor,
+            shape: const CircleBorder(),
+            elevation: 0,
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              hoverColor: tokens.hoverBg,
+              onTap: onTap,
+              child: SizedBox(
+                width: 48,
+                height: 48,
+                child: Icon(icon, size: 20, color: iconColor),
+              ),
             ),
           ),
         ),

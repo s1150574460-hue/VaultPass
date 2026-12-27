@@ -3,6 +3,8 @@ import 'dart:io';
 
 import '../diagnostics/app_diagnostics.dart';
 
+enum ClipboardClearStatus { cleared, mismatch, failed }
+
 typedef _OpenClipboardNative = Int32 Function(IntPtr hWndNewOwner);
 typedef _OpenClipboardDart = int Function(int hWndNewOwner);
 typedef _EmptyClipboardNative = Int32 Function();
@@ -192,6 +194,14 @@ class WindowsClipboard {
       }
 
       if (_setClipboardData(_cfUnicodeText, hText) == 0) {
+        final wipePtr = _globalLock(hText);
+        if (wipePtr != nullptr) {
+          try {
+            wipePtr.asTypedList(byteLen).fillRange(0, byteLen, 0);
+          } finally {
+            _globalUnlock(hText);
+          }
+        }
         _globalFree(hText);
         return false;
       }
@@ -262,22 +272,31 @@ class WindowsClipboard {
   }
 
   /// Atomically clears the Windows clipboard only if it still holds [expected].
-  static Future<bool> clearIfMatches(String expected) async {
-    if (!isSupported) return false;
-    if (!await _openClipboardWithRetry()) return false;
+  static Future<bool> clearIfMatches(String expected) async =>
+      await clearIfMatchesDetailed(expected) == ClipboardClearStatus.cleared;
+
+  /// Clears the Windows clipboard if it still holds [expected], distinguishing
+  /// mismatch from busy-clipboard / FFI failure so callers can retry safely.
+  static Future<ClipboardClearStatus> clearIfMatchesDetailed(
+    String expected,
+  ) async {
+    if (!isSupported) return ClipboardClearStatus.failed;
+    if (!await _openClipboardWithRetry()) return ClipboardClearStatus.failed;
     try {
       final current = _readTextWhileOpen();
       if (current == expected) {
-        return _emptyClipboard() != 0;
+        return _emptyClipboard() != 0
+            ? ClipboardClearStatus.cleared
+            : ClipboardClearStatus.failed;
       }
-      return false;
+      return ClipboardClearStatus.mismatch;
     } catch (e) {
       AppDiagnostics.record(
         'platform.win32_clipboard',
         'Win32 clearIfMatches FFI call failed',
         error: e,
       );
-      return false;
+      return ClipboardClearStatus.failed;
     } finally {
       _closeClipboard();
     }

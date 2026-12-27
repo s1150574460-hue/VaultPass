@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/app_info.dart';
 import '../../core/crypto/vault_crypto.dart';
@@ -14,16 +15,17 @@ import '../widgets/diagnostic_log_dialog.dart';
 import '../widgets/english_ime_guard.dart';
 import '../widgets/import_export_dialogs.dart';
 import '../widgets/sidebar_nav.dart';
+import '../widgets/vp_components.dart';
 import '../widgets/webdav_restore_dialog.dart';
 import 'password_generator_screen.dart';
 import 'webdav_config_screen.dart';
 
 enum _SettingsSection {
-  securityAndAutofill(Icons.shield_outlined, AppTheme.brandBlue),
-  vaults(Icons.folder_special_outlined, Color(0xFF0284C7)),
-  browserIpc(Icons.extension_outlined, Color(0xFF7C3AED)),
-  backupAndMigration(Icons.sync_alt_rounded, AppTheme.brandEmerald),
-  appearanceAndAbout(Icons.palette_outlined, AppTheme.brandAmber);
+  securityAndAutofill(LucideIcons.shieldCheck, AppTheme.brandBlue),
+  vaults(LucideIcons.folderKey, Color(0xFF0284C7)),
+  browserIpc(LucideIcons.puzzle, Color(0xFF7C3AED)),
+  backupAndMigration(LucideIcons.refreshCw, AppTheme.brandEmerald),
+  appearanceAndAbout(LucideIcons.palette, AppTheme.brandAmber);
 
   const _SettingsSection(this.icon, this.accentColor);
   final IconData icon;
@@ -153,7 +155,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           );
         },
       );
-      if (ok == true) {
+      if (ok == true && mounted) {
         final name = nameCtrl.text;
         final pwd = pwdCtrl.text;
         if (pwd.length >= 8) {
@@ -283,42 +285,43 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     try {
       final ok = await showDialog<bool>(
         context: context,
-        builder: (ctx) => StatefulBuilder(
-          builder: (ctx, setDialogState) {
-            final l10n = ctx.l10n;
-            Future<void> submit() async {
-              if (saving) return;
-              final pin = pinCtrl.text;
-              final confirm = confirmCtrl.text;
-              if (!VaultRepository.isValidQuickPin(pin)) {
-                setDialogState(() => errMsg = l10n.settingsQuickPinLengthError);
-                return;
-              }
-              if (pin != confirm) {
-                setDialogState(
-                  () => errMsg = l10n.settingsQuickPinMismatchError,
-                );
-                return;
-              }
-              setDialogState(() {
-                saving = true;
-                errMsg = null;
-              });
-              final err = await ref
-                  .read(vaultSessionProvider.notifier)
-                  .enableQuickPin(vault, pin);
-              if (!ctx.mounted) return;
-              if (err == null) {
-                Navigator.pop(ctx, true);
-              } else {
+        builder: (ctx) => Consumer(
+          builder: (ctx, dlgRef, _) => StatefulBuilder(
+            builder: (ctx, setDialogState) {
+              final l10n = ctx.l10n;
+              Future<void> submit() async {
+                if (saving) return;
+                final pin = pinCtrl.text;
+                final confirm = confirmCtrl.text;
+                if (!VaultRepository.isValidQuickPin(pin)) {
+                  setDialogState(() => errMsg = l10n.settingsQuickPinLengthError);
+                  return;
+                }
+                if (pin != confirm) {
+                  setDialogState(
+                    () => errMsg = l10n.settingsQuickPinMismatchError,
+                  );
+                  return;
+                }
                 setDialogState(() {
-                  saving = false;
-                  errMsg = err;
+                  saving = true;
+                  errMsg = null;
                 });
+                final err = await dlgRef
+                    .read(vaultSessionProvider.notifier)
+                    .enableQuickPin(vault, pin);
+                if (!ctx.mounted) return;
+                if (err == null) {
+                  Navigator.pop(ctx, true);
+                } else {
+                  setDialogState(() {
+                    saving = false;
+                    errMsg = err;
+                  });
+                }
               }
-            }
 
-            return AlertDialog(
+              return AlertDialog(
               title: Text(
                 vault.summary.pinEnabled
                     ? l10n.settingsQuickPinChangeTitle
@@ -396,7 +399,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ),
               ],
             );
-          },
+            },
+          ),
         ),
       );
       if (ok == true && mounted) {
@@ -530,48 +534,49 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     try {
       final confirmed = await showDialog<bool>(
         context: context,
-        builder: (ctx) => StatefulBuilder(
-          builder: (ctx, setDialogState) {
-            final l10n = ctx.l10n;
-            Future<void> submit() async {
-              if (verifying) return;
-              final input = confirmCtrl.text;
-              if (needMasterPwd) {
-                if (input.isEmpty) {
-                  setDialogState(
-                    () => errMsg = l10n.settingsDeleteVaultEnterPwdRequired,
-                  );
-                  return;
-                }
-                setDialogState(() {
-                  verifying = true;
-                  errMsg = null;
-                });
-                final ok = await ref
-                    .read(vaultSessionProvider.notifier)
-                    .verifyMasterPassword(unlockedVault, input);
-                if (!ctx.mounted) return;
-                if (!ok) {
+        builder: (ctx) => Consumer(
+          builder: (ctx, dlgRef, _) => StatefulBuilder(
+            builder: (ctx, setDialogState) {
+              final l10n = ctx.l10n;
+              Future<void> submit() async {
+                if (verifying) return;
+                final input = confirmCtrl.text;
+                if (needMasterPwd) {
+                  if (input.isEmpty) {
+                    setDialogState(
+                      () => errMsg = l10n.settingsDeleteVaultEnterPwdRequired,
+                    );
+                    return;
+                  }
                   setDialogState(() {
-                    verifying = false;
-                    errMsg = l10n.settingsDeleteVaultVerifyFailed;
+                    verifying = true;
+                    errMsg = null;
                   });
-                  return;
+                  final ok = await dlgRef
+                      .read(vaultSessionProvider.notifier)
+                      .verifyMasterPassword(unlockedVault, input);
+                  if (!ctx.mounted) return;
+                  if (!ok) {
+                    setDialogState(() {
+                      verifying = false;
+                      errMsg = l10n.settingsDeleteVaultVerifyFailed;
+                    });
+                    return;
+                  }
+                  Navigator.pop(ctx, true);
+                } else {
+                  if (input.trim() != summary.name) {
+                    setDialogState(
+                      () => errMsg =
+                          l10n.settingsDeleteVaultNameRequired(summary.name),
+                    );
+                    return;
+                  }
+                  Navigator.pop(ctx, true);
                 }
-                Navigator.pop(ctx, true);
-              } else {
-                if (input.trim() != summary.name) {
-                  setDialogState(
-                    () => errMsg =
-                        l10n.settingsDeleteVaultNameRequired(summary.name),
-                  );
-                  return;
-                }
-                Navigator.pop(ctx, true);
               }
-            }
 
-            return AlertDialog(
+              return AlertDialog(
               title: Text(l10n.settingsDeleteVaultTitle(summary.name)),
               content: SizedBox(
                 width: 380,
@@ -641,7 +646,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ),
               ],
             );
-          },
+            },
+          ),
         ),
       );
       if (confirmed == true && mounted) {
@@ -777,8 +783,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         await PlatformBridge.requestEnableAutofillService();
                     if (!opened && context.mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('无法打开系统自动填充设置，请在系统设置中手动启用 VaultPass'),
+                        SnackBar(
+                          content: Text(context.l10n.settingsAutofillOpenFailed),
                         ),
                       );
                     }
@@ -870,9 +876,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
             _SettingsActionCard(
               title: l10n.settingsAutoLockTitle,
-              trailing: DropdownButton<int>(
+              trailing: VpDropdownBox<int>(
                 value: settings.autoLockMinutes,
-                underline: const SizedBox.shrink(),
                 items: [
                   DropdownMenuItem(
                     value: 1,
@@ -895,9 +900,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
             _SettingsActionCard(
               title: l10n.settingsClipboardClearTitle,
-              trailing: DropdownButton<int>(
+              trailing: VpDropdownBox<int>(
                 value: settings.clipboardClearSeconds,
-                underline: const SizedBox.shrink(),
                 items: [
                   DropdownMenuItem(
                     value: 15,
@@ -1044,6 +1048,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ),
                 onTap: () => showRestoreFromWebDavDialog(context, ref),
               ),
+              _SettingsActionCard(
+                title: l10n.onboardingRestoreVpxBtn,
+                trailing: Icon(
+                  Icons.restore_page_outlined,
+                  color: colorScheme.onSurfaceVariant,
+                ),
+                onTap: () => showRestoreFromLocalVpxDialog(context, ref),
+              ),
             ],
             if (session.vaults.isNotEmpty) ...[
               _buildSubGroupHeader(
@@ -1167,17 +1179,26 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ),
                 onTap: () => showExportVaultFlow(context, ref, activeVault),
               ),
+            _SettingsActionCard(
+              leading: const Icon(Icons.restore_page_outlined),
+              title: l10n.onboardingRestoreVpxBtn,
+              subtitle: l10n.onboardingPickVpxTitle,
+              trailing: Icon(
+                Icons.chevron_right_rounded,
+                color: colorScheme.onSurfaceVariant,
+              ),
+              onTap: () => showRestoreFromLocalVpxDialog(context, ref),
+            ),
           ];
 
         case _SettingsSection.appearanceAndAbout:
           return [
             _buildSubGroupHeader(context, l10n.settingsGroupAppearanceTools),
             _SettingsActionCard(
-              leading: const Icon(Icons.brightness_6_outlined),
+              leading: const Icon(LucideIcons.sun, size: 17),
               title: l10n.settingsThemeTitle,
-              trailing: DropdownButton<ThemeMode>(
+              trailing: VpDropdownBox<ThemeMode>(
                 value: settings.themeMode,
-                underline: const SizedBox.shrink(),
                 items: [
                   DropdownMenuItem(
                     value: ThemeMode.system,
@@ -1198,12 +1219,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
             ),
             _SettingsActionCard(
-              leading: const Icon(Icons.language_rounded),
+              leading: const Icon(LucideIcons.palette, size: 17),
+              title: l10n.settingsAccentTitle,
+              trailing: _AccentPresetPicker(
+                selected: settings.accentPreset,
+                onSelected: settingsNotifier.setAccentPreset,
+              ),
+            ),
+            _SettingsActionCard(
+              leading: const Icon(LucideIcons.languages, size: 17),
               title: l10n.settingsLanguage,
               subtitle: l10n.settingsLanguageSubtitle,
-              trailing: DropdownButton<AppLanguage>(
+              trailing: VpDropdownBox<AppLanguage>(
                 value: settings.language,
-                underline: const SizedBox.shrink(),
                 items: AppLanguage.values
                     .map(
                       (lang) => DropdownMenuItem(
@@ -1222,23 +1250,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
             ),
             _SettingsActionCard(
-              leading: const Icon(Icons.password_rounded),
+              leading: const Icon(LucideIcons.keyRound, size: 17),
               title: l10n.settingsPasswordGeneratorTitle,
               subtitle: l10n.settingsPasswordGeneratorSubtitle,
               trailing: Icon(
-                Icons.chevron_right_rounded,
+                LucideIcons.chevronRight,
+                size: 16,
                 color: colorScheme.onSurfaceVariant,
               ),
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => const PasswordGeneratorScreen(),
-                ),
-              ),
+              onTap: () => showPasswordGeneratorDialog(context),
             ),
             _buildSubGroupHeader(context, l10n.settingsGroupAbout),
             _SettingsActionCard(
-              leading: const Icon(Icons.info_outline_rounded),
+              leading: const Icon(LucideIcons.info, size: 17),
               title: l10n.settingsAboutTitle,
               subtitle:
                   'v${AppInfo.version} · Argon2id + AES-256-GCM · SQLCipher (FTS5)\n'
@@ -1252,22 +1276,23 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               onChanged: settingsNotifier.setDiagnosticLoggingEnabled,
             ),
             _SettingsActionCard(
-              leading: const Icon(Icons.article_outlined),
+              leading: const Icon(LucideIcons.scrollText, size: 17),
               title: l10n.settingsViewDiagnosticsTitle,
               subtitle: l10n.settingsViewDiagnosticsSubtitle,
               trailing: Icon(
-                Icons.chevron_right_rounded,
+                LucideIcons.chevronRight,
+                size: 16,
                 color: colorScheme.onSurfaceVariant,
               ),
               onTap: () => showDiagnosticLogViewerDialog(context, ref),
             ),
             _SettingsActionCard(
-              leading: const Icon(Icons.bug_report_outlined),
+              leading: const Icon(LucideIcons.bug, size: 17),
               title: l10n.settingsGithubFeedbackTitle,
               subtitle: l10n.settingsGithubFeedbackSubtitle,
               trailing: Icon(
-                Icons.open_in_new_rounded,
-                size: 18,
+                LucideIcons.externalLink,
+                size: 15,
                 color: colorScheme.onSurfaceVariant,
               ),
               onTap: () => showGitHubFeedbackDialog(context, ref),
@@ -1276,10 +1301,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       }
     }
 
+    final tokens = context.vpTokens;
     return Material(
       color: canvasBg,
       elevation: 14,
-      shadowColor: Colors.black38,
+      shadowColor: Colors.black.withValues(alpha: tokens.isDark ? 0.55 : 0.24),
+      surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
         side: BorderSide(color: borderColor),
@@ -1288,192 +1315,206 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       child: Row(
         children: [
           // Left Settings Navigation Sidebar
-          Container(
-            width: 224,
-            color: sidebarBg,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 18, 16, 12),
-                  child: Text(
-                    l10n.settingsTitle,
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
+          RepaintBoundary(
+            child: Container(
+              width: 224,
+              color: sidebarBg,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 18, 16, 12),
+                    child: Text(
+                      l10n.settingsTitle,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 2, 16, 16),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 40,
-                        height: 40,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(11),
-                          gradient: const LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: [
-                              Color(0xFF4F46E5),
-                              Color(0xFF2563EB),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 2, 16, 16),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(11),
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: tokens.accentGradient,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: tokens.accentGradientStart.withValues(
+                                  alpha: tokens.isDark ? 0.35 : 0.24,
+                                ),
+                                blurRadius: 10,
+                                offset: const Offset(0, 3),
+                              ),
+                            ],
+                          ),
+                          child: const Icon(
+                            LucideIcons.shieldCheck,
+                            color: Colors.white,
+                            size: 20,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'VaultPass',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                'v${AppInfo.version}'
+                                '${activeVault != null ? ' · ${activeVault.summary.name}' : ''}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: colorScheme.onSurfaceVariant,
+                                ),
+                              ),
                             ],
                           ),
                         ),
-                        child: const Icon(
-                          Icons.shield_rounded,
-                          color: Colors.white,
-                          size: 22,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'VaultPass',
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              'v${AppInfo.version}'
-                              '${activeVault != null ? ' · ${activeVault.summary.name}' : ''}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                color: colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-                Expanded(
-                  child: ListView(
-                    padding: const EdgeInsets.fromLTRB(10, 0, 10, 14),
-                    children: visibleSections.map((sec) {
-                      final selected = sec == activeSection;
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 2),
-                        child: Material(
-                          color: selected
-                              ? AppTheme.selectedTileBg(context)
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(8),
-                          child: InkWell(
+                  Expanded(
+                    child: ListView(
+                      padding: const EdgeInsets.fromLTRB(10, 0, 10, 14),
+                      children: visibleSections.map((sec) {
+                        final selected = sec == activeSection;
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 2),
+                          child: Material(
+                            color: selected
+                                ? tokens.selectedBg
+                                : Colors.transparent,
                             borderRadius: BorderRadius.circular(8),
-                            onTap: () =>
-                                setState(() => _selectedSection = sec),
-                            child: SizedBox(
-                              height: 38,
-                              child: Row(
-                                children: [
-                                  AnimatedContainer(
-                                    duration:
-                                        const Duration(milliseconds: 140),
-                                    width: 3,
-                                    height: selected ? 18 : 0,
-                                    margin: const EdgeInsets.only(right: 10),
-                                    decoration: BoxDecoration(
-                                      color: selected
-                                          ? AppTheme.brandBlue
-                                          : Colors.transparent,
-                                      borderRadius: BorderRadius.circular(2),
-                                    ),
-                                  ),
-                                  Icon(
-                                    sec.icon,
-                                    size: 18,
-                                    color: sec.accentColor,
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Text(
-                                      sec.localizedTitle(l10n),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 13.5,
-                                        fontWeight: selected
-                                            ? FontWeight.w600
-                                            : FontWeight.w400,
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(8),
+                              hoverColor: tokens.hoverBg,
+                              onTap: () =>
+                                  setState(() => _selectedSection = sec),
+                              child: SizedBox(
+                                height: 36,
+                                child: Row(
+                                  children: [
+                                    AnimatedContainer(
+                                      duration:
+                                          const Duration(milliseconds: 140),
+                                      width: 3,
+                                      height: selected ? 18 : 0,
+                                      margin: const EdgeInsets.only(right: 10),
+                                      decoration: BoxDecoration(
                                         color: selected
-                                            ? colorScheme.onSurface
-                                            : colorScheme.onSurfaceVariant,
+                                            ? colorScheme.primary
+                                            : Colors.transparent,
+                                        borderRadius: BorderRadius.circular(2),
                                       ),
                                     ),
-                                  ),
-                                ],
+                                    Icon(
+                                      sec.icon,
+                                      size: 16,
+                                      color: sec ==
+                                              _SettingsSection
+                                                  .securityAndAutofill
+                                          ? colorScheme.primary
+                                          : sec.accentColor,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        sec.localizedTitle(l10n),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: selected
+                                              ? FontWeight.w600
+                                              : FontWeight.w400,
+                                          color: selected
+                                              ? colorScheme.onSurface
+                                              : colorScheme.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                      );
-                    }).toList(),
+                        );
+                      }).toList(),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
           VerticalDivider(width: 1, thickness: 1, color: borderColor),
           // Right Section Panel
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 16, 20, 8),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          activeSection.localizedTitle(l10n),
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      Material(
-                        color: AppTheme.isDark(context)
-                            ? colorScheme.surfaceContainerHighest
-                            : Colors.white,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8),
-                          side: BorderSide(color: borderColor),
-                        ),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(8),
-                          onTap: () => Navigator.of(context).pop(),
-                          child: Tooltip(
-                            message: l10n.settingsCloseTooltip,
-                            child: const SizedBox(
-                              width: 34,
-                              height: 34,
-                              child: Icon(Icons.close_rounded, size: 18),
+            child: RepaintBoundary(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 16, 20, 8),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            activeSection.localizedTitle(l10n),
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
                         ),
-                      ),
-                    ],
+                        Material(
+                          color: tokens.cardBg,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                            side: BorderSide(color: borderColor),
+                          ),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(8),
+                            hoverColor: tokens.hoverBg,
+                            onTap: () => Navigator.of(context).pop(),
+                            child: Tooltip(
+                              message: l10n.settingsCloseTooltip,
+                              child: const SizedBox(
+                                width: 32,
+                                height: 32,
+                                child: Icon(LucideIcons.x, size: 16),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-                Expanded(
-                  child: ListView(
-                    padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
-                    children: buildSectionBody(),
+                  Expanded(
+                    child: ListView(
+                      padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
+                      children: buildSectionBody(),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ],
@@ -1524,12 +1565,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               title: Text(l10n.settingsPasswordGeneratorTitle),
               subtitle: Text(l10n.settingsPasswordGeneratorSubtitle),
               trailing: const Icon(Icons.chevron_right_rounded),
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => const PasswordGeneratorScreen(),
-                ),
-              ),
+              onTap: () => showPasswordGeneratorDialog(context),
             ),
           ),
           const SizedBox(height: 14),
@@ -1652,6 +1688,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     title: Text(l10n.settingsRestoreFromWebDav),
                     onTap: () => showRestoreFromWebDavDialog(context, ref),
                   ),
+                  ListTile(
+                    leading: const Icon(Icons.restore_page_outlined),
+                    title: Text(l10n.onboardingRestoreVpxBtn),
+                    onTap: () => showRestoreFromLocalVpxDialog(context, ref),
+                  ),
                 ],
               ),
             ),
@@ -1747,9 +1788,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             await PlatformBridge.requestEnableAutofillService();
                         if (!opened && context.mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
+                            SnackBar(
                               content: Text(
-                                '无法打开系统自动填充设置，请在系统设置中手动启用 VaultPass',
+                                context.l10n.settingsAutofillOpenFailed,
                               ),
                             ),
                           );
@@ -1847,7 +1888,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ListTile(
                   leading: const Icon(Icons.timer_outlined),
                   title: Text(l10n.settingsAutoLockTitle),
-                  trailing: DropdownButton<int>(
+                  trailing: VpDropdownBox<int>(
                     value: settings.autoLockMinutes,
                     items: [
                       DropdownMenuItem(
@@ -1875,7 +1916,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ListTile(
                   leading: const Icon(Icons.content_paste_off_outlined),
                   title: Text(l10n.settingsClipboardClearTitle),
-                  trailing: DropdownButton<int>(
+                  trailing: VpDropdownBox<int>(
                     value: settings.clipboardClearSeconds,
                     items: [
                       DropdownMenuItem(
@@ -1985,6 +2026,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     onTap: () =>
                         showExportVaultFlow(context, ref, activeVault),
                   ),
+                  ListTile(
+                    leading: const Icon(Icons.restore_page_outlined),
+                    title: Text(l10n.onboardingRestoreVpxBtn),
+                    subtitle: Text(l10n.onboardingPickVpxTitle),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => showRestoreFromLocalVpxDialog(context, ref),
+                  ),
                 ],
               ),
             ),
@@ -1999,9 +2047,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             child: Column(
               children: [
                 ListTile(
-                  leading: const Icon(Icons.brightness_6_outlined),
+                  leading: const Icon(LucideIcons.sun, size: 18),
                   title: Text(l10n.settingsThemeTitle),
-                  trailing: DropdownButton<ThemeMode>(
+                  trailing: VpDropdownBox<ThemeMode>(
                     value: settings.themeMode,
                     items: [
                       DropdownMenuItem(
@@ -2023,10 +2071,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ),
                 ),
                 ListTile(
-                  leading: const Icon(Icons.language_rounded),
+                  leading: const Icon(LucideIcons.palette, size: 18),
+                  title: Text(l10n.settingsAccentTitle),
+                  trailing: _AccentPresetPicker(
+                    selected: settings.accentPreset,
+                    onSelected: settingsNotifier.setAccentPreset,
+                  ),
+                ),
+                ListTile(
+                  leading: const Icon(LucideIcons.languages, size: 18),
                   title: Text(l10n.settingsLanguage),
                   subtitle: Text(l10n.settingsLanguageSubtitle),
-                  trailing: DropdownButton<AppLanguage>(
+                  trailing: VpDropdownBox<AppLanguage>(
                     value: settings.language,
                     items: AppLanguage.values
                         .map(
@@ -2111,17 +2167,16 @@ class _SettingsSwitchCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final isDark = AppTheme.isDark(context);
-    final borderColor = AppTheme.borderColor(context);
+    final tokens = context.vpTokens;
     final colorScheme = Theme.of(context).colorScheme;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
       decoration: BoxDecoration(
-        color: isDark ? colorScheme.surface : Colors.white,
+        color: tokens.cardBg,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: borderColor),
+        border: Border.all(color: tokens.borderSubtle),
       ),
       child: Row(
         children: [
@@ -2187,62 +2242,122 @@ class _SettingsActionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = AppTheme.isDark(context);
-    final borderColor = AppTheme.borderColor(context);
+    final tokens = context.vpTokens;
     final colorScheme = Theme.of(context).colorScheme;
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
-      child: Material(
-        color: isDark ? colorScheme.surface : Colors.white,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(10),
-          side: BorderSide(color: borderColor),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            child: Row(
-              children: [
-                if (leading != null) ...[
-                  leading!,
-                  const SizedBox(width: 12),
-                ],
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: const TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                      if (subtitle != null && subtitle!.isNotEmpty) ...[
-                        const SizedBox(height: 3),
-                        Text(
-                          subtitle!,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ],
+      child: VpSurfaceCard(
+        borderRadius: 10,
+        color: tokens.cardBg,
+        onTap: onTap,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(
+          children: [
+            if (leading != null) ...[
+              leading!,
+              const SizedBox(width: 12),
+            ],
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
-                ),
-                if (trailing != null) ...[
-                  const SizedBox(width: 12),
-                  trailing!,
+                  if (subtitle != null && subtitle!.isNotEmpty) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      subtitle!,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
-          ),
+            if (trailing != null) ...[
+              const SizedBox(width: 12),
+              trailing!,
+            ],
+          ],
         ),
       ),
+    );
+  }
+}
+
+class _AccentPresetPicker extends StatelessWidget {
+  const _AccentPresetPicker({
+    required this.selected,
+    required this.onSelected,
+  });
+
+  final VaultAccentPreset selected;
+  final ValueChanged<VaultAccentPreset> onSelected;
+
+  String _label(AppLocalizations l10n, VaultAccentPreset preset) =>
+      switch (preset) {
+        VaultAccentPreset.vaultBlue => l10n.settingsAccentBlue,
+        VaultAccentPreset.indigo => l10n.settingsAccentIndigo,
+        VaultAccentPreset.emerald => l10n.settingsAccentEmerald,
+        VaultAccentPreset.teal => l10n.settingsAccentTeal,
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final brightness = Theme.of(context).brightness;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: VaultAccentPreset.values.map((preset) {
+        final isActive = preset == selected;
+        final color = preset.primaryFor(brightness);
+        return Padding(
+          padding: const EdgeInsets.only(left: 8),
+          child: Tooltip(
+            message: _label(l10n, preset),
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: () => onSelected(preset),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 140),
+                width: 26,
+                height: 26,
+                padding: const EdgeInsets.all(2.5),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: isActive ? color : Colors.transparent,
+                    width: 2,
+                  ),
+                ),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: color,
+                  ),
+                  child: isActive
+                      ? Icon(
+                          LucideIcons.check,
+                          size: 12,
+                          color: brightness == Brightness.dark
+                              ? const Color(0xFF061326)
+                              : Colors.white,
+                        )
+                      : null,
+                ),
+              ),
+            ),
+          ),
+        );
+      }).toList(),
     );
   }
 }

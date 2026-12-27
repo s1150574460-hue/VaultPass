@@ -36,6 +36,8 @@ class HlcTimestamp implements Comparable<HlcTimestamp> {
     );
   }
 
+  static const int maxLogical = 0xFFFF;
+
   static HlcTimestamp? tryParse(String? raw) {
     if (raw == null || raw.isEmpty) return null;
     final match = _pattern.firstMatch(raw.trim());
@@ -149,12 +151,67 @@ class HlcClock {
     return _nodeId;
   }
 
+  /// Validates that [ts] does not exceed local wall clock by more than [maxDrift].
+  static void validateNotFutureDrifted(
+    HlcTimestamp ts, {
+    DateTime? wallClock,
+    Duration maxDrift = maxFutureDrift,
+  }) {
+    final pt = (wallClock ?? DateTime.now()).toUtc().millisecondsSinceEpoch;
+    if (ts.physicalMs - pt > maxDrift.inMilliseconds) {
+      AppDiagnostics.record(
+        'sync.hlc',
+        'Rejected remote HLC exceeding max future drift (${ts.physicalMs - pt} ms)',
+        level: AppDiagnosticLevel.warning,
+      );
+      throw HlcClockDriftException(
+        '远端 HLC 时钟超前本地时间过多（>${maxDrift.inMinutes} 分钟），已拒绝同步以免拉偏本地时钟',
+      );
+    }
+  }
+
+  /// Safely seeds `_last` from a persisted or local timestamp within [maxDrift].
+  /// Silently ignores malformed or far-future drifted timestamps.
+  bool seedFromTimestamp(
+    HlcTimestamp ts, {
+    DateTime? wallClock,
+    Duration maxDrift = maxFutureDrift,
+  }) {
+    final pt = (wallClock ?? DateTime.now()).toUtc().millisecondsSinceEpoch;
+    if (ts.physicalMs - pt > maxDrift.inMilliseconds) {
+      return false;
+    }
+    if (ts.compareTo(_last) > 0) {
+      _last = HlcTimestamp(
+        physicalMs: ts.physicalMs,
+        logical: ts.logical,
+        nodeId: _nodeId,
+      );
+      return true;
+    }
+    return false;
+  }
+
+  bool seedFromRaw(
+    String? raw, {
+    DateTime? wallClock,
+    Duration maxDrift = maxFutureDrift,
+  }) {
+    final parsed = HlcTimestamp.tryParse(raw);
+    if (parsed == null) return false;
+    return seedFromTimestamp(parsed, wallClock: wallClock, maxDrift: maxDrift);
+  }
+
   /// Generates a strictly increasing local timestamp.
   HlcTimestamp now({DateTime? wallClock}) {
     final pt = (wallClock ?? DateTime.now()).toUtc().millisecondsSinceEpoch;
     final lOld = _last.physicalMs;
-    final lNew = pt > lOld ? pt : lOld;
-    final cNew = lNew == lOld ? (_last.logical + 1) : 0;
+    var lNew = pt > lOld ? pt : lOld;
+    var cNew = lNew == lOld ? (_last.logical + 1) : 0;
+    if (cNew > HlcTimestamp.maxLogical) {
+      lNew += 1;
+      cNew = 0;
+    }
     _last = HlcTimestamp(
       physicalMs: lNew,
       logical: cNew,
@@ -171,22 +228,13 @@ class HlcClock {
     Duration maxDrift = maxFutureDrift,
   }) {
     final pt = (wallClock ?? DateTime.now()).toUtc().millisecondsSinceEpoch;
-    if (remote.physicalMs - pt > maxDrift.inMilliseconds) {
-      AppDiagnostics.record(
-        'sync.hlc',
-        'Rejected remote HLC exceeding max future drift (${remote.physicalMs - pt} ms)',
-        level: AppDiagnosticLevel.warning,
-      );
-      throw HlcClockDriftException(
-        '远端 HLC 时钟超前本地时间过多（>${maxDrift.inMinutes} 分钟），已拒绝同步以免拉偏本地时钟',
-      );
-    }
+    validateNotFutureDrifted(remote, wallClock: wallClock, maxDrift: maxDrift);
     final lLast = _last.physicalMs;
     final lRem = remote.physicalMs;
     var lNew = lLast > lRem ? lLast : lRem;
     if (pt > lNew) lNew = pt;
 
-    final int cNew;
+    int cNew;
     if (lNew == lLast && lNew == lRem) {
       cNew = (_last.logical > remote.logical ? _last.logical : remote.logical) + 1;
     } else if (lNew == lLast) {
@@ -195,6 +243,15 @@ class HlcClock {
       cNew = remote.logical + 1;
     } else {
       cNew = 0;
+    }
+    if (cNew > HlcTimestamp.maxLogical) {
+      lNew += 1;
+      cNew = 0;
+      if (lNew - pt > maxDrift.inMilliseconds) {
+        throw HlcClockDriftException(
+          '远端 HLC 逻辑计数器溢出且物理时间超过本地容差（>${maxDrift.inMinutes} 分钟）',
+        );
+      }
     }
 
     _last = HlcTimestamp(

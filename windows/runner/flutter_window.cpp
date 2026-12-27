@@ -29,7 +29,7 @@
 namespace {
 
 constexpr UINT kWmTrayCallback = WM_APP + 101;
-constexpr UINT kWmWakeInstance = WM_APP + 102;
+constexpr UINT kWmWakeInstance = FlutterWindow::kWmWakeInstance;
 constexpr UINT kWmIpcQueue = WM_APP + 103;
 constexpr UINT kWmInstallerExit = WM_APP + 104;
 constexpr int kAssistantHotkeyId = 1;
@@ -126,14 +126,18 @@ void FlutterWindow::SyncScreenCaptureProtection() {
   HWND hwnd = GetHandle();
   if (!hwnd || !::IsWindowVisible(hwnd)) return;
   if (desired_capture_protection_ == applied_capture_protection_) return;
+  BOOL ok = FALSE;
   if (desired_capture_protection_) {
-    if (!::SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)) {
-      ::SetWindowDisplayAffinity(hwnd, WDA_MONITOR);
+    ok = ::SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+    if (!ok) {
+      ok = ::SetWindowDisplayAffinity(hwnd, WDA_MONITOR);
     }
   } else {
-    ::SetWindowDisplayAffinity(hwnd, WDA_NONE);
+    ok = ::SetWindowDisplayAffinity(hwnd, WDA_NONE);
   }
-  applied_capture_protection_ = desired_capture_protection_;
+  if (ok) {
+    applied_capture_protection_ = desired_capture_protection_;
+  }
 }
 
 void FlutterWindow::SetWindowCloaked(bool cloaked) {
@@ -295,6 +299,9 @@ void FlutterWindow::ShowTrayMenu() {
 
 bool FlutterWindow::SetAssistantHotkeyEnabled(bool enabled) {
   HWND hwnd = GetHandle();
+  if (!hwnd && !enabled) {
+    hwnd = cached_hwnd_;
+  }
   if (!hwnd) return false;
   if (enabled) {
     if (hotkey_registered_) return true;
@@ -1032,6 +1039,7 @@ bool FlutterWindow::OnCreate() {
   if (!Win32Window::OnCreate()) {
     return false;
   }
+  cached_hwnd_ = GetHandle();
   if (start_minimized_) {
     SetWindowCloaked(true);
   }
@@ -1093,11 +1101,23 @@ bool FlutterWindow::OnCreate() {
         } else if (call.method_name() == "sendIpcMessage") {
           static const std::string kEmptyString;
           int64_t conn_id = 0;
+          bool valid_conn_id = true;
           if (args) {
             auto it = args->find(flutter::EncodableValue("connectionId"));
             if (it != args->end()) {
-              conn_id = it->second.LongValue();
+              if (const auto* i32 = std::get_if<int32_t>(&it->second)) {
+                conn_id = *i32;
+              } else if (const auto* i64 = std::get_if<int64_t>(&it->second)) {
+                conn_id = *i64;
+              } else {
+                valid_conn_id = false;
+              }
             }
+          }
+          if (!valid_conn_id) {
+            result->Error("INVALID_ARGS",
+                          "connectionId must be an integer");
+            return;
           }
           const std::string* payload = FindStringArg(args, "payload");
           const bool sent = ipc_pipe_.SendMessageToClient(
@@ -1282,22 +1302,24 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
-  HWND hwnd_for_timers = GetHandle();
-  if (hwnd_for_timers) {
-    ::KillTimer(hwnd_for_timers, kTrayRetryTimerId);
-    ::KillTimer(hwnd_for_timers, kPendingShowFallbackTimerId);
+  HWND hwnd_for_teardown = GetHandle() ? GetHandle() : cached_hwnd_;
+  if (hwnd_for_teardown) {
+    ::KillTimer(hwnd_for_teardown, kTrayRetryTimerId);
+    ::KillTimer(hwnd_for_teardown, kPendingShowFallbackTimerId);
   }
-  ime_stack_.clear();
+  while (!ime_stack_.empty()) {
+    PopImeMode();
+  }
   ipc_pipe_.Stop();
   SetAssistantHotkeyEnabled(false);
   RemoveSystemTray();
   if (wts_registered_) {
-    HWND hwnd = GetHandle();
-    if (hwnd) {
-      ::WTSUnRegisterSessionNotification(hwnd);
+    if (hwnd_for_teardown) {
+      ::WTSUnRegisterSessionNotification(hwnd_for_teardown);
     }
     wts_registered_ = false;
   }
+  cached_hwnd_ = nullptr;
   windows_channel_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
@@ -1465,7 +1487,9 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       }
       break;
     case WM_FONTCHANGE:
-      flutter_controller_->engine()->ReloadSystemFonts();
+      if (flutter_controller_ && flutter_controller_->engine()) {
+        flutter_controller_->engine()->ReloadSystemFonts();
+      }
       break;
     case WM_WTSSESSION_CHANGE:
       if (windows_channel_ &&

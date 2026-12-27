@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vaultpass/core/crypto/vault_crypto.dart';
 import 'package:vaultpass/core/models/vault_models.dart';
@@ -590,7 +591,7 @@ void main() {
       expect(notifier.state.selectedItemId, 'b0');
 
       // Opening desktop editor disables middle-list keyboard jump.
-      await tester.tap(find.byIcon(Icons.edit_outlined));
+      await tester.tap(find.byIcon(LucideIcons.pencil));
       await tester.pumpAndSettle();
       await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
       await tester.pump();

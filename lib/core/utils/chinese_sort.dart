@@ -208,7 +208,7 @@ class ChineseSort {
     if (_isAsciiDigit(cp)) return cp;
     if (_isAsciiLetter(cp)) return 0x010000 + _toLowerAscii(cp);
     if (isCjkCodePoint(cp)) return 0x020000 + cjkPinyinRank(cp);
-    return 0x040000 + cp;
+    return 0x200000 + cp;
   }
 
   static bool _isAsciiDigit(int cp) => cp >= 0x30 && cp <= 0x39;

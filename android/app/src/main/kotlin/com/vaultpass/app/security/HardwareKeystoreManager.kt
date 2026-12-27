@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyInfo
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
@@ -18,6 +19,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
+import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 
 data class HardwareSealResult(
@@ -117,6 +119,25 @@ object HardwareKeystoreManager {
         return Pair(buildAndGenerate(false), "tee")
     }
 
+    private fun resolveKeyBacking(context: Context, key: SecretKey): String {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                val factory = SecretKeyFactory.getInstance(key.algorithm, ANDROID_KEYSTORE)
+                val info = factory.getKeySpec(key, KeyInfo::class.java) as? KeyInfo
+                if (info != null) {
+                    return when (info.securityLevel) {
+                        KeyProperties.SECURITY_LEVEL_STRONGBOX -> "strongbox"
+                        KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT -> "tee"
+                        else -> "tee"
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Unable to query KeyInfo securityLevel", e)
+            }
+        }
+        return getCapability(context).second.takeIf { it != "none" } ?: "tee"
+    }
+
     private fun loadKey(alias: String): SecretKey? {
         val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         if (!ks.containsAlias(alias)) return null
@@ -124,10 +145,14 @@ object HardwareKeystoreManager {
     }
 
     fun deleteKey(vaultId: String) {
-        val alias = safeAlias(vaultId)
-        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        if (ks.containsAlias(alias)) {
-            ks.deleteEntry(alias)
+        try {
+            val alias = safeAlias(vaultId)
+            val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            if (ks.containsAlias(alias)) {
+                ks.deleteEntry(alias)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to delete Android Keystore alias for $vaultId", e)
         }
     }
 
@@ -139,6 +164,11 @@ object HardwareKeystoreManager {
         onSuccess: (HardwareSealResult) -> Unit,
         onError: (code: String, message: String) -> Unit,
     ) {
+        if (activity.isFinishing || activity.isDestroyed) {
+            dek.fill(0)
+            onError("ACTIVITY_UNAVAILABLE", "页面正在关闭，请稍后重试")
+            return
+        }
         val (capable, _) = getCapability(activity)
         if (!capable) {
             dek.fill(0)
@@ -156,11 +186,27 @@ object HardwareKeystoreManager {
 
         val cipher: Cipher
         val backing: String
+        var createdFreshKey = false
         try {
-            val generated = generateHardwareKey(activity, alias)
-            backing = generated.second
-            cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.ENCRYPT_MODE, generated.first)
+            val existing = loadKey(alias)
+            if (existing != null) {
+                cipher = Cipher.getInstance(TRANSFORMATION)
+                try {
+                    cipher.init(Cipher.ENCRYPT_MODE, existing)
+                    backing = resolveKeyBacking(activity, existing)
+                } catch (_: KeyPermanentlyInvalidatedException) {
+                    val generated = generateHardwareKey(activity, alias)
+                    backing = generated.second
+                    createdFreshKey = true
+                    cipher.init(Cipher.ENCRYPT_MODE, generated.first)
+                }
+            } else {
+                val generated = generateHardwareKey(activity, alias)
+                backing = generated.second
+                createdFreshKey = true
+                cipher = Cipher.getInstance(TRANSFORMATION)
+                cipher.init(Cipher.ENCRYPT_MODE, generated.first)
+            }
         } catch (e: Exception) {
             dek.fill(0)
             onError("CRYPTO_ERROR", "初始化硬件加密密钥失败: ${e.message}")
@@ -176,7 +222,9 @@ object HardwareKeystoreManager {
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     if (!finished.compareAndSet(false, true)) return
                     dek.fill(0)
-                    deleteKey(vaultId)
+                    if (createdFreshKey) {
+                        deleteKey(vaultId)
+                    }
                     val isCancel = errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
                         errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
                         errorCode == BiometricPrompt.ERROR_CANCELED
@@ -191,7 +239,7 @@ object HardwareKeystoreManager {
                     try {
                         val authCipher = result.cryptoObject?.cipher
                         if (authCipher == null) {
-                            deleteKey(vaultId)
+                            if (createdFreshKey) deleteKey(vaultId)
                             onError("CRYPTO_ERROR", "生物识别未返回已授权的硬件加密对象")
                             return
                         }
@@ -199,7 +247,7 @@ object HardwareKeystoreManager {
                         val iv = authCipher.iv ?: ByteArray(0)
                         onSuccess(HardwareSealResult(sealed, iv, backing))
                     } catch (e: Exception) {
-                        deleteKey(vaultId)
+                        if (createdFreshKey) deleteKey(vaultId)
                         onError("CRYPTO_ERROR", "硬件封装密钥失败: ${e.message}")
                     } finally {
                         dek.fill(0)
@@ -215,7 +263,15 @@ object HardwareKeystoreManager {
             .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
             .build()
 
-        prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
+        try {
+            prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
+        } catch (e: Exception) {
+            if (finished.compareAndSet(false, true)) {
+                dek.fill(0)
+                if (createdFreshKey) deleteKey(vaultId)
+                onError("AUTH_FAILED", "拉起生物识别弹窗失败: ${e.message}")
+            }
+        }
     }
 
     fun unsealDek(
@@ -305,6 +361,16 @@ object HardwareKeystoreManager {
             .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
             .build()
 
-        prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
+        if (activity.isFinishing || activity.isDestroyed) {
+            onError("ACTIVITY_UNAVAILABLE", "页面正在关闭，请稍后重试")
+            return
+        }
+        try {
+            prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
+        } catch (e: Exception) {
+            if (finished.compareAndSet(false, true)) {
+                onError("AUTH_FAILED", "拉起生物识别弹窗失败: ${e.message}")
+            }
+        }
     }
 }

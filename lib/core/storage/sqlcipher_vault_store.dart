@@ -62,7 +62,7 @@ class SqlcipherVaultStore {
       try {
         db.select('SELECT count(*) FROM sqlite_master;');
       } on SqliteException {
-        throw VaultDecryptionException('主密码错误或保险库数据库已损坏');
+        throw VaultDecryptionException('无法打开保险库数据库，文件可能已损坏或密钥不匹配');
       }
 
       db.execute('PRAGMA busy_timeout = 5000;');
@@ -118,9 +118,7 @@ class SqlcipherVaultStore {
     _db.execute(
       'CREATE INDEX IF NOT EXISTS idx_items_updated ON items(updated_at DESC);',
     );
-    _db.execute(
-      'CREATE INDEX IF NOT EXISTS idx_items_category ON items(category);',
-    );
+    _db.execute('DROP INDEX IF EXISTS idx_items_category;');
 
     _db.execute('''
       CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(
@@ -132,6 +130,34 @@ class SqlcipherVaultStore {
         tokenize = 'unicode61'
       );
     ''');
+
+    _db.execute('''
+      CREATE TABLE IF NOT EXISTS items_fts_map (
+        item_id TEXT PRIMARY KEY,
+        fts_rowid INTEGER NOT NULL
+      );
+    ''');
+    _backfillFtsMapIfNeeded();
+  }
+
+  void _backfillFtsMapIfNeeded() {
+    try {
+      final mapCount =
+          (_db.select('SELECT count(*) AS c FROM items_fts_map;').first['c']
+                  as int?) ??
+              0;
+      if (mapCount > 0) return;
+      final itemCount =
+          (_db.select('SELECT count(*) AS c FROM items;').first['c'] as int?) ??
+              0;
+      if (itemCount == 0) return;
+      _db.execute(
+        'INSERT OR REPLACE INTO items_fts_map (item_id, fts_rowid) '
+        'SELECT item_id, rowid FROM items_fts WHERE item_id IS NOT NULL;',
+      );
+    } on SqliteException {
+      // Tolerate intentionally corrupted items_fts tables in defensive tests.
+    }
   }
 
   void _checkOpen() {
@@ -190,18 +216,61 @@ class SqlcipherVaultStore {
     setMeta('header_aad_sha256', sha256Hex);
   }
 
+  /// Crash-safe two-phase header AAD transition: preserves the previous hash
+  /// as `prev_header_aad_sha256` until `.vph` is atomically renamed on disk.
+  void beginHeaderAadTransition(String nextSha256Hex) {
+    _runInTransaction(() {
+      final current = getMeta('header_aad_sha256');
+      if (current != null && current.isNotEmpty && current != nextSha256Hex) {
+        setMeta('prev_header_aad_sha256', current);
+      }
+      setMeta('header_aad_sha256', nextSha256Hex);
+    });
+  }
+
+  void commitHeaderAadTransition() {
+    deleteMeta('prev_header_aad_sha256');
+  }
+
+  void rollbackHeaderAadTransition() {
+    _runInTransaction(() {
+      final prev = getMeta('prev_header_aad_sha256');
+      if (prev != null && prev.isNotEmpty) {
+        setMeta('header_aad_sha256', prev);
+      }
+      deleteMeta('prev_header_aad_sha256');
+    });
+  }
+
   void verifyHeaderAadHash(String expectedSha256Hex) {
     final stored = getMeta('header_aad_sha256');
-    if (stored == null || stored.isEmpty || stored != expectedSha256Hex) {
+    if (stored != null && stored.isNotEmpty && stored == expectedSha256Hex) {
+      if (getMeta('prev_header_aad_sha256') != null) {
+        deleteMeta('prev_header_aad_sha256');
+      }
+      return;
+    }
+    final prev = getMeta('prev_header_aad_sha256');
+    if (prev != null && prev.isNotEmpty && prev == expectedSha256Hex) {
       AppDiagnostics.record(
         'storage.sqlcipher',
-        stored == null || stored.isEmpty
-            ? 'Missing header_aad_sha256 metadata in SQLCipher vault'
-            : 'Header AAD hash mismatch in SQLCipher vault',
-        level: AppDiagnosticLevel.error,
+        'Recovered interrupted .vph header transition via prev_header_aad_sha256',
+        level: AppDiagnosticLevel.warning,
       );
-      throw VaultDecryptionException('保险库头部参数与加密数据库不匹配，可能已被篡改');
+      _runInTransaction(() {
+        setMeta('header_aad_sha256', expectedSha256Hex);
+        deleteMeta('prev_header_aad_sha256');
+      });
+      return;
     }
+    AppDiagnostics.record(
+      'storage.sqlcipher',
+      stored == null || stored.isEmpty
+          ? 'Missing header_aad_sha256 metadata in SQLCipher vault'
+          : 'Header AAD hash mismatch in SQLCipher vault',
+      level: AppDiagnosticLevel.error,
+    );
+    throw VaultDecryptionException('保险库头部参数与加密数据库不匹配，可能已被篡改');
   }
 
   VaultData loadVaultData({required String vaultId}) {
@@ -329,13 +398,57 @@ class SqlcipherVaultStore {
     ];
   }
 
+  void _deleteFtsById(String itemId) {
+    final rows = _db.select(
+      'SELECT fts_rowid FROM items_fts_map WHERE item_id = ? LIMIT 1;',
+      [itemId],
+    );
+    if (rows.isNotEmpty) {
+      final rowid = rows.first['fts_rowid'];
+      _db.execute('DELETE FROM items_fts WHERE rowid = ?;', [rowid]);
+      _db.execute('DELETE FROM items_fts_map WHERE item_id = ?;', [itemId]);
+    } else {
+      _db.execute('DELETE FROM items_fts WHERE item_id = ?;', [itemId]);
+    }
+  }
+
   void _deleteFtsByIdsChunked(List<String> ids) {
     const chunkSize = 400;
     for (var i = 0; i < ids.length; i += chunkSize) {
       final end = (i + chunkSize > ids.length) ? ids.length : i + chunkSize;
       final chunk = ids.sublist(i, end);
       final placeholders = List.filled(chunk.length, '?').join(',');
-      _db.execute('DELETE FROM items_fts WHERE item_id IN ($placeholders);', chunk);
+      final mappedRows = _db.select(
+        'SELECT item_id, fts_rowid FROM items_fts_map WHERE item_id IN ($placeholders);',
+        chunk,
+      );
+      if (mappedRows.isNotEmpty) {
+        final rowids =
+            mappedRows.map((r) => r['fts_rowid']).toList(growable: false);
+        final rowPlaceholders = List.filled(rowids.length, '?').join(',');
+        _db.execute(
+          'DELETE FROM items_fts WHERE rowid IN ($rowPlaceholders);',
+          rowids,
+        );
+        _db.execute(
+          'DELETE FROM items_fts_map WHERE item_id IN ($placeholders);',
+          chunk,
+        );
+      }
+      if (mappedRows.length < chunk.length) {
+        final mappedSet =
+            mappedRows.map((r) => r['item_id'] as String).toSet();
+        final unmapped =
+            chunk.where((id) => !mappedSet.contains(id)).toList(growable: false);
+        if (unmapped.isNotEmpty) {
+          final unmappedPlaceholders =
+              List.filled(unmapped.length, '?').join(',');
+          _db.execute(
+            'DELETE FROM items_fts WHERE item_id IN ($unmappedPlaceholders);',
+            unmapped,
+          );
+        }
+      }
     }
   }
 
@@ -343,17 +456,27 @@ class SqlcipherVaultStore {
     _runInTransaction(() {
       _db.execute('DELETE FROM items;');
       _db.execute('DELETE FROM items_fts;');
+      _db.execute('DELETE FROM items_fts_map;');
       if (data.items.isNotEmpty) {
+        final deduped = <String, VaultItem>{};
+        for (final item in data.items) {
+          deduped[item.id] = item;
+        }
         final itemStmt = _db.prepare(_insertItemSql);
         final ftsStmt = _db.prepare(_insertFtsSql);
+        final mapStmt = _db.prepare(
+          'INSERT OR REPLACE INTO items_fts_map (item_id, fts_rowid) VALUES (?, ?);',
+        );
         try {
-          for (final item in data.items) {
+          for (final item in deduped.values) {
             itemStmt.execute(_itemRowParams(item));
             ftsStmt.execute(_ftsRowParams(item));
+            mapStmt.execute([item.id, _db.lastInsertRowId]);
           }
         } finally {
           itemStmt.close();
           ftsStmt.close();
+          mapStmt.close();
         }
       }
       setMeta('schema_version', currentSchemaVersion.toString());
@@ -368,7 +491,7 @@ class SqlcipherVaultStore {
   void upsertItem(VaultItem item, DateTime vaultUpdatedAt) {
     _runInTransaction(() {
       _insertItemRow(item);
-      _db.execute('DELETE FROM items_fts WHERE item_id = ?;', [item.id]);
+      _deleteFtsById(item.id);
       _insertFtsRow(item);
       setMeta('updated_at', vaultUpdatedAt.toUtc().toIso8601String());
     });
@@ -385,28 +508,48 @@ class SqlcipherVaultStore {
       _deleteFtsByIdsChunked(deduped.keys.toList(growable: false));
       final itemStmt = _db.prepare(_insertItemSql);
       final ftsStmt = _db.prepare(_insertFtsSql);
+      final mapStmt = _db.prepare(
+        'INSERT OR REPLACE INTO items_fts_map (item_id, fts_rowid) VALUES (?, ?);',
+      );
       try {
         for (final item in uniqueItems) {
           itemStmt.execute(_itemRowParams(item));
           ftsStmt.execute(_ftsRowParams(item));
+          mapStmt.execute([item.id, _db.lastInsertRowId]);
         }
       } finally {
         itemStmt.close();
         ftsStmt.close();
+        mapStmt.close();
       }
       setMeta('updated_at', vaultUpdatedAt.toUtc().toIso8601String());
     });
   }
 
-  void deleteItemPermanently(String itemId, DateTime vaultUpdatedAt) {
+  void deleteItemPermanently(
+    String itemId,
+    DateTime vaultUpdatedAt, {
+    String? purgedJsonToSave,
+  }) {
     _runInTransaction(() {
       _db.execute('DELETE FROM items WHERE id = ?;', [itemId]);
-      _db.execute('DELETE FROM items_fts WHERE item_id = ?;', [itemId]);
+      _deleteFtsById(itemId);
       setMeta('updated_at', vaultUpdatedAt.toUtc().toIso8601String());
+      if (purgedJsonToSave != null) {
+        if (purgedJsonToSave.isEmpty) {
+          deleteMeta('purged_items_v1');
+        } else {
+          setMeta('purged_items_v1', purgedJsonToSave);
+        }
+      }
     });
   }
 
-  void deleteItemsPermanently(List<String> itemIds, DateTime vaultUpdatedAt) {
+  void deleteItemsPermanently(
+    List<String> itemIds,
+    DateTime vaultUpdatedAt, {
+    String? purgedJsonToSave,
+  }) {
     if (itemIds.isEmpty) return;
     _runInTransaction(() {
       const chunkSize = 400;
@@ -419,12 +562,16 @@ class SqlcipherVaultStore {
           'DELETE FROM items WHERE id IN ($placeholders);',
           chunk,
         );
-        _db.execute(
-          'DELETE FROM items_fts WHERE item_id IN ($placeholders);',
-          chunk,
-        );
       }
+      _deleteFtsByIdsChunked(itemIds);
       setMeta('updated_at', vaultUpdatedAt.toUtc().toIso8601String());
+      if (purgedJsonToSave != null) {
+        if (purgedJsonToSave.isEmpty) {
+          deleteMeta('purged_items_v1');
+        } else {
+          setMeta('purged_items_v1', purgedJsonToSave);
+        }
+      }
     });
   }
 
@@ -470,8 +617,9 @@ class SqlcipherVaultStore {
       }
     }
 
-    // 2. Substring match on non-sensitive text columns in C-level SQLite
-    // (handles infix ASCII, CJK 1-char queries, emails/URLs with '@' or '.').
+    // 2. Always union C-level substring matches on non-sensitive text columns
+    // so infix / CJK substring hits (e.g. "中国招商银行" for query "招商", or
+    // "mygithub" for "github") are never omitted when another item matched by prefix.
     final whereClauses = <String>[];
     final args = <Object?>[];
     const combinedExpr =
@@ -497,6 +645,10 @@ class SqlcipherVaultStore {
 
   void _insertFtsRow(VaultItem item) {
     _db.execute(_insertFtsSql, _ftsRowParams(item));
+    _db.execute(
+      'INSERT OR REPLACE INTO items_fts_map (item_id, fts_rowid) VALUES (?, ?);',
+      [item.id, _db.lastInsertRowId],
+    );
   }
 
   VaultItem _rowToItem(Row row) {

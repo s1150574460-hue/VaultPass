@@ -2,11 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/diagnostics/app_diagnostics.dart';
 import '../../core/totp/totp_service.dart';
 import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
+import '../theme/app_theme.dart';
 
 /// Displays a live RFC 6238 TOTP code with countdown ring and one-tap copy,
 /// or a localized diagnostic hint if [rawValue] is invalid or a multi-account migration URI.
@@ -263,6 +265,10 @@ class _TotpCodePreviewState extends ConsumerState<TotpCodePreview> {
         ? TotpService.formatCode(_code!)
         : l10n.totpComputingPlaceholder;
 
+    final tokens = context.vpTokens;
+    final isUrgent = _remaining <= 5;
+    final ringColor = isUrgent ? tokens.danger : cs.primary;
+
     return Container(
       margin: EdgeInsets.only(top: widget.compact ? 8 : 0),
       padding: EdgeInsets.symmetric(
@@ -270,9 +276,13 @@ class _TotpCodePreviewState extends ConsumerState<TotpCodePreview> {
         vertical: widget.compact ? 10 : 12,
       ),
       decoration: BoxDecoration(
-        color: cs.surfaceContainerHighest.withValues(alpha: 0.72),
+        color: tokens.cardBg,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.5)),
+        border: Border.all(
+          color: isUrgent
+              ? tokens.danger.withValues(alpha: 0.5)
+              : tokens.borderSubtle,
+        ),
       ),
       child: Row(
         children: [
@@ -285,14 +295,18 @@ class _TotpCodePreviewState extends ConsumerState<TotpCodePreview> {
                 RepaintBoundary(
                   child: CircularProgressIndicator(
                     value: (_remaining / _period).clamp(0.0, 1.0),
-                    strokeWidth: widget.compact ? 3.0 : 3.5,
+                    strokeWidth: widget.compact ? 2.8 : 3.2,
+                    backgroundColor: tokens.subtleSurfaceBg,
+                    valueColor: AlwaysStoppedAnimation<Color>(ringColor),
                   ),
                 ),
                 Text(
                   '$_remaining',
                   style: TextStyle(
                     fontSize: widget.compact ? 10 : 11,
-                    fontWeight: FontWeight.bold,
+                    fontWeight: FontWeight.w700,
+                    color: isUrgent ? tokens.danger : cs.onSurface,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
               ],
@@ -315,19 +329,28 @@ class _TotpCodePreviewState extends ConsumerState<TotpCodePreview> {
                 const SizedBox(height: 2),
                 Text(
                   codeText,
-                  style: TextStyle(
-                    fontFamily: _code != null ? 'monospace' : null,
-                    fontSize: widget.compact ? 20 : 24,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: _code != null ? 2 : 0,
-                  ),
+                  style: _code != null
+                      ? AppTheme.monoStyle(
+                          context,
+                          fontSize: widget.compact ? 20 : 24,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 2,
+                          color: isUrgent ? tokens.danger : cs.onSurface,
+                        )
+                      : TextStyle(
+                          fontSize: widget.compact ? 16 : 18,
+                          fontWeight: FontWeight.w600,
+                          color: cs.onSurfaceVariant,
+                        ),
                 ),
               ],
             ),
           ),
           IconButton(
             tooltip: l10n.detailTotpCopyLabel,
-            icon: const Icon(Icons.copy_rounded),
+            iconSize: 17,
+            color: cs.onSurfaceVariant,
+            icon: const Icon(LucideIcons.copy),
             onPressed: _code == null ? null : _handleCopy,
           ),
         ],

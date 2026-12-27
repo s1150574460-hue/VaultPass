@@ -48,11 +48,11 @@ class AppDiagnostics {
   static void Function(DiagnosticEntry entry)? _entryListener;
 
   static final RegExp _otpUriRegex = RegExp(
-    r'''otpauth://[^\s"']+''',
+    r'''otpauth(?:-migration)?://[^\s"'<>]+''',
     caseSensitive: false,
   );
   static final RegExp _httpUrlRegex = RegExp(
-    r'''https?://[^\s"']+''',
+    r'''(?:https?|webdavs?|davs?)://[^\s"'<>]+''',
     caseSensitive: false,
   );
   static final RegExp _authHeaderRegex = RegExp(
@@ -60,14 +60,14 @@ class AppDiagnostics {
     caseSensitive: false,
   );
   static final RegExp _secretKvRegex = RegExp(
-    r'''["']?(?:password|passwd|pwd|secret|token|dek|kek|hexkey|pin|passphrase|authorization|cookie|private_key|seed_phrase)["']?\s*[:=]\s*["']?[^\s,;}"']+["']?''',
+    r'''["']?(?:password|passwd|pwd|secret|token|dek|kek|hexkey|pin|passphrase|authorization|cookie|private_?key|seed_?phrase|api_?key|totp|otp|recovery_?code)["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;}"']+)''',
     caseSensitive: false,
   );
   static final RegExp _emailRegex = RegExp(
     r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}',
   );
   static final RegExp _windowsUserPathRegex = RegExp(
-    r'([A-Za-z]:[\\/]+Users[\\/]+)[^\\/\s"\x27]+',
+    r'''([A-Za-z]:[\\/]+Users[\\/]+)[^\\/\r\n"']+?(?=[\\/]|$)''',
     caseSensitive: false,
   );
   static final RegExp _macosUserPathRegex = RegExp(r'(/Users/)[^/\s]+');

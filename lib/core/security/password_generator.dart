@@ -31,6 +31,7 @@ class PasswordStrengthReport {
     required this.level,
     required this.entropyBits,
     this.warning,
+    this.warningCode,
     this.suggestions = const [],
     this.guessesLog10,
     this.usedZxcvbn = false,
@@ -39,6 +40,7 @@ class PasswordStrengthReport {
   final PasswordStrengthLevel level;
   final double entropyBits;
   final String? warning;
+  final int? warningCode;
   final List<String> suggestions;
   final double? guessesLog10;
   final bool usedZxcvbn;
@@ -300,18 +302,28 @@ class PasswordGenerator {
         // Penalize exact/contained known weak bases or combined keyboard+year patterns.
         final lower = password.toLowerCase();
         var warning = _warningFromCode(zxcvbnRes.warningCode);
+        int? warningCode =
+            warning != null ? zxcvbnRes.warningCode : null;
         if (level.score >= 2 && _commonWeakPasswords.contains(lower)) {
           level = PasswordStrengthLevel.veryWeak;
-          warning ??= '属于常见弱密码，极易被字典攻击破解';
+          if (warning == null) {
+            warning = '属于常见弱密码，极易被字典攻击破解';
+            warningCode = 15;
+          }
         } else if (level.score >= 2 &&
+            zxcvbnRes.guessesLog10 < 10 &&
             _detectWeakPatternPenalty(password) >= 0.58) {
           level = PasswordStrengthLevel.weak;
-          warning ??= '包含常见弱密码词根、键盘路径或年份组合，容易被猜解';
+          if (warning == null) {
+            warning = '包含常见弱密码词根、键盘路径或年份组合，容易被猜解';
+            warningCode = 16;
+          }
         }
         return PasswordStrengthReport(
           level: level,
           entropyBits: bits,
           warning: warning,
+          warningCode: warningCode,
           suggestions: _suggestionsFromMask(zxcvbnRes.suggestionMask),
           guessesLog10: zxcvbnRes.guessesLog10,
           usedZxcvbn: true,

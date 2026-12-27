@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/models/vault_models.dart';
 import '../../core/utils/chinese_sort.dart';
@@ -8,6 +9,7 @@ import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
 import '../theme/app_theme.dart';
 import 'category_icon.dart';
+import 'vp_components.dart';
 
 sealed class _ListRowEntry {}
 
@@ -356,76 +358,42 @@ class _ItemListPaneState extends ConsumerState<ItemListPane> {
       ),
     );
     final l10n = context.l10n;
+    final tokens = context.vpTokens;
+    final cs = Theme.of(context).colorScheme;
     final session = ref.read(vaultSessionProvider);
     final notifier = ref.read(vaultSessionProvider.notifier);
     final items = session.filteredItems;
     final rows = _getRows(items, session.sortOrder);
 
     return Container(
-      color: AppTheme.listBg(context),
+      color: tokens.listBg,
       child: Column(
         children: [
           if (session.pendingAutofill != null)
-            Container(
-              width: double.infinity,
-              margin: const EdgeInsets.fromLTRB(12, 10, 12, 2),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.primaryContainer,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.auto_fix_high_rounded, size: 18),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      l10n.listAutofillBanner(
-                        session.pendingAutofill!.displayTarget,
-                      ),
-                      style: const TextStyle(fontSize: 12.5),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-            child: SizedBox(
-              height: 36,
-              child: TextField(
-                controller: _searchCtrl,
-                focusNode: _searchFocus,
-                onChanged: notifier.setSearchQuery,
-                style: const TextStyle(fontSize: 13.5),
-                decoration: InputDecoration(
-                  hintText: l10n.actionSearch,
-                  hintStyle: const TextStyle(fontSize: 13.5),
-                  contentPadding: const EdgeInsets.symmetric(vertical: 0),
-                  prefixIcon: const Icon(Icons.search_rounded, size: 18),
-                  suffixIcon: session.searchQuery.isNotEmpty
-                      ? IconButton(
-                          icon: const Icon(Icons.clear_rounded, size: 16),
-                          onPressed: () {
-                            _searchCtrl.clear();
-                            notifier.setSearchQuery('');
-                          },
-                        )
-                      : null,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(8),
-                    borderSide: BorderSide(color: AppTheme.borderColor(context)),
-                  ),
-                  enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(8),
-                    borderSide: BorderSide(color: AppTheme.borderColor(context)),
-                  ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 10, 10, 2),
+              child: VpBanner(
+                tone: VpBannerTone.accent,
+                icon: LucideIcons.wandSparkles,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                message: l10n.listAutofillBanner(
+                  session.pendingAutofill!.displayTarget,
                 ),
               ),
             ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
+            child: VpSearchField(
+              controller: _searchCtrl,
+              focusNode: _searchFocus,
+              hintText: l10n.actionSearch,
+              onChanged: notifier.setSearchQuery,
+              onClear: () => notifier.setSearchQuery(''),
+            ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(14, 2, 10, 6),
+            padding: const EdgeInsets.fromLTRB(10, 2, 10, 6),
             child: Row(
               children: [
                 Expanded(
@@ -433,6 +401,8 @@ class _ItemListPaneState extends ConsumerState<ItemListPane> {
                     alignment: Alignment.centerLeft,
                     child: PopupMenuButton<ItemSortOrder>(
                       tooltip: l10n.listSortTooltip,
+                      position: PopupMenuPosition.under,
+                      offset: const Offset(0, 6),
                       initialValue: session.sortOrder,
                       onSelected: notifier.setSortOrder,
                       itemBuilder: (_) => ItemSortOrder.values
@@ -443,43 +413,59 @@ class _ItemListPaneState extends ConsumerState<ItemListPane> {
                             ),
                           )
                           .toList(),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            l10n.listSortPrefix,
-                            style:
-                                Theme.of(context).textTheme.bodySmall?.copyWith(
-                                      color: Theme.of(context)
-                                          .colorScheme
-                                          .onSurfaceVariant,
-                                    ),
-                          ),
-                          Flexible(
-                            child: Text(
-                              session.sortOrder.localizedLabel(l10n),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 3,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              LucideIcons.arrowUpDown,
+                              size: 12.5,
+                              color: cs.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              l10n.listSortPrefix,
                               style: Theme.of(context)
                                   .textTheme
                                   .bodySmall
                                   ?.copyWith(
-                                    fontWeight: FontWeight.w600,
+                                    fontSize: 12,
+                                    color: cs.onSurfaceVariant,
                                   ),
                             ),
-                          ),
-                          const SizedBox(width: 2),
-                          const Icon(
-                            Icons.keyboard_arrow_down_rounded,
-                            size: 16,
-                          ),
-                        ],
+                            Flexible(
+                              child: Text(
+                                session.sortOrder.localizedLabel(l10n),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodySmall
+                                    ?.copyWith(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: cs.onSurface,
+                                    ),
+                              ),
+                            ),
+                            const SizedBox(width: 3),
+                            Icon(
+                              LucideIcons.chevronDown,
+                              size: 13,
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
                 if (session.filter.kind != BrowseFilterKind.all) ...[
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 6),
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 132),
                     child: InkWell(
@@ -493,11 +479,12 @@ class _ItemListPaneState extends ConsumerState<ItemListPane> {
                       child: Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 8,
-                          vertical: 2,
+                          vertical: 2.5,
                         ),
                         decoration: BoxDecoration(
-                          color: AppTheme.selectedTileBg(context),
+                          color: tokens.selectedBg,
                           borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: tokens.selectedBorder),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
@@ -507,14 +494,15 @@ class _ItemListPaneState extends ConsumerState<ItemListPane> {
                                 session.filter.localizedLabel(l10n),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 11.5,
                                   fontWeight: FontWeight.w600,
+                                  color: cs.primary,
                                 ),
                               ),
                             ),
                             const SizedBox(width: 4),
-                            const Icon(Icons.close_rounded, size: 13),
+                            Icon(LucideIcons.x, size: 12, color: cs.primary),
                           ],
                         ),
                       ),
@@ -537,39 +525,27 @@ class _ItemListPaneState extends ConsumerState<ItemListPane> {
               ],
             ),
           ),
-          Divider(height: 1, color: AppTheme.borderColor(context)),
+          Divider(height: 1, color: tokens.borderSubtle),
           Expanded(
             child: items.isEmpty
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.inbox_outlined,
-                            size: 46,
-                            color: Theme.of(context).colorScheme.outline,
-                          ),
-                          const SizedBox(height: 10),
-                          Text(
-                            switch (session.filter.kind) {
-                              BrowseFilterKind.trash =>
-                                l10n.listEmptyTrashState,
-                              BrowseFilterKind.archived =>
-                                l10n.listEmptyArchivedState,
-                              BrowseFilterKind.attachments =>
-                                l10n.listEmptyAttachmentsState,
-                              BrowseFilterKind.passkey =>
-                                l10n.listEmptyPasskeyState,
-                              BrowseFilterKind.totp => l10n.listEmptyTotpState,
-                              _ => l10n.listEmptyGenericState,
-                            },
-                            style: Theme.of(context).textTheme.bodyMedium,
-                          ),
-                        ],
-                      ),
-                    ),
+                ? VpEmptyState(
+                    icon: switch (session.filter.kind) {
+                      BrowseFilterKind.trash => LucideIcons.trash2,
+                      BrowseFilterKind.archived => LucideIcons.archive,
+                      BrowseFilterKind.attachments => LucideIcons.paperclip,
+                      BrowseFilterKind.passkey => LucideIcons.userCog,
+                      BrowseFilterKind.totp => LucideIcons.timer,
+                      _ => LucideIcons.inbox,
+                    },
+                    title: switch (session.filter.kind) {
+                      BrowseFilterKind.trash => l10n.listEmptyTrashState,
+                      BrowseFilterKind.archived => l10n.listEmptyArchivedState,
+                      BrowseFilterKind.attachments =>
+                        l10n.listEmptyAttachmentsState,
+                      BrowseFilterKind.passkey => l10n.listEmptyPasskeyState,
+                      BrowseFilterKind.totp => l10n.listEmptyTotpState,
+                      _ => l10n.listEmptyGenericState,
+                    },
                   )
                 : ListView.builder(
                     controller: _scrollCtrl,
@@ -593,11 +569,10 @@ class _ItemListPaneState extends ConsumerState<ItemListPane> {
                                     .textTheme
                                     .bodySmall
                                     ?.copyWith(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w600,
-                                      color: Theme.of(context)
-                                          .colorScheme
-                                          .onSurfaceVariant,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 0.4,
+                                      color: cs.onSurfaceVariant,
                                     ),
                               ),
                             ),
@@ -643,6 +618,8 @@ class _ItemListTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
+    final tokens = context.vpTokens;
+    final cs = Theme.of(context).colorScheme;
     final notifier = ref.read(vaultSessionProvider.notifier);
     final selected = highlightSelection &&
         ref.watch(
@@ -655,100 +632,122 @@ class _ItemListTile extends ConsumerWidget {
     );
     final pwd = item.primaryPassword;
 
-    return Material(
-      color: selected ? AppTheme.selectedTileBg(context) : Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        child: SizedBox(
-          height: _ItemListPaneState._kItemRowHeight,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Row(
-              children: [
-                ItemAvatar(item: item, size: 38),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              item.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                          if (isBreached)
-                            const Padding(
-                              padding: EdgeInsets.only(left: 4),
-                              child: Icon(
-                                Icons.warning_amber_rounded,
-                                size: 14,
-                                color: Color(0xFFDC2626),
-                              ),
-                            ),
-                          if (item.isFavorite)
-                            const Padding(
-                              padding: EdgeInsets.only(left: 4),
-                              child: Icon(
-                                Icons.star_rounded,
-                                size: 14,
-                                color: Colors.amber,
-                              ),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        isAttachmentsFilter
-                            ? l10n.itemAttachmentCount(item.attachments.length)
-                            : item.localizedDerivedSubtitle(l10n),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              fontSize: 12,
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurfaceVariant,
-                            ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (hasPendingAutofill && !item.isDeleted && !item.isArchived)
-                  FilledButton.tonal(
-                    style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      minimumSize: const Size(0, 30),
+    return SizedBox(
+      height: _ItemListPaneState._kItemRowHeight,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        child: Material(
+          color: selected ? tokens.selectedBg : Colors.transparent,
+          borderRadius: BorderRadius.circular(VaultThemeTokens.radiusMd),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(VaultThemeTokens.radiusMd),
+            hoverColor: tokens.hoverBg,
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: Row(
+                children: [
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 140),
+                    width: 3,
+                    height: selected ? 26 : 0,
+                    margin: const EdgeInsets.only(right: 7),
+                    decoration: BoxDecoration(
+                      color: selected ? cs.primary : Colors.transparent,
+                      borderRadius: BorderRadius.circular(2),
                     ),
-                    onPressed: () => notifier.fulfillAutofill(item),
-                    child: Text(l10n.actionFill),
-                  )
-                else if (pwd != null && pwd.isNotEmpty)
-                  IconButton(
-                    tooltip: l10n.listCopyPasswordTooltip,
-                    iconSize: 16,
-                    visualDensity: VisualDensity.compact,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    icon: const Icon(Icons.copy_rounded),
-                    onPressed: () async {
-                      await notifier.copySensitive(pwd);
-                      if (!context.mounted) return;
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(l10n.listCopiedPasswordToast),
-                        ),
-                      );
-                    },
                   ),
-              ],
+                  ItemAvatar(item: item, size: 36),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                item.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: selected
+                                      ? FontWeight.w600
+                                      : FontWeight.w500,
+                                  color: cs.onSurface,
+                                ),
+                              ),
+                            ),
+                            if (isBreached)
+                              Padding(
+                                padding: const EdgeInsets.only(left: 4),
+                                child: Icon(
+                                  LucideIcons.triangleAlert,
+                                  size: 13.5,
+                                  color: tokens.danger,
+                                ),
+                              ),
+                            if (item.isFavorite)
+                              Padding(
+                                padding: const EdgeInsets.only(left: 4),
+                                child: Icon(
+                                  LucideIcons.star,
+                                  size: 13,
+                                  color: tokens.warning,
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          isAttachmentsFilter
+                              ? l10n.itemAttachmentCount(item.attachments.length)
+                              : item.localizedDerivedSubtitle(l10n),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context)
+                              .textTheme
+                              .bodySmall
+                              ?.copyWith(
+                                fontSize: 12,
+                                color: cs.onSurfaceVariant,
+                              ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (hasPendingAutofill && !item.isDeleted && !item.isArchived)
+                    FilledButton.tonal(
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        minimumSize: const Size(0, 30),
+                      ),
+                      onPressed: () => notifier.fulfillAutofill(item),
+                      child: Text(l10n.actionFill),
+                    )
+                  else if (pwd != null && pwd.isNotEmpty)
+                    IconButton(
+                      tooltip: l10n.listCopyPasswordTooltip,
+                      iconSize: 14.5,
+                      visualDensity: VisualDensity.compact,
+                      color: cs.onSurfaceVariant.withValues(
+                        alpha: selected ? 0.95 : 0.65,
+                      ),
+                      icon: const Icon(LucideIcons.copy),
+                      onPressed: () async {
+                        await notifier.copySensitive(pwd);
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(l10n.listCopiedPasswordToast),
+                          ),
+                        );
+                      },
+                    ),
+                ],
+              ),
             ),
           ),
         ),

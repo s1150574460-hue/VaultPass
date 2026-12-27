@@ -1,37 +1,39 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/models/item_preset_templates.dart';
 import '../../core/models/login_templates.dart';
 import '../../core/models/vault_models.dart';
 import '../../core/security/password_generator.dart';
 import '../../l10n/l10n.dart';
+import '../theme/app_theme.dart';
 
 IconData iconForCategory(ItemCategory category) {
   switch (category) {
     case ItemCategory.login:
-      return Icons.language_rounded;
+      return LucideIcons.globe;
     case ItemCategory.creditCard:
-      return Icons.credit_card_rounded;
+      return LucideIcons.creditCard;
     case ItemCategory.identity:
-      return Icons.badge_rounded;
+      return LucideIcons.idCard;
     case ItemCategory.secureNote:
-      return Icons.description_rounded;
+      return LucideIcons.fileText;
     case ItemCategory.password:
-      return Icons.key_rounded;
+      return LucideIcons.keyRound;
     case ItemCategory.bankAccount:
-      return Icons.payments_rounded;
+      return LucideIcons.landmark;
     case ItemCategory.license:
-      return Icons.card_membership_rounded;
+      return LucideIcons.award;
     case ItemCategory.passport:
-      return Icons.flight_rounded;
+      return LucideIcons.plane;
     case ItemCategory.computer:
-      return Icons.computer_rounded;
+      return LucideIcons.monitor;
     case ItemCategory.wifi:
-      return Icons.wifi_rounded;
+      return LucideIcons.wifi;
     case ItemCategory.misc:
-      return Icons.extension_rounded;
+      return LucideIcons.puzzle;
     case ItemCategory.passkey:
-      return Icons.manage_accounts_rounded;
+      return LucideIcons.userCog;
   }
 }
 
@@ -77,17 +79,21 @@ class CategoryAvatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = colorForCategory(category);
+    final isDark = AppTheme.isDark(context);
     return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(12),
+        color: color.withValues(alpha: isDark ? 0.18 : 0.12),
+        borderRadius: BorderRadius.circular(size * 0.26),
+        border: Border.all(
+          color: color.withValues(alpha: isDark ? 0.28 : 0.18),
+        ),
       ),
       child: Icon(
         iconForCategory(category),
         color: color,
-        size: size * 0.54,
+        size: size * 0.50,
       ),
     );
   }
@@ -331,27 +337,43 @@ class _PasswordStrengthMeterState extends State<PasswordStrengthMeter> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final tokens = context.vpTokens;
     final password = widget.password;
     final report = _report ??= PasswordGenerator.evaluateStrength(password);
     final score = report.level.score;
-    final progress = (score + 1) / 5.0;
+    final filledSegments = password.isEmpty ? 0 : (score + 1).clamp(1, 5);
     final color = switch (score) {
-      0 => Colors.red,
-      1 => Colors.orange,
-      2 => Colors.amber.shade700,
-      3 => Colors.lightGreen.shade700,
-      _ => Colors.green,
+      0 => tokens.danger,
+      1 => tokens.isDark ? const Color(0xFFFB923C) : const Color(0xFFEA580C),
+      2 => tokens.warning,
+      3 => tokens.isDark ? const Color(0xFFA3E635) : const Color(0xFF65A30D),
+      _ => tokens.success,
     };
+    final trackColor = tokens.isDark
+        ? Colors.white.withValues(alpha: 0.08)
+        : tokens.borderSubtle;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        LinearProgressIndicator(
-          value: password.isEmpty ? 0 : progress,
-          minHeight: 6,
-          borderRadius: BorderRadius.circular(4),
-          backgroundColor: Theme.of(context).colorScheme.surfaceContainerHighest,
-          valueColor: AlwaysStoppedAnimation<Color>(color),
+        Row(
+          children: List.generate(5, (idx) {
+            final active = idx < filledSegments;
+            return Expanded(
+              child: Padding(
+                padding: EdgeInsets.only(right: idx == 4 ? 0 : 4),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOut,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: active ? color : trackColor,
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                ),
+              ),
+            );
+          }),
         ),
         const SizedBox(height: 6),
         Row(
@@ -364,26 +386,58 @@ class _PasswordStrengthMeterState extends State<PasswordStrengthMeter> {
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: password.isEmpty ? null : color,
                     fontWeight: FontWeight.w600,
+                    fontSize: 12,
                   ),
             ),
             if (password.isNotEmpty)
               Text(
                 '${report.entropyBits.round()} bits',
-                style: Theme.of(context).textTheme.bodySmall,
+                style: AppTheme.monoStyle(
+                  context,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w500,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
               ),
           ],
         ),
-        if (password.isNotEmpty && report.warning != null) ...[
+        if (password.isNotEmpty &&
+            (report.warningCode != null || report.warning != null)) ...[
           const SizedBox(height: 4),
           Text(
-            report.warning!,
+            _localizedPasswordWarning(report, l10n),
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.error,
+                  color: tokens.danger,
                   fontSize: 12,
                 ),
           ),
         ],
       ],
     );
+  }
+
+  static String _localizedPasswordWarning(
+    PasswordStrengthReport report,
+    AppLocalizations l10n,
+  ) {
+    return switch (report.warningCode) {
+      1 => l10n.pwdWarn1,
+      2 => l10n.pwdWarn2,
+      3 => l10n.pwdWarn3,
+      4 => l10n.pwdWarn4,
+      5 => l10n.pwdWarn5,
+      6 => l10n.pwdWarn6,
+      7 => l10n.pwdWarn7,
+      8 => l10n.pwdWarn8,
+      9 => l10n.pwdWarn9,
+      10 => l10n.pwdWarn10,
+      11 => l10n.pwdWarn11,
+      12 => l10n.pwdWarn12,
+      13 => l10n.pwdWarn13,
+      14 => l10n.pwdWarn14,
+      15 => l10n.pwdWarn15,
+      16 => l10n.pwdWarn16,
+      _ => report.warning ?? '',
+    };
   }
 }

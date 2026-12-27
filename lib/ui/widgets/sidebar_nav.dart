@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/models/vault_models.dart';
 import '../../core/platform/platform_bridge.dart';
@@ -8,6 +9,7 @@ import '../../state/app_providers.dart';
 import '../theme/app_theme.dart';
 import 'category_icon.dart';
 import 'english_ime_guard.dart';
+import 'vp_components.dart';
 
 /// Prompts the user to unlock a currently locked secondary vault without locking other open vaults.
 Future<bool> showUnlockVaultDialog(
@@ -37,69 +39,70 @@ Future<bool> showUnlockVaultDialog(
   try {
     final result = await showDialog<bool>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) {
-          final l10n = ctx.l10n;
-          Future<void> submitInput() async {
-            if (pwdCtrl.text.isEmpty || busy) return;
-            setDialogState(() {
-              busy = true;
-              errorMsg = null;
-            });
-            final notifier = ref.read(vaultSessionProvider.notifier);
-            final ok = usePinMode
-                ? await notifier.unlockWithPin(summary, pwdCtrl.text)
-                : await notifier.unlockWithPassword(summary, pwdCtrl.text);
-            if (!ctx.mounted) return;
-            if (ok) {
-              Navigator.pop(ctx, true);
-            } else {
-              final curSession = ref.read(vaultSessionProvider);
-              final curSettings = ref.read(settingsProvider);
-              final curVault = curSession.vaults
-                      .where((v) => v.id == summary.id)
-                      .firstOrNull ??
-                  summary;
-              final stillCanPin = curSession.canUsePinQuickUnlock(
-                curVault,
-                requireOnAppStart: curSettings.requireMasterPasswordOnAppStart,
-                settingsLoaded: curSettings.loaded,
-              );
+      builder: (ctx) => Consumer(
+        builder: (ctx, dlgRef, _) => StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            final l10n = ctx.l10n;
+            Future<void> submitInput() async {
+              if (pwdCtrl.text.isEmpty || busy) return;
               setDialogState(() {
-                busy = false;
-                canPin = stillCanPin;
-                if (usePinMode && !stillCanPin) {
-                  usePinMode = false;
-                  pwdCtrl.clear();
-                }
-                errorMsg = curSession.errorMessage ??
-                    (usePinMode
-                        ? l10n.sidebarPinWrong
-                        : l10n.sidebarMasterWrong);
+                busy = true;
+                errorMsg = null;
               });
+              final notifier = dlgRef.read(vaultSessionProvider.notifier);
+              final ok = usePinMode
+                  ? await notifier.unlockWithPin(summary, pwdCtrl.text)
+                  : await notifier.unlockWithPassword(summary, pwdCtrl.text);
+              if (!ctx.mounted) return;
+              if (ok) {
+                Navigator.pop(ctx, true);
+              } else {
+                final curSession = dlgRef.read(vaultSessionProvider);
+                final curSettings = dlgRef.read(settingsProvider);
+                final curVault = curSession.vaults
+                        .where((v) => v.id == summary.id)
+                        .firstOrNull ??
+                    summary;
+                final stillCanPin = curSession.canUsePinQuickUnlock(
+                  curVault,
+                  requireOnAppStart: curSettings.requireMasterPasswordOnAppStart,
+                  settingsLoaded: curSettings.loaded,
+                );
+                setDialogState(() {
+                  busy = false;
+                  canPin = stillCanPin;
+                  if (usePinMode && !stillCanPin) {
+                    usePinMode = false;
+                    pwdCtrl.clear();
+                  }
+                  errorMsg = curSession.errorMessage ??
+                      (usePinMode
+                          ? l10n.sidebarPinWrong
+                          : l10n.sidebarMasterWrong);
+                });
+              }
             }
-          }
 
-          Future<void> submitBio() async {
-            if (busy) return;
-            setDialogState(() {
-              busy = true;
-              errorMsg = null;
-            });
-            final ok = await ref
-                .read(vaultSessionProvider.notifier)
-                .unlockWithBiometric(summary);
-            if (!ctx.mounted) return;
-            if (ok) {
-              Navigator.pop(ctx, true);
-            } else {
+            Future<void> submitBio() async {
+              if (busy) return;
               setDialogState(() {
-                busy = false;
-                errorMsg = ref.read(vaultSessionProvider).errorMessage ??
-                    l10n.sidebarQuickUnlockFailed;
+                busy = true;
+                errorMsg = null;
               });
+              final ok = await dlgRef
+                  .read(vaultSessionProvider.notifier)
+                  .unlockWithBiometric(summary);
+              if (!ctx.mounted) return;
+              if (ok) {
+                Navigator.pop(ctx, true);
+              } else {
+                setDialogState(() {
+                  busy = false;
+                  errorMsg = dlgRef.read(vaultSessionProvider).errorMessage ??
+                      l10n.sidebarQuickUnlockFailed;
+                });
+              }
             }
-          }
 
           return AlertDialog(
             title: Text(l10n.sidebarUnlockVaultTitle(summary.name)),
@@ -192,7 +195,8 @@ Future<bool> showUnlockVaultDialog(
               ),
             ],
           );
-        },
+          },
+        ),
       ),
     );
     return result == true;
@@ -339,15 +343,20 @@ class SidebarNav extends ConsumerWidget {
         unlockedVaults.any((v) => v.webDavEnabled);
 
     final l10n = context.l10n;
+    final tokens = context.vpTokens;
+    final cs = Theme.of(context).colorScheme;
     return Container(
-      color: AppTheme.sidebarBg(context),
+      color: tokens.sidebarBg,
       child: Column(
         children: [
-          // Vault selector card matching Enpass top-left block
+          // Vault selector card
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
+            padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
             child: PopupMenuButton<String>(
               tooltip: l10n.sidebarSwitchVaultTooltip,
+              position: PopupMenuPosition.under,
+              offset: const Offset(0, 6),
+              constraints: const BoxConstraints(minWidth: 206),
               onSelected: (value) {
                 if (value == '__all__') {
                   notifier.selectVault(null);
@@ -378,9 +387,9 @@ class SidebarNav extends ConsumerWidget {
                         children: [
                           Icon(
                             isUnlocked
-                                ? Icons.lock_open_rounded
-                                : Icons.lock_outline_rounded,
-                            size: 16,
+                                ? LucideIcons.lockOpen
+                                : LucideIcons.lock,
+                            size: 15,
                             color: isUnlocked
                                 ? Theme.of(ctx).colorScheme.primary
                                 : Theme.of(ctx).colorScheme.onSurfaceVariant,
@@ -395,7 +404,11 @@ class SidebarNav extends ConsumerWidget {
                             ),
                           ),
                           if (v.webDavEnabled)
-                            const Icon(Icons.cloud_done_outlined, size: 16),
+                            Icon(
+                              LucideIcons.cloud,
+                              size: 15,
+                              color: ctx.vpTokens.success,
+                            ),
                         ],
                       ),
                     );
@@ -406,7 +419,7 @@ class SidebarNav extends ConsumerWidget {
                       value: '__new__',
                       child: Row(
                         children: [
-                          const Icon(Icons.add_rounded, size: 18),
+                          const Icon(LucideIcons.plus, size: 16),
                           const SizedBox(width: 8),
                           Text(menuL10n.sidebarNewVault),
                         ],
@@ -415,21 +428,42 @@ class SidebarNav extends ConsumerWidget {
                   ],
                 ];
               },
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                decoration: BoxDecoration(
+                  color: tokens.isDark
+                      ? Colors.white.withValues(alpha: 0.03)
+                      : Colors.white.withValues(alpha: 0.72),
+                  borderRadius:
+                      BorderRadius.circular(VaultThemeTokens.radiusMd + 2),
+                  border: Border.all(color: tokens.borderSubtle),
+                ),
                 child: Row(
                   children: [
                     Container(
                       width: 34,
                       height: 34,
-                      decoration: const BoxDecoration(
-                        color: Color(0xFF0A2A66),
-                        shape: BoxShape.circle,
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: tokens.accentGradient,
+                        ),
+                        borderRadius: BorderRadius.circular(9),
+                        boxShadow: [
+                          BoxShadow(
+                            color: tokens.accentGradientStart
+                                .withValues(alpha: tokens.isDark ? 0.35 : 0.25),
+                            blurRadius: 8,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
                       ),
                       child: const Icon(
-                        Icons.shield_rounded,
+                        LucideIcons.shieldCheck,
                         color: Colors.white,
-                        size: 19,
+                        size: 18,
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -449,23 +483,47 @@ class SidebarNav extends ConsumerWidget {
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               fontWeight: FontWeight.w700,
-                              fontSize: 14,
+                              fontSize: 13.5,
                             ),
                           ),
-                          Text(
-                            hasWebDav ? 'WebDAV' : l10n.sidebarLocalOffline,
-                            style: Theme.of(context)
-                                .textTheme
-                                .bodySmall
-                                ?.copyWith(fontSize: 11.5),
+                          const SizedBox(height: 1),
+                          Row(
+                            children: [
+                              Container(
+                                width: 6,
+                                height: 6,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: hasWebDav
+                                      ? tokens.success
+                                      : cs.onSurfaceVariant
+                                          .withValues(alpha: 0.45),
+                                ),
+                              ),
+                              const SizedBox(width: 5),
+                              Flexible(
+                                child: Text(
+                                  hasWebDav ? 'WebDAV' : l10n.sidebarLocalOffline,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .bodySmall
+                                      ?.copyWith(
+                                        fontSize: 11,
+                                        color: cs.onSurfaceVariant,
+                                      ),
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
                     ),
                     Icon(
-                      Icons.keyboard_arrow_down_rounded,
-                      size: 18,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      LucideIcons.chevronDown,
+                      size: 15,
+                      color: cs.onSurfaceVariant,
                     ),
                   ],
                 ),
@@ -478,12 +536,11 @@ class SidebarNav extends ConsumerWidget {
               padding: const EdgeInsets.fromLTRB(8, 4, 8, 16),
               children: [
                 _NavRow(
-                  icon: Icons.home_rounded,
-                  iconColor: AppTheme.brandBlue,
+                  icon: LucideIcons.house,
+                  iconColor: cs.primary,
                   label: l10n.sidebarHome,
                   count: showItemCount ? session.activeItems.length : null,
-                  selected: isHomeSelected &&
-                      session.filter.kind == BrowseFilterKind.all,
+                  selected: isHomeSelected,
                   showCountPill: showItemCount,
                   onTap: () {
                     notifier.setFilter(
@@ -493,17 +550,18 @@ class SidebarNav extends ConsumerWidget {
                   },
                 ),
                 _NavRow(
-                  icon: Icons.star_rounded,
-                  iconColor: const Color(0xFFF59E0B),
+                  icon: LucideIcons.star,
+                  iconColor: tokens.warning,
                   label: l10n.browseFavorites,
                   count: showItemCount ? session.favoritesCount : null,
-                  selected: session.filter.kind == BrowseFilterKind.favorites,
+                  selected: !isHomeSelected &&
+                      session.filter.kind == BrowseFilterKind.favorites,
                   onTap: () => onSelectFilter(
                     const BrowseFilter(kind: BrowseFilterKind.favorites),
                   ),
                 ),
                 if (showCategories) ...[
-                  _SectionHeader(l10n.sidebarCategories),
+                  VpSectionHeader(l10n.sidebarCategories),
                   ...ItemCategory.values
                       .where((cat) => cat != ItemCategory.passkey)
                       .map(
@@ -513,9 +571,9 @@ class SidebarNav extends ConsumerWidget {
                           label: cat.localizedLabel(l10n),
                           count:
                               showItemCount ? session.countForCategory(cat) : null,
-                          selected:
+                          selected: !isHomeSelected &&
                               session.filter.kind == BrowseFilterKind.category &&
-                                  session.filter.category == cat,
+                              session.filter.category == cat,
                           onTap: () => onSelectFilter(
                             BrowseFilter(
                               kind: BrowseFilterKind.category,
@@ -526,7 +584,7 @@ class SidebarNav extends ConsumerWidget {
                       ),
                 ],
                 if (showTags) ...[
-                  _SectionHeader(l10n.sidebarTags),
+                  VpSectionHeader(l10n.sidebarTags),
                   if (tags.isEmpty)
                     Padding(
                       padding: const EdgeInsets.symmetric(
@@ -536,7 +594,7 @@ class SidebarNav extends ConsumerWidget {
                       child: Text(
                         l10n.sidebarNoTags,
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: Theme.of(context).colorScheme.outline,
+                              color: cs.onSurfaceVariant.withValues(alpha: 0.7),
                               fontSize: 12,
                             ),
                       ),
@@ -544,10 +602,11 @@ class SidebarNav extends ConsumerWidget {
                   else
                     ...tags.map(
                       (tag) => _NavRow(
-                        icon: Icons.label_rounded,
-                        iconColor: const Color(0xFFF59E0B),
+                        icon: LucideIcons.tag,
+                        iconColor: tokens.warning,
                         label: tag,
-                        selected: session.filter.kind == BrowseFilterKind.tag &&
+                        selected: !isHomeSelected &&
+                            session.filter.kind == BrowseFilterKind.tag &&
                             session.filter.tag == tag,
                         onTap: () => onSelectFilter(
                           BrowseFilter(kind: BrowseFilterKind.tag, tag: tag),
@@ -556,13 +615,14 @@ class SidebarNav extends ConsumerWidget {
                     ),
                 ],
                 if (showAudit) ...[
-                  _SectionHeader(l10n.sidebarAudit),
+                  VpSectionHeader(l10n.sidebarAudit),
                   _NavRow(
-                    icon: Icons.mark_chat_read_rounded,
-                    iconColor: const Color(0xFF16A34A),
+                    icon: LucideIcons.shieldCheck,
+                    iconColor: tokens.success,
                     label: AuditFilterType.strong.localizedLabel(l10n),
                     count: showItemCount ? report!.strongItems.length : null,
-                    selected: _isAuditSelected(session, AuditFilterType.strong),
+                    selected: !isHomeSelected &&
+                        _isAuditSelected(session, AuditFilterType.strong),
                     onTap: () => onSelectFilter(
                       const BrowseFilter(
                         kind: BrowseFilterKind.audit,
@@ -571,11 +631,12 @@ class SidebarNav extends ConsumerWidget {
                     ),
                   ),
                   _NavRow(
-                    icon: Icons.warning_amber_rounded,
-                    iconColor: const Color(0xFFDC2626),
+                    icon: LucideIcons.triangleAlert,
+                    iconColor: tokens.danger,
                     label: AuditFilterType.breached.localizedLabel(l10n),
                     count: showItemCount ? session.breachedItems.length : null,
-                    selected: _isAuditSelected(session, AuditFilterType.breached),
+                    selected: !isHomeSelected &&
+                        _isAuditSelected(session, AuditFilterType.breached),
                     onTap: () {
                       if (session.breachCheckedAt == null) {
                         notifier.checkBreachesOnline();
@@ -589,11 +650,14 @@ class SidebarNav extends ConsumerWidget {
                     },
                   ),
                   _NavRow(
-                    icon: Icons.lock_open_rounded,
-                    iconColor: const Color(0xFFF97316),
+                    icon: LucideIcons.lockOpen,
+                    iconColor: tokens.isDark
+                        ? const Color(0xFFFB923C)
+                        : const Color(0xFFEA580C),
                     label: AuditFilterType.weak.localizedLabel(l10n),
                     count: showItemCount ? report!.weakItems.length : null,
-                    selected: _isAuditSelected(session, AuditFilterType.weak),
+                    selected: !isHomeSelected &&
+                        _isAuditSelected(session, AuditFilterType.weak),
                     onTap: () => onSelectFilter(
                       const BrowseFilter(
                         kind: BrowseFilterKind.audit,
@@ -602,11 +666,12 @@ class SidebarNav extends ConsumerWidget {
                     ),
                   ),
                   _NavRow(
-                    icon: Icons.vpn_key_rounded,
-                    iconColor: const Color(0xFFD97706),
+                    icon: LucideIcons.keyRound,
+                    iconColor: tokens.warning,
                     label: AuditFilterType.similar.localizedLabel(l10n),
                     count: showItemCount ? report!.similarItems.length : null,
-                    selected: _isAuditSelected(session, AuditFilterType.similar),
+                    selected: !isHomeSelected &&
+                        _isAuditSelected(session, AuditFilterType.similar),
                     onTap: () => onSelectFilter(
                       const BrowseFilter(
                         kind: BrowseFilterKind.audit,
@@ -616,11 +681,12 @@ class SidebarNav extends ConsumerWidget {
                   ),
                   if (showOldPasswords)
                     _NavRow(
-                      icon: Icons.history_rounded,
-                      iconColor: const Color(0xFF0284C7),
+                      icon: LucideIcons.history,
+                      iconColor: tokens.info,
                       label: AuditFilterType.old.localizedLabel(l10n),
                       count: showItemCount ? report!.oldItems.length : null,
-                      selected: _isAuditSelected(session, AuditFilterType.old),
+                      selected: !isHomeSelected &&
+                          _isAuditSelected(session, AuditFilterType.old),
                       onTap: () => onSelectFilter(
                         const BrowseFilter(
                           kind: BrowseFilterKind.audit,
@@ -629,12 +695,12 @@ class SidebarNav extends ConsumerWidget {
                       ),
                     ),
                   _NavRow(
-                    icon: Icons.phonelink_lock_rounded,
-                    iconColor: const Color(0xFF2563EB),
+                    icon: LucideIcons.smartphone,
+                    iconColor: cs.primary,
                     label: AuditFilterType.missing2fa.localizedLabel(l10n),
                     count:
                         showItemCount ? report!.missing2faItems.length : null,
-                    selected:
+                    selected: !isHomeSelected &&
                         _isAuditSelected(session, AuditFilterType.missing2fa),
                     onTap: () => onSelectFilter(
                       const BrowseFilter(
@@ -644,11 +710,14 @@ class SidebarNav extends ConsumerWidget {
                     ),
                   ),
                   _NavRow(
-                    icon: Icons.credit_card_off_rounded,
-                    iconColor: const Color(0xFF7C3AED),
+                    icon: LucideIcons.calendarX,
+                    iconColor: tokens.isDark
+                        ? const Color(0xFFA78BFA)
+                        : const Color(0xFF7C3AED),
                     label: AuditFilterType.expiring.localizedLabel(l10n),
                     count: showItemCount ? report!.expiringCards.length : null,
-                    selected: _isAuditSelected(session, AuditFilterType.expiring),
+                    selected: !isHomeSelected &&
+                        _isAuditSelected(session, AuditFilterType.expiring),
                     onTap: () => onSelectFilter(
                       const BrowseFilter(
                         kind: BrowseFilterKind.audit,
@@ -658,53 +727,57 @@ class SidebarNav extends ConsumerWidget {
                   ),
                 ],
                 if (showOthers) ...[
-                  _SectionHeader(l10n.sidebarOther),
+                  VpSectionHeader(l10n.sidebarOther),
                   _NavRow(
-                    icon: Icons.manage_accounts_rounded,
-                    iconColor: const Color(0xFF0284C7),
+                    icon: LucideIcons.userCog,
+                    iconColor: tokens.info,
                     label: ItemCategory.passkey.localizedLabel(l10n),
                     count: showItemCount ? session.passkeyItems.length : null,
-                    selected: session.filter.kind == BrowseFilterKind.passkey,
+                    selected: !isHomeSelected &&
+                        session.filter.kind == BrowseFilterKind.passkey,
                     onTap: () => onSelectFilter(
                       const BrowseFilter(kind: BrowseFilterKind.passkey),
                     ),
                   ),
                   _NavRow(
-                    icon: Icons.av_timer_rounded,
-                    iconColor: const Color(0xFF0284C7),
+                    icon: LucideIcons.timer,
+                    iconColor: tokens.info,
                     label: l10n.sidebarTotp,
                     count: showItemCount ? session.totpItems.length : null,
-                    selected: session.filter.kind == BrowseFilterKind.totp,
+                    selected: !isHomeSelected &&
+                        session.filter.kind == BrowseFilterKind.totp,
                     onTap: onOpenTotp,
                   ),
                   _NavRow(
-                    icon: Icons.attach_file_rounded,
-                    iconColor: const Color(0xFF0284C7),
+                    icon: LucideIcons.paperclip,
+                    iconColor: tokens.info,
                     label: l10n.sidebarAttachments,
                     count: showItemCount ? attachmentCount : null,
                     showCountPill: showItemCount && attachmentCount > 0,
-                    selected:
+                    selected: !isHomeSelected &&
                         session.filter.kind == BrowseFilterKind.attachments,
                     onTap: () => onSelectFilter(
                       const BrowseFilter(kind: BrowseFilterKind.attachments),
                     ),
                   ),
                   _NavRow(
-                    icon: Icons.archive_rounded,
-                    iconColor: const Color(0xFFD97706),
+                    icon: LucideIcons.archive,
+                    iconColor: tokens.warning,
                     label: l10n.sidebarArchived,
                     count: showItemCount ? session.archivedCount : null,
-                    selected: session.filter.kind == BrowseFilterKind.archived,
+                    selected: !isHomeSelected &&
+                        session.filter.kind == BrowseFilterKind.archived,
                     onTap: () => onSelectFilter(
                       const BrowseFilter(kind: BrowseFilterKind.archived),
                     ),
                   ),
                   _NavRow(
-                    icon: Icons.delete_outline_rounded,
-                    iconColor: const Color(0xFFEF4444),
+                    icon: LucideIcons.trash2,
+                    iconColor: tokens.danger,
                     label: l10n.sidebarTrash,
                     count: showItemCount ? session.trashCount : null,
-                    selected: session.filter.kind == BrowseFilterKind.trash,
+                    selected: !isHomeSelected &&
+                        session.filter.kind == BrowseFilterKind.trash,
                     onTap: () => onSelectFilter(
                       const BrowseFilter(kind: BrowseFilterKind.trash),
                     ),
@@ -721,26 +794,6 @@ class SidebarNav extends ConsumerWidget {
   bool _isAuditSelected(VaultSessionState session, AuditFilterType type) {
     return session.filter.kind == BrowseFilterKind.audit &&
         session.filter.auditType == type;
-  }
-}
-
-class _SectionHeader extends StatelessWidget {
-  const _SectionHeader(this.title);
-  final String title;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 14, 12, 4),
-      child: Text(
-        title,
-        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w600,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-      ),
-    );
   }
 }
 
@@ -765,63 +818,76 @@ class _NavRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bg = selected
-        ? AppTheme.selectedTileBg(context)
-        : Colors.transparent;
-    return Material(
-      color: bg,
-      borderRadius: BorderRadius.circular(8),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(8),
-        onTap: onTap,
-        child: SizedBox(
-          height: 34,
-          child: Row(
-            children: [
-              Container(
-                width: 3,
-                height: 18,
-                decoration: BoxDecoration(
-                  color: selected ? AppTheme.brandBlue : Colors.transparent,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-              const SizedBox(width: 9),
-              Icon(icon, size: 17, color: iconColor),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+    final tokens = context.vpTokens;
+    final cs = Theme.of(context).colorScheme;
+    final bg = selected ? tokens.selectedBg : Colors.transparent;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 1),
+      child: Material(
+        color: bg,
+        borderRadius: BorderRadius.circular(VaultThemeTokens.radiusMd),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(VaultThemeTokens.radiusMd),
+          hoverColor: tokens.hoverBg,
+          onTap: onTap,
+          child: SizedBox(
+            height: 33,
+            child: Row(
+              children: [
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 140),
+                  width: 3,
+                  height: selected ? 16 : 0,
+                  decoration: BoxDecoration(
+                    color: selected ? cs.primary : Colors.transparent,
+                    borderRadius: BorderRadius.circular(2),
                   ),
                 ),
-              ),
-              if (count != null && (showCountPill || count! > 0))
-                Container(
-                  margin: const EdgeInsets.only(right: 8),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 7, vertical: 1.5),
-                  decoration: showCountPill
-                      ? BoxDecoration(
-                          color: AppTheme.borderColor(context),
-                          borderRadius: BorderRadius.circular(10),
-                        )
-                      : null,
+                const SizedBox(width: 9),
+                Icon(icon, size: 15.5, color: iconColor),
+                const SizedBox(width: 9),
+                Expanded(
                   child: Text(
-                    '$count',
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight:
-                          showCountPill ? FontWeight.w600 : FontWeight.w500,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      fontSize: 13.5,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                      color: selected ? cs.onSurface : cs.onSurfaceVariant,
                     ),
                   ),
                 ),
-            ],
+                if (count != null && (showCountPill || count! > 0))
+                  Container(
+                    margin: const EdgeInsets.only(right: 8),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6.5, vertical: 1.5),
+                    decoration: showCountPill
+                        ? BoxDecoration(
+                            color: selected
+                                ? cs.primary.withValues(
+                                    alpha: tokens.isDark ? 0.24 : 0.14,
+                                  )
+                                : tokens.borderSubtle,
+                            borderRadius: BorderRadius.circular(10),
+                          )
+                        : null,
+                    child: Text(
+                      '$count',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight:
+                            showCountPill ? FontWeight.w600 : FontWeight.w500,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                        color: showCountPill && selected
+                            ? cs.primary
+                            : cs.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       ),

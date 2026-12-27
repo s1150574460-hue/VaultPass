@@ -4,14 +4,15 @@ use std::sync::Arc;
 use std::thread;
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, GetLastError, LocalFree, ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND,
-    ERROR_IO_PENDING, ERROR_PIPE_BUSY, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
-    WAIT_OBJECT_0,
+    CloseHandle, GetLastError, LocalFree, ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE,
+    ERROR_FILE_NOT_FOUND, ERROR_IO_PENDING, ERROR_PIPE_BUSY, ERROR_PIPE_NOT_CONNECTED,
+    GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
 use windows_sys::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, ReadFile, WriteFile, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_OVERLAPPED, OPEN_EXISTING,
+    SECURITY_ANONYMOUS, SECURITY_SQOS_PRESENT,
 };
 use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
@@ -103,7 +104,8 @@ pub fn current_user_sid() -> io::Result<String> {
         return Err(err);
     }
 
-    let mut buf = vec![0u8; needed as usize];
+    let word_count = (needed as usize).div_ceil(std::mem::size_of::<usize>());
+    let mut buf = vec![0usize; word_count];
     let ok2 = unsafe {
         GetTokenInformation(
             token,
@@ -153,8 +155,10 @@ impl Drop for SendHandle {
 fn connect_desktop_pipe(sid: &str) -> io::Result<SendHandle> {
     let pipe_str = format!("\\\\.\\pipe\\VaultPass_Desktop_IPC_{}_v1\0", sid);
     let wide: Vec<u16> = pipe_str.encode_utf16().collect();
+    let start = std::time::Instant::now();
+    let deadline = std::time::Duration::from_millis(2000);
 
-    for attempt in 0..2 {
+    for attempt in 0..5 {
         let handle = unsafe {
             CreateFileW(
                 wide.as_ptr(),
@@ -162,7 +166,10 @@ fn connect_desktop_pipe(sid: &str) -> io::Result<SendHandle> {
                 0,
                 std::ptr::null(),
                 OPEN_EXISTING,
-                FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED,
+                FILE_ATTRIBUTE_NORMAL
+                    | FILE_FLAG_OVERLAPPED
+                    | SECURITY_SQOS_PRESENT
+                    | SECURITY_ANONYMOUS,
                 std::ptr::null_mut(),
             )
         };
@@ -170,8 +177,13 @@ fn connect_desktop_pipe(sid: &str) -> io::Result<SendHandle> {
             return Ok(SendHandle(handle));
         }
         let err = unsafe { GetLastError() };
-        if err == ERROR_PIPE_BUSY && attempt == 0 {
-            unsafe { WaitNamedPipeW(wide.as_ptr(), 1500) };
+        if err == ERROR_PIPE_BUSY && attempt < 4 {
+            let elapsed = start.elapsed();
+            if elapsed >= deadline {
+                return Err(io::Error::from_raw_os_error(err as i32));
+            }
+            let remaining_ms = (deadline - elapsed).as_millis().clamp(50, 1500) as u32;
+            unsafe { WaitNamedPipeW(wide.as_ptr(), remaining_ms) };
             continue;
         }
         return Err(io::Error::from_raw_os_error(err as i32));
@@ -182,11 +194,16 @@ fn connect_desktop_pipe(sid: &str) -> io::Result<SendHandle> {
     ))
 }
 
+fn is_pipe_eof_error(err: u32) -> bool {
+    err == ERROR_BROKEN_PIPE || err == ERROR_PIPE_NOT_CONNECTED
+}
+
 fn pipe_read_exact(
     handle: HANDLE,
     ev: HANDLE,
     stop_ev: HANDLE,
     dst: &mut [u8],
+    allow_eof_at_start: bool,
 ) -> io::Result<bool> {
     let mut offset = 0usize;
     while offset < dst.len() {
@@ -206,7 +223,7 @@ fn pipe_read_exact(
         if ok == 0 {
             let err = unsafe { GetLastError() };
             if err != ERROR_IO_PENDING {
-                if offset == 0 {
+                if allow_eof_at_start && offset == 0 && is_pipe_eof_error(err) {
                     return Ok(false);
                 }
                 return Err(io::Error::from_raw_os_error(err as i32));
@@ -222,21 +239,43 @@ fn pipe_read_exact(
                 return Ok(false);
             }
             let ok2 = unsafe { GetOverlappedResult(handle, &ov, &mut read, 0) };
-            if ok2 == 0 || read == 0 {
-                if offset == 0 {
+            if ok2 == 0 {
+                let err2 = unsafe { GetLastError() };
+                if allow_eof_at_start && offset == 0 && is_pipe_eof_error(err2) {
                     return Ok(false);
                 }
-                return Err(io::Error::last_os_error());
+                return Err(io::Error::from_raw_os_error(err2 as i32));
+            }
+            if read == 0 {
+                if allow_eof_at_start && offset == 0 {
+                    return Ok(false);
+                }
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "Unexpected EOF reading pipe frame",
+                ));
             }
         } else if read == 0 {
-            return Ok(false);
+            if allow_eof_at_start && offset == 0 {
+                return Ok(false);
+            }
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "Unexpected EOF reading pipe frame",
+            ));
         }
         offset += read as usize;
     }
     Ok(true)
 }
 
-fn pipe_write_exact(handle: HANDLE, ev: HANDLE, src: &[u8]) -> io::Result<()> {
+fn pipe_write_exact(
+    handle: HANDLE,
+    ev: HANDLE,
+    stop_ev: HANDLE,
+    src: &[u8],
+) -> io::Result<()> {
+    const WRITE_TIMEOUT_MS: u32 = 5000;
     let mut offset = 0usize;
     while offset < src.len() {
         unsafe { ResetEvent(ev) };
@@ -257,10 +296,29 @@ fn pipe_write_exact(handle: HANDLE, ev: HANDLE, src: &[u8]) -> io::Result<()> {
             if err != ERROR_IO_PENDING {
                 return Err(io::Error::from_raw_os_error(err as i32));
             }
-            let ok2 = unsafe { GetOverlappedResult(handle, &ov, &mut written, 1) };
+            let waits = [ev, stop_ev];
+            let wait = unsafe { WaitForMultipleObjects(2, waits.as_ptr(), 0, WRITE_TIMEOUT_MS) };
+            if wait != WAIT_OBJECT_0 {
+                unsafe {
+                    CancelIoEx(handle, &ov);
+                    let mut cancelled = 0u32;
+                    GetOverlappedResult(handle, &ov, &mut cancelled, 1);
+                }
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Timed out or stopped while writing to desktop pipe",
+                ));
+            }
+            let ok2 = unsafe { GetOverlappedResult(handle, &ov, &mut written, 0) };
             if ok2 == 0 {
                 return Err(io::Error::last_os_error());
             }
+        }
+        if written == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::WriteZero,
+                "Zero bytes written to desktop pipe",
+            ));
         }
         offset += written as usize;
     }
@@ -274,7 +332,7 @@ fn pipe_read_frame_into(
     buf: &mut Vec<u8>,
 ) -> io::Result<Option<usize>> {
     let mut len_buf = [0u8; 4];
-    if !pipe_read_exact(handle, ev, stop_ev, &mut len_buf)? {
+    if !pipe_read_exact(handle, ev, stop_ev, &mut len_buf, true)? {
         return Ok(None);
     }
     let len = u32::from_le_bytes(len_buf) as usize;
@@ -286,8 +344,11 @@ fn pipe_read_frame_into(
     }
     buf.resize(4 + len, 0);
     buf[..4].copy_from_slice(&len_buf);
-    if !pipe_read_exact(handle, ev, stop_ev, &mut buf[4..4 + len])? {
-        return Ok(None);
+    if !pipe_read_exact(handle, ev, stop_ev, &mut buf[4..4 + len], false)? {
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "Truncated pipe frame payload",
+        ));
     }
     Ok(Some(len))
 }
@@ -457,7 +518,9 @@ fn main() {
         loop {
             match read_frame_into(&mut stdin, &mut frame_buf) {
                 Ok(Some(len)) => {
-                    if let Err(err) = pipe_write_exact(pipe.0, write_ev, &frame_buf[..4 + len]) {
+                    if let Err(err) =
+                        pipe_write_exact(pipe.0, write_ev, stop_ev.0, &frame_buf[..4 + len])
+                    {
                         eprintln!("vaultpass-nmh: pipe_write_frame failed: {}", err);
                         had_error = true;
                         break;

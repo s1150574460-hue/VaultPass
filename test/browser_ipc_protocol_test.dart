@@ -562,7 +562,8 @@ void main() {
       expect(sent.last['code'], 'INVALID_PUBKEY');
       expect(pending, isNull);
 
-      // 2. Disconnecting conn 11 must not wipe active pairing from conn 12
+      // 2. Concurrent unauthenticated pairing hijack from conn 12 is rejected with PAIR_BUSY
+      // while conn 11's pairing dialog is active; disconnecting conn 11 clears it so conn 12 can pair.
       final c1 = _TestIpcClient(
         clientId: 'ext-1',
         clientName: 'Ext 1',
@@ -577,9 +578,14 @@ void main() {
       expect(pending?.connectionId, 11);
 
       await server.handleIncomingMessage(12, jsonEncode(await c2.buildHello()));
-      expect(pending?.connectionId, 12);
+      expect(sent.last['type'], 'error');
+      expect(sent.last['code'], 'PAIR_BUSY');
+      expect(pending?.connectionId, 11);
 
       await server.handleDisconnected(11);
+      expect(pending, isNull);
+
+      await server.handleIncomingMessage(12, jsonEncode(await c2.buildHello()));
       expect(pending?.connectionId, 12);
     });
 
@@ -1611,21 +1617,8 @@ void main() {
       expect(tooLongReply['code'], 'PASSWORD_TOO_LONG');
       expect(unlockCallCount, 0);
 
-      // B4: PIN failures and UNLOCK_IO_ERROR do not trigger master-password cooldown
-      for (var i = 0; i < 6; i++) {
-        await server.handleIncomingMessage(
-          1,
-          jsonEncode(
-            await client.buildEncryptedRpc('pin-fail-$i', 'unlock_vault', {
-              'vaultId': 'vault-b',
-              'password': '0000',
-              'mode': 'pin',
-            }),
-          ),
-        );
-        final r = await client.decryptServerEnvelope(sent.last);
-        expect(r['code'], 'INVALID_PASSWORD');
-      }
+      // SEC-07: PIN failures ARE included in per-vault rate limiting/cooldown;
+      // UNLOCK_IO_ERROR still does not trigger cooldown.
       await server.handleIncomingMessage(
         1,
         jsonEncode(
@@ -1637,6 +1630,25 @@ void main() {
         ),
       );
       expect((await client.decryptServerEnvelope(sent.last))['code'], 'UNLOCK_IO_ERROR');
+
+      for (var i = 0; i < 5; i++) {
+        await server.handleIncomingMessage(
+          1,
+          jsonEncode(
+            await client.buildEncryptedRpc('pin-fail-$i', 'unlock_vault', {
+              'vaultId': 'vault-b',
+              'password': '0000',
+              'mode': 'pin',
+            }),
+          ),
+        );
+        final r = await client.decryptServerEnvelope(sent.last);
+        expect(
+          r['code'],
+          i == 4 ? 'UNLOCK_RATE_LIMITED' : 'INVALID_PASSWORD',
+        );
+      }
+      now = now.add(const Duration(seconds: 31));
 
       // S1: Trigger 5 master-password failures on vault-b -> cooldown
       for (var i = 0; i < 5; i++) {

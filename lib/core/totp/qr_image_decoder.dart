@@ -9,9 +9,15 @@ import 'package:zxing2/qrcode.dart';
 /// codec (Skia/Impeller) for decoding/downscaling and `zxing2` inside an
 /// Isolate for QR binarization and symbol decoding.
 class QrImageDecoder {
+  static const int maxFileBytes = 25 * 1024 * 1024;
+
   static Future<String?> decodeFromFile(String path) async {
     final file = File(path);
     if (!await file.exists()) return null;
+    final stat = await file.stat();
+    if (stat.size <= 0 || stat.size > maxFileBytes) {
+      throw const FormatException('二维码图片文件过大（上限 25 MB）');
+    }
     final bytes = await file.readAsBytes();
     return decodeFromBytes(bytes);
   }

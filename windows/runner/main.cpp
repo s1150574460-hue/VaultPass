@@ -17,7 +17,7 @@ void WakeExistingInstance(HWND existing) {
   if (pid != 0) {
     ::AllowSetForegroundWindow(pid);
   }
-  ::PostMessageW(existing, WM_APP + 102, 0, 0);
+  ::PostMessageW(existing, FlutterWindow::kWmWakeInstance, 0, 0);
 }
 
 }  // namespace

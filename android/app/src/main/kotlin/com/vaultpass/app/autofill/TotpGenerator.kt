@@ -173,28 +173,46 @@ object SensitiveClipboardHelper {
         }
 
         clipboard.setPrimaryClip(clip)
-        ignoreNextClipChange = false
 
         if (clearAfterSeconds > 0 && text.isNotEmpty()) {
             val runnable = Runnable {
                 unregisterListener()
                 if (externalChangeDetected) return@Runnable
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    clipboard.clearPrimaryClip()
-                } else {
-                    val primary = clipboard.primaryClip
-                    val current = if (primary != null && primary.itemCount > 0) {
-                        primary.getItemAt(0)?.text?.toString()
-                    } else {
-                        null
-                    }
-                    if (current == text) {
-                        clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
-                    }
-                }
+                clearClipboardSafely(clipboard, text)
             }
             clearRunnable = runnable
             handler.postDelayed(runnable, clearAfterSeconds * 1000L)
+        }
+    }
+
+    private fun clearClipboardSafely(clipboard: ClipboardManager, expectedText: String? = null) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                clipboard.clearPrimaryClip()
+            } else {
+                val primary = clipboard.primaryClip
+                val current = if (primary != null && primary.itemCount > 0) {
+                    primary.getItemAt(0)?.text?.toString()
+                } else {
+                    null
+                }
+                if (expectedText == null || current == expectedText) {
+                    clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
+                }
+            }
+        } catch (_: SecurityException) {
+            // OEM background clipboard restriction; nothing else to do safely.
+        }
+    }
+
+    fun clearIfUnchanged(context: Context) {
+        val clipboard = context.applicationContext
+            .getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            ?: return
+        val shouldClear = clearRunnable != null && !externalChangeDetected
+        cancelScheduledClear()
+        if (shouldClear) {
+            clearClipboardSafely(clipboard)
         }
     }
 

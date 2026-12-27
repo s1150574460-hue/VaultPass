@@ -3,12 +3,15 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/models/vault_models.dart';
 import '../../core/totp/totp_service.dart';
 import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
+import '../theme/app_theme.dart';
 import 'category_icon.dart';
+import 'vp_components.dart';
 
 /// Compact keyboard-first floating assistant window (`420x560`) toggled by `Ctrl+Alt+V` or tray menu.
 class FloatingAssistantView extends ConsumerStatefulWidget {
@@ -87,8 +90,9 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
   }
 
   Future<void> _refreshSelectedTotp() async {
-    final visible = ref.read(appWindowVisibleProvider) &&
-        (!mounted || TickerMode.of(context));
+    if (!mounted) return;
+    final visible =
+        ref.read(appWindowVisibleProvider) && TickerMode.of(context);
     final filtered = ref.read(
       vaultSessionProvider.select((s) => s.filteredItems),
     );
@@ -141,7 +145,12 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
       return;
     }
     final gen = ++_totpGeneration;
-    final code = await TotpService.generateCode(cfg, now: nowUtc);
+    final String code;
+    try {
+      code = await TotpService.generateCode(cfg, now: nowUtc);
+    } catch (_) {
+      return;
+    }
     if (!mounted || gen != _totpGeneration) return;
     _cachedTotpRaw = raw;
     _cachedTotpConfig = cfg;
@@ -175,7 +184,12 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
     final raw = item.primaryTotp;
     final cfg = raw == null ? null : TotpConfig.parse(raw);
     if (cfg == null) return;
-    final code = await TotpService.generateCode(cfg);
+    final String code;
+    try {
+      code = await TotpService.generateCode(cfg);
+    } catch (_) {
+      return;
+    }
     if (!mounted) return;
     await _copyField(context.l10n.assistantCopiedLabelTotp, code);
   }
@@ -286,6 +300,7 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
     final notifier = ref.read(vaultSessionProvider.notifier);
     final items = _visibleItems(filteredItems);
     final cs = Theme.of(context).colorScheme;
+    final tokens = context.vpTokens;
 
     return CallbackShortcuts(
       bindings: {
@@ -296,6 +311,25 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
         const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
             _moveSelection(-1, items.length),
         const SingleActivator(LogicalKeyboardKey.enter): () {
+          if (items.isEmpty) return;
+          final focusCtx = FocusManager.instance.primaryFocus?.context;
+          if (focusCtx != null &&
+              focusCtx.findAncestorWidgetOfExactType<IconButton>() != null) {
+            return;
+          }
+          final it =
+              items[_selectedIndexNotifier.value.clamp(0, items.length - 1)];
+          final pwd = it.primaryPassword;
+          if (pwd != null && pwd.isNotEmpty) {
+            _copyField(l10n.assistantCopiedLabelPassword, pwd);
+          } else {
+            final user = it.preferredAutofillAccount;
+            if (user != null && user.isNotEmpty) {
+              _copyField(l10n.assistantCopiedLabelAccount, user);
+            }
+          }
+        },
+        const SingleActivator(LogicalKeyboardKey.numpadEnter): () {
           if (items.isEmpty) return;
           final it =
               items[_selectedIndexNotifier.value.clamp(0, items.length - 1)];
@@ -332,27 +366,43 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
               Container(
                 padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
                 decoration: BoxDecoration(
-                  color: cs.surfaceContainerLow,
+                  color: tokens.topBarBg,
                   border: Border(
-                    bottom: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.5)),
+                    bottom: BorderSide(color: tokens.borderSubtle),
                   ),
                 ),
                 child: Row(
                   children: [
-                    Icon(Icons.shield_rounded, color: cs.primary, size: 20),
+                    Container(
+                      width: 24,
+                      height: 24,
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: tokens.accentGradient,
+                        ),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: const Icon(
+                        LucideIcons.shieldCheck,
+                        color: Colors.white,
+                        size: 13.5,
+                      ),
+                    ),
                     const SizedBox(width: 8),
-                    Flexible(
+                    Expanded(
                       child: Text(
                         l10n.assistantTitle,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           fontWeight: FontWeight.w700,
-                          fontSize: 14,
+                          fontSize: 13.5,
                         ),
                       ),
                     ),
-                    const Spacer(),
+                    const SizedBox(width: 8),
                     Consumer(
                       builder: (_, widgetRef, _) {
                         final countdown = widgetRef.watch(
@@ -365,30 +415,30 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
                         }
                         return Padding(
                           padding: const EdgeInsets.only(right: 6),
-                          child: Chip(
-                            visualDensity: VisualDensity.compact,
-                            padding: EdgeInsets.zero,
-                            label: Text(
-                              '${countdown}s',
-                              style: const TextStyle(fontSize: 11),
-                            ),
+                          child: VpBadge(
+                            icon: LucideIcons.timer,
+                            label: '${countdown}s',
+                            color: tokens.info,
+                            backgroundColor: tokens.infoBg,
+                            pill: true,
+                            fontSize: 11,
                           ),
                         );
                       },
                     ),
                     IconButton(
                       tooltip: l10n.assistantLockTooltip,
-                      icon: const Icon(Icons.lock_outline_rounded, size: 19),
+                      icon: const Icon(LucideIcons.lock, size: 16),
                       onPressed: () => notifier.lockAll(),
                     ),
                     IconButton(
                       tooltip: l10n.assistantExpandMainTooltip,
-                      icon: const Icon(Icons.open_in_full_rounded, size: 19),
+                      icon: const Icon(LucideIcons.maximize2, size: 16),
                       onPressed: () => notifier.expandFromAssistant(),
                     ),
                     IconButton(
                       tooltip: l10n.assistantHideToTrayTooltip,
-                      icon: const Icon(Icons.close_rounded, size: 19),
+                      icon: const Icon(LucideIcons.x, size: 16.5),
                       onPressed: () => notifier.dismissAssistant(),
                     ),
                   ],
@@ -396,42 +446,32 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-                child: TextField(
+                child: VpSearchField(
                   controller: _searchCtrl,
                   focusNode: _searchFocus,
                   autofocus: true,
-                  decoration: InputDecoration(
-                    isDense: true,
-                    prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                    hintText: l10n.assistantSearchHint,
-                    suffixIcon: _searchCtrl.text.isEmpty
-                        ? null
-                        : IconButton(
-                            icon: const Icon(Icons.clear_rounded, size: 18),
-                            onPressed: () {
-                              _searchCtrl.clear();
-                              _selectedIndexNotifier.value = 0;
-                              notifier.setSearchQuery('');
-                              _refreshSelectedTotp();
-                            },
-                          ),
-                  ),
+                  hintText: l10n.assistantSearchHint,
                   onChanged: (v) {
                     _selectedIndexNotifier.value = 0;
                     notifier.setSearchQuery(v);
+                    _refreshSelectedTotp();
+                  },
+                  onClear: () {
+                    _selectedIndexNotifier.value = 0;
+                    notifier.setSearchQuery('');
                     _refreshSelectedTotp();
                   },
                 ),
               ),
               Expanded(
                 child: items.isEmpty
-                    ? Center(
-                        child: Text(
-                          searchQuery.trim().isEmpty
-                              ? l10n.assistantEmptyVault
-                              : l10n.assistantNoMatches,
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
+                    ? VpEmptyState(
+                        icon: searchQuery.trim().isEmpty
+                            ? LucideIcons.inbox
+                            : LucideIcons.searchX,
+                        title: searchQuery.trim().isEmpty
+                            ? l10n.assistantEmptyVault
+                            : l10n.assistantNoMatches,
                       )
                     : ListView.builder(
                         controller: _scrollCtrl,
@@ -450,137 +490,164 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
                               final safeIdx =
                                   rawSelectedIdx.clamp(0, items.length - 1);
                               final isSelected = idx == safeIdx;
-                              return Card(
-                                elevation: 0,
-                                margin: const EdgeInsets.only(bottom: 6),
-                                color: isSelected
-                                    ? cs.primaryContainer
-                                        .withValues(alpha: 0.42)
-                                    : cs.surfaceContainerLowest,
-                                shape: RoundedRectangleBorder(
+                              return Container(
+                                margin: const EdgeInsets.only(bottom: 5),
+                                decoration: BoxDecoration(
+                                  color: isSelected
+                                      ? tokens.selectedBg
+                                      : tokens.cardBg,
                                   borderRadius: BorderRadius.circular(10),
-                                  side: BorderSide(
+                                  border: Border.all(
                                     color: isSelected
-                                        ? cs.primary.withValues(alpha: 0.7)
-                                        : cs.outlineVariant
-                                            .withValues(alpha: 0.35),
+                                        ? tokens.selectedBorder
+                                        : tokens.borderSubtle,
                                   ),
                                 ),
-                                child: InkWell(
+                                child: Material(
+                                  type: MaterialType.transparency,
                                   borderRadius: BorderRadius.circular(10),
-                                  onTap: () {
-                                    _selectedIndexNotifier.value = idx;
-                                    _refreshSelectedTotp();
-                                  },
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 8,
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        ItemAvatar(item: item, size: 34),
-                                        const SizedBox(width: 10),
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            mainAxisAlignment:
-                                                MainAxisAlignment.center,
-                                            children: [
-                                              Text(
-                                                item.title,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: const TextStyle(
-                                                  fontWeight: FontWeight.w600,
-                                                  fontSize: 13.5,
+                                  clipBehavior: Clip.antiAlias,
+                                  child: InkWell(
+                                    hoverColor: tokens.hoverBg,
+                                    onTap: () {
+                                      _selectedIndexNotifier.value = idx;
+                                      _refreshSelectedTotp();
+                                    },
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(
+                                        right: 6,
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          AnimatedContainer(
+                                            duration: const Duration(
+                                              milliseconds: 120,
+                                            ),
+                                            width: 3,
+                                            height: isSelected ? 26 : 0,
+                                            margin: const EdgeInsets.only(
+                                              right: 7,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: isSelected
+                                                  ? cs.primary
+                                                  : Colors.transparent,
+                                              borderRadius:
+                                                  BorderRadius.circular(2),
+                                            ),
+                                          ),
+                                          ItemAvatar(item: item, size: 34),
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              mainAxisAlignment:
+                                                  MainAxisAlignment.center,
+                                              children: [
+                                                Text(
+                                                  item.title,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    fontWeight: FontWeight.w600,
+                                                    fontSize: 13.5,
+                                                  ),
                                                 ),
-                                              ),
-                                              ValueListenableBuilder<
-                                                  ({
-                                                    String? itemId,
-                                                    String? code
-                                                  })>(
-                                                valueListenable:
-                                                    _liveTotpNotifier,
-                                                builder: (ctx, live, _) {
-                                                  final liveCode =
-                                                      (live.itemId == item.id &&
-                                                              live.code != null)
-                                                          ? TotpService
-                                                              .formatCode(
+                                                ValueListenableBuilder<
+                                                    ({
+                                                      String? itemId,
+                                                      String? code
+                                                    })>(
+                                                  valueListenable:
+                                                      _liveTotpNotifier,
+                                                  builder: (ctx, live, _) {
+                                                    final liveCode =
+                                                        (live.itemId ==
+                                                                    item.id &&
+                                                                live.code !=
+                                                                    null)
+                                                            ? TotpService
+                                                                .formatCode(
                                                                 live.code!,
                                                               )
-                                                          : null;
-                                                  return Text(
-                                                    liveCode != null
-                                                        ? '${item.localizedDerivedSubtitle(l10n)} · $liveCode'
-                                                        : item
-                                                            .localizedDerivedSubtitle(
-                                                            l10n,
+                                                            : null;
+                                                    return Text(
+                                                      liveCode != null
+                                                          ? '${item.localizedDerivedSubtitle(l10n)} · $liveCode'
+                                                          : item
+                                                              .localizedDerivedSubtitle(
+                                                              l10n,
+                                                            ),
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: Theme.of(ctx)
+                                                          .textTheme
+                                                          .bodySmall
+                                                          ?.copyWith(
+                                                            fontSize: 11.5,
+                                                            fontFeatures: const [
+                                                              FontFeature
+                                                                  .tabularFigures(),
+                                                            ],
                                                           ),
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: Theme.of(ctx)
-                                                        .textTheme
-                                                        .bodySmall
-                                                        ?.copyWith(
-                                                          fontSize: 11.5,
-                                                        ),
-                                                  );
-                                                },
+                                                    );
+                                                  },
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                          if (username != null &&
+                                              username.isNotEmpty)
+                                            IconButton(
+                                              tooltip: l10n
+                                                  .assistantCopyAccountTooltip,
+                                              visualDensity:
+                                                  VisualDensity.compact,
+                                              icon: const Icon(
+                                                LucideIcons.user,
+                                                size: 15.5,
                                               ),
-                                            ],
-                                          ),
-                                        ),
-                                        if (username != null &&
-                                            username.isNotEmpty)
-                                          IconButton(
-                                            tooltip: l10n
-                                                .assistantCopyAccountTooltip,
-                                            visualDensity:
-                                                VisualDensity.compact,
-                                            icon: const Icon(
-                                              Icons.person_outline_rounded,
-                                              size: 18,
+                                              onPressed: () => _copyField(
+                                                l10n
+                                                    .assistantCopiedLabelAccount,
+                                                username,
+                                              ),
                                             ),
-                                            onPressed: () => _copyField(
-                                              l10n.assistantCopiedLabelAccount,
-                                              username,
+                                          if (password != null &&
+                                              password.isNotEmpty)
+                                            IconButton(
+                                              tooltip: l10n
+                                                  .assistantCopyPasswordTooltip,
+                                              visualDensity:
+                                                  VisualDensity.compact,
+                                              icon: const Icon(
+                                                LucideIcons.keyRound,
+                                                size: 15.5,
+                                              ),
+                                              onPressed: () => _copyField(
+                                                l10n
+                                                    .assistantCopiedLabelPassword,
+                                                password,
+                                              ),
                                             ),
-                                          ),
-                                        if (password != null &&
-                                            password.isNotEmpty)
-                                          IconButton(
-                                            tooltip: l10n
-                                                .assistantCopyPasswordTooltip,
-                                            visualDensity:
-                                                VisualDensity.compact,
-                                            icon: const Icon(
-                                              Icons.key_rounded,
-                                              size: 18,
+                                          if (hasTotp)
+                                            IconButton(
+                                              tooltip: l10n
+                                                  .assistantCopyTotpTooltip,
+                                              visualDensity:
+                                                  VisualDensity.compact,
+                                              icon: const Icon(
+                                                LucideIcons.timer,
+                                                size: 15.5,
+                                              ),
+                                              onPressed: () =>
+                                                  _copyItemTotp(item),
                                             ),
-                                            onPressed: () => _copyField(
-                                              l10n.assistantCopiedLabelPassword,
-                                              password,
-                                            ),
-                                          ),
-                                        if (hasTotp)
-                                          IconButton(
-                                            tooltip:
-                                                l10n.assistantCopyTotpTooltip,
-                                            visualDensity:
-                                                VisualDensity.compact,
-                                            icon: const Icon(
-                                              Icons.timer_outlined,
-                                              size: 18,
-                                            ),
-                                            onPressed: () =>
-                                                _copyItemTotp(item),
-                                          ),
-                                      ],
+                                        ],
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -592,21 +659,24 @@ class _FloatingAssistantViewState extends ConsumerState<FloatingAssistantView> {
               ),
               Container(
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                color: cs.surfaceContainerLow,
-                child: Row(
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                decoration: BoxDecoration(
+                  color: tokens.topBarBg,
+                  border: Border(
+                    top: BorderSide(color: tokens.borderSubtle),
+                  ),
+                ),
+                child: const Row(
                   children: [
-                    Expanded(
-                      child: Text(
-                        l10n.assistantFooterHint,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context)
-                            .textTheme
-                            .bodySmall
-                            ?.copyWith(fontSize: 11),
-                      ),
-                    ),
+                    VpKbd('↑↓'),
+                    SizedBox(width: 6),
+                    VpKbd('Enter'),
+                    SizedBox(width: 6),
+                    VpKbd('Ctrl+U'),
+                    SizedBox(width: 6),
+                    VpKbd('Ctrl+T'),
+                    Spacer(),
+                    VpKbd('Esc'),
                   ],
                 ),
               ),

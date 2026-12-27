@@ -39,6 +39,9 @@ enum AppLanguage {
       final code = preferred.languageCode.toLowerCase();
       if (code == 'zh') {
         final script = preferred.scriptCode?.toLowerCase();
+        if (script == 'hans') {
+          return const Locale('zh');
+        }
         final country = preferred.countryCode?.toUpperCase();
         if (script == 'hant' ||
             country == 'TW' ||

@@ -222,7 +222,7 @@ class PlatformBridge {
   }
 
   static Future<void> setFlagSecure(bool enabled) async {
-    if (isAndroid) {
+    if (isAndroid || isIOS) {
       await _invokeOrNull<void>(
         _channel,
         'setFlagSecure',
@@ -502,24 +502,26 @@ class PlatformBridge {
     String text, {
     int clearAfterSeconds = 30,
   }) async {
-    if (isAndroid) {
+    if (isAndroid || isIOS) {
       try {
-        await _channel.invokeMethod<void>('copySensitive', {
+        final ok = await _channel.invokeMethod<bool>('copySensitive', {
           'text': text,
           'clearAfterSeconds': clearAfterSeconds,
         });
-        return true;
+        if (ok != false) {
+          return true;
+        }
       } on MissingPluginException catch (e) {
         AppDiagnostics.record(
           'platform.clipboard',
-          'Android native copySensitive unavailable; falling back to Flutter clipboard',
+          'Native copySensitive unavailable; falling back to Flutter clipboard',
           error: e,
           level: AppDiagnosticLevel.warning,
         );
       } on PlatformException catch (e) {
         AppDiagnostics.record(
           'platform.clipboard',
-          'Android native copySensitive failed (${e.code}); falling back to Flutter clipboard',
+          'Native copySensitive failed (${e.code}); falling back to Flutter clipboard',
           error: e,
           level: AppDiagnosticLevel.error,
         );
@@ -529,11 +531,23 @@ class PlatformBridge {
         }
         AppDiagnostics.record(
           'platform.clipboard',
-          'Android native copySensitive skipped (binding unavailable)',
+          'Native copySensitive skipped (binding unavailable)',
           error: e,
           level: AppDiagnosticLevel.info,
         );
       }
+    }
+    if (isMacOS) {
+      final ok = await _invokeOrNull<bool>(
+        _channel,
+        'copySensitive',
+        arguments: {
+          'text': text,
+          'clearAfterSeconds': clearAfterSeconds,
+        },
+        tag: 'platform.clipboard',
+      );
+      if (ok == true) return false;
     }
     if (isWindows) {
       final ok = await WindowsClipboard.setSensitiveText(text);
@@ -544,24 +558,21 @@ class PlatformBridge {
   }
 
   static Future<void> clearSensitiveClipboardIfMatches(String expected) async {
-    if (isAndroid) {
+    if (isAndroid || isIOS) {
       try {
-        await _channel.invokeMethod<void>('copySensitive', {
-          'text': '',
-          'clearAfterSeconds': 0,
-        });
+        await _channel.invokeMethod<void>('clearSensitiveClipboardIfUnchanged');
         return;
       } on MissingPluginException catch (e) {
         AppDiagnostics.record(
           'platform.clipboard',
-          'Android native clipboard clear unavailable; falling back to Flutter clipboard',
+          'Native clipboard clear unavailable; falling back to Flutter clipboard',
           error: e,
           level: AppDiagnosticLevel.warning,
         );
       } on PlatformException catch (e) {
         AppDiagnostics.record(
           'platform.clipboard',
-          'Android native clipboard clear failed (${e.code}); falling back to Flutter clipboard',
+          'Native clipboard clear failed (${e.code}); falling back to Flutter clipboard',
           error: e,
           level: AppDiagnosticLevel.error,
         );
@@ -572,12 +583,29 @@ class PlatformBridge {
         return;
       }
     }
+    if (isMacOS) {
+      try {
+        await _channel.invokeMethod<void>('clearSensitiveClipboardIfUnchanged');
+        return;
+      } on MissingPluginException {
+        // Fall back to Flutter clipboard below.
+      } on PlatformException {
+        // Fall back to Flutter clipboard below.
+      } on FlutterError catch (e) {
+        if (!e.message.contains('Binding has not yet been initialized')) {
+          rethrow;
+        }
+        return;
+      }
+    }
     if (isWindows) {
-      final cleared = await WindowsClipboard.clearIfMatches(expected);
-      if (cleared) return;
-      // Fallback check via Flutter clipboard only if Windows FFI returned false on non-matching?
-      // If it didn't match, we MUST NOT clear user's newer clipboard text.
-      return;
+      var status = await WindowsClipboard.clearIfMatchesDetailed(expected);
+      if (status == ClipboardClearStatus.failed) {
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        status = await WindowsClipboard.clearIfMatchesDetailed(expected);
+      }
+      if (status != ClipboardClearStatus.failed) return;
+      // Only fall back to Flutter Clipboard when Win32 open/clear failed.
     }
     try {
       final data = await Clipboard.getData(Clipboard.kTextPlain);
@@ -640,14 +668,19 @@ class PlatformBridge {
     final entries = items
         .where((i) => !i.isDeleted && !i.isArchived && i.primaryPassword != null)
         .map((i) {
-      final url = i.primaryUrl ?? '';
-      final domain = BrowserIpcServer.extractHost(url) ?? '';
+      final hostSet = <String>{};
+      for (final f in i.fields) {
+        if (f.type != FieldType.url || f.value.trim().isEmpty) continue;
+        hostSet.addAll(BrowserIpcServer.extractHosts(f.value));
+      }
+      final hosts = hostSet.toList(growable: false);
       return {
         'id': i.id,
         'title': i.title,
         'username': i.preferredAutofillAccount ?? '',
         'password': i.primaryPassword ?? '',
-        'domain': domain,
+        'domain': hosts.isNotEmpty ? hosts.first : '',
+        'domains': hosts,
         'totpUri': i.primaryTotp ?? '',
       };
     }).toList();

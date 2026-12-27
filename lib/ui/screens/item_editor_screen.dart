@@ -3,11 +3,13 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/diagnostics/app_diagnostics.dart';
 import '../../core/models/item_preset_templates.dart';
 import '../../core/models/login_templates.dart';
 import '../../core/models/vault_models.dart';
+import '../../core/crypto/vault_crypto.dart';
 import '../../core/storage/attachment_store.dart';
 import '../../core/totp/totp_service.dart';
 import '../../l10n/l10n.dart';
@@ -16,6 +18,7 @@ import '../theme/app_theme.dart';
 import '../widgets/category_icon.dart';
 import '../widgets/totp_code_preview.dart';
 import '../widgets/totp_import_sheet.dart';
+import '../widgets/vp_components.dart';
 import 'login_template_picker_screen.dart';
 import 'password_generator_screen.dart';
 
@@ -35,6 +38,7 @@ class ItemEditorScreen extends ConsumerStatefulWidget {
     this.embedded = false,
     this.onSaved,
     this.onCancel,
+    this.onDirtyChanged,
   });
 
   static List<String> parseTags(String raw) {
@@ -59,6 +63,7 @@ class ItemEditorScreen extends ConsumerStatefulWidget {
   final bool embedded;
   final ValueChanged<VaultItem>? onSaved;
   final VoidCallback? onCancel;
+  final ValueChanged<bool>? onDirtyChanged;
 
   @override
   ConsumerState<ItemEditorScreen> createState() => _ItemEditorScreenState();
@@ -99,6 +104,78 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
       [];
   final List<VaultAttachment> _removedAttachments = [];
   bool _saving = false;
+  bool _saved = false;
+  bool _lastNotifiedDirty = false;
+  late String _initialSnapshot;
+
+  String _computeFormSnapshot() {
+    final buf = StringBuffer()
+      ..write(_titleCtrl.text)
+      ..write('\x00')
+      ..write(_tagsCtrl.text)
+      ..write('\x00')
+      ..write(_vaultId)
+      ..write('\x00')
+      ..write(_iconName ?? '')
+      ..write('\x00');
+    for (final f in _fields) {
+      buf
+        ..write(f.id)
+        ..write('\x01')
+        ..write(f.label)
+        ..write('\x01')
+        ..write(f.controller.text)
+        ..write('\x01')
+        ..write(f.type.name)
+        ..write('\x01')
+        ..write(f.isSensitive ? '1' : '0')
+        ..write('\x01')
+        ..write(f.isCustom ? '1' : '0')
+        ..write('\x02');
+    }
+    return buf.toString();
+  }
+
+  bool get _isDirty {
+    if (_saved) return false;
+    if (_pendingAttachments.isNotEmpty || _removedAttachments.isNotEmpty) {
+      return true;
+    }
+    return _computeFormSnapshot() != _initialSnapshot;
+  }
+
+  void _syncDirtyState() {
+    final dirty = _isDirty;
+    if (dirty == _lastNotifiedDirty) return;
+    _lastNotifiedDirty = dirty;
+    widget.onDirtyChanged?.call(dirty);
+    if (mounted && !widget.embedded) {
+      setState(() {});
+    }
+  }
+
+  Future<bool> _confirmDiscardIfDirty() async {
+    if (!_isDirty || _saving || _saved) return true;
+    final l10n = context.l10n;
+    final discard = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.editorDiscardTitle),
+        content: Text(l10n.editorDiscardMessage),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(l10n.actionCancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(l10n.editorDiscardBtn),
+          ),
+        ],
+      ),
+    );
+    return discard == true;
+  }
 
   @override
   void initState() {
@@ -218,11 +295,18 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
           },
         )
         .toList();
+    _initialSnapshot = _computeFormSnapshot();
+    _titleCtrl.addListener(_syncDirtyState);
+    _tagsCtrl.addListener(_syncDirtyState);
+    for (final f in _fields) {
+      f.controller.addListener(_syncDirtyState);
+    }
   }
 
   final List<_EditableField> _fieldsPendingDispose = [];
 
   void _disposeFieldControllerIfSensitive(_EditableField f) {
+    f.controller.removeListener(_syncDirtyState);
     if (f.isSensitive ||
         f.type == FieldType.password ||
         f.type == FieldType.pin ||
@@ -235,6 +319,7 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
   }
 
   void _deferDisposeField(_EditableField field) {
+    field.controller.removeListener(_syncDirtyState);
     if (field.isSensitive ||
         field.type == FieldType.password ||
         field.type == FieldType.pin ||
@@ -253,6 +338,8 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
 
   @override
   void dispose() {
+    _titleCtrl.removeListener(_syncDirtyState);
+    _tagsCtrl.removeListener(_syncDirtyState);
     _titleCtrl.dispose();
     _tagsCtrl.dispose();
     for (final f in _fields) {
@@ -274,18 +361,19 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
     if (!mounted || result == null) return;
     final customLabel = result.label.trim();
     if (customLabel.isEmpty) return;
+    final customField = _EditableField(
+      id: 'custom_${DateTime.now().millisecondsSinceEpoch}',
+      label: customLabel,
+      value: '',
+      type: result.type,
+      isSensitive: result.isSensitive,
+      isCustom: true,
+    );
+    customField.controller.addListener(_syncDirtyState);
     setState(() {
-      _fields.add(
-        _EditableField(
-          id: 'custom_${DateTime.now().millisecondsSinceEpoch}',
-          label: customLabel,
-          value: '',
-          type: result.type,
-          isSensitive: result.isSensitive,
-          isCustom: true,
-        ),
-      );
+      _fields.add(customField);
     });
+    _syncDirtyState();
   }
 
   String _formatSize(int bytes) {
@@ -319,6 +407,7 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
     setState(() {
       _pendingAttachments.add((name: pf.name, sizeBytes: size, file: file));
     });
+    _syncDirtyState();
   }
 
   Future<void> _save() async {
@@ -346,7 +435,11 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
     }
     if (targetVaultId == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.editorSaveFailed('保险库已锁定'))),
+        SnackBar(
+          content: Text(
+            context.l10n.editorSaveFailed(context.l10n.editorVaultLockedError),
+          ),
+        ),
       );
       return;
     }
@@ -399,7 +492,11 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
         iconName: _iconName,
       );
 
-      await notifier.saveItem(item);
+      final saved = await notifier.saveItem(item);
+      if (!saved) {
+        if (!mounted) return;
+        throw VaultDecryptionException(context.l10n.editorVaultLockedError);
+      }
       for (final removed in _removedAttachments) {
         try {
           await notifier.deleteLocalAttachment(targetVaultId, removed.id);
@@ -412,6 +509,9 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
         }
       }
       if (!mounted) return;
+      _saved = true;
+      _lastNotifiedDirty = false;
+      widget.onDirtyChanged?.call(false);
       if (widget.embedded) {
         widget.onSaved?.call(item);
       } else {
@@ -456,11 +556,19 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
       }
       for (final f in _fields) {
         if (f.type == FieldType.url) {
-          f.controller.text = selected.url;
+          final currentUrl = f.controller.text.trim();
+          final prevTplUrl =
+              LoginTemplates.byId(widget.existingItem?.iconName)?.url ?? '';
+          if (currentUrl.isEmpty ||
+              currentUrl == prevTplUrl ||
+              LoginTemplates.all.any((t) => t.url == currentUrl)) {
+            f.controller.text = selected.url;
+          }
           break;
         }
       }
     });
+    _syncDirtyState();
   }
 
   Future<void> _scanOrPickTotp(_EditableField totpField) async {
@@ -579,26 +687,14 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
   }
 
   Widget _buildSectionTitle(BuildContext context, String title) {
-    return Padding(
+    return VpSectionHeader(
+      title,
       padding: const EdgeInsets.only(left: 4, bottom: 8),
-      child: Text(
-        title,
-        style: Theme.of(context).textTheme.labelLarge?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-              fontWeight: FontWeight.w600,
-            ),
-      ),
     );
   }
 
   Widget _buildCardContainer(BuildContext context, {required Widget child}) {
-    final isDark = AppTheme.isDark(context);
-    return Container(
-      decoration: BoxDecoration(
-        color: isDark ? Theme.of(context).colorScheme.surface : Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppTheme.borderColor(context)),
-      ),
+    return VpSurfaceCard(
       padding: const EdgeInsets.all(16),
       child: child,
     );
@@ -721,8 +817,9 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
                               return Column(
                                 children: [
                                   const SizedBox(height: 14),
-                                  DropdownButtonFormField<String>(
-                                    initialValue: effectiveVaultId,
+                                  VpDropdownFormField<String>(
+                                    key: ValueKey(effectiveVaultId),
+                                    value: effectiveVaultId,
                                     decoration: InputDecoration(
                                       labelText: l10n.editorTargetVaultLabel,
                                       prefixIcon:
@@ -739,6 +836,7 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
                                     onChanged: (v) {
                                       if (v != null) {
                                         setState(() => _vaultId = v);
+                                        _syncDirtyState();
                                       }
                                     },
                                   ),
@@ -780,10 +878,11 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
                                 tooltip: field.obscureText
                                     ? l10n.tooltipShowContent
                                     : l10n.tooltipHideContent,
+                                iconSize: 17,
                                 icon: Icon(
                                   field.obscureText
-                                      ? Icons.visibility_outlined
-                                      : Icons.visibility_off_outlined,
+                                      ? LucideIcons.eye
+                                      : LucideIcons.eyeOff,
                                 ),
                                 onPressed: () => setState(
                                   () => field.obscureText = !field.obscureText,
@@ -792,16 +891,13 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
                             if (field.type == FieldType.password)
                               IconButton(
                                 tooltip: l10n.editorGeneratePasswordTooltip,
-                                icon: const Icon(Icons.auto_awesome_rounded),
+                                iconSize: 17,
+                                icon: const Icon(LucideIcons.sparkles),
                                 onPressed: () async {
-                                  final generated = await Navigator.push<String>(
+                                  final generated =
+                                      await showPasswordGeneratorDialog(
                                     context,
-                                    MaterialPageRoute(
-                                      builder: (_) =>
-                                          const PasswordGeneratorScreen(
-                                        pickMode: true,
-                                      ),
-                                    ),
+                                    pickMode: true,
                                   );
                                   if (!mounted) return;
                                   if (generated != null &&
@@ -813,22 +909,26 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
                             if (field.type == FieldType.totp)
                               IconButton(
                                 tooltip: l10n.editorImportTotpTooltip,
-                                icon: const Icon(Icons.qr_code_scanner_rounded),
+                                iconSize: 17,
+                                icon: const Icon(LucideIcons.qrCode),
                                 onPressed: () => _scanOrPickTotp(field),
                               ),
                             if (field.isCustom)
                               IconButton(
                                 tooltip: l10n.editorDeleteFieldTooltip,
-                                icon: const Icon(Icons.delete_outline_rounded),
+                                iconSize: 17,
+                                icon: const Icon(LucideIcons.trash2),
                                 onPressed: () {
                                   setState(() {
                                     _fields.remove(field);
                                   });
                                   _deferDisposeField(field);
+                                  _syncDirtyState();
                                 },
                               ),
                           ];
                           return Padding(
+                            key: ValueKey(field.id),
                             padding: const EdgeInsets.only(bottom: 14),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -891,17 +991,8 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
                         Align(
                           alignment: Alignment.centerLeft,
                           child: OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 10,
-                              ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                            ),
                             onPressed: _addCustomField,
-                            icon: const Icon(Icons.add_rounded, size: 18),
+                            icon: const Icon(LucideIcons.plus, size: 15.5),
                             label: Text(l10n.editorAddCustomField),
                           ),
                         ),
@@ -925,7 +1016,7 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
                           decoration: InputDecoration(
                             labelText: l10n.editorTagsLabel,
                             hintText: l10n.editorTagsHint,
-                            prefixIcon: const Icon(Icons.sell_outlined),
+                            prefixIcon: const Icon(LucideIcons.tag, size: 16),
                           ),
                         ),
                         const SizedBox(height: 16),
@@ -949,8 +1040,8 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
                             TextButton.icon(
                               onPressed: _saving ? null : _pickAttachment,
                               icon: const Icon(
-                                Icons.attach_file_rounded,
-                                size: 18,
+                                LucideIcons.paperclip,
+                                size: 15,
                               ),
                               label: Text(l10n.detailAttAddBtn),
                             ),
@@ -983,6 +1074,7 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
                                           _attachments.remove(att);
                                           _removedAttachments.add(att);
                                         });
+                                        _syncDirtyState();
                                       },
                               ),
                             ),
@@ -1006,6 +1098,7 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
                                         setState(() {
                                           _pendingAttachments.remove(pending);
                                         });
+                                        _syncDirtyState();
                                       },
                               ),
                             ),
@@ -1023,112 +1116,94 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
     );
 
     if (widget.embedded) {
+      final catColor = colorForCategory(_category);
+      final tokens = context.vpTokens;
+      final cs = Theme.of(context).colorScheme;
       return Column(
         children: [
-          Container(
-            height: 60,
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            decoration: BoxDecoration(
-              color: isDark ? Theme.of(context).colorScheme.surface : Colors.white,
-              border: Border(bottom: BorderSide(color: borderColor)),
+          VpPaneHeader(
+            leading: _buildLiveAvatar(activeTemplate, 32),
+            title: headerTitle,
+            badge: VpBadge(
+              label: _category.localizedLabel(l10n),
+              color: catColor,
+              backgroundColor: catColor.withValues(
+                alpha: tokens.isDark ? 0.18 : 0.10,
+              ),
+              fontSize: 11,
             ),
-            child: Row(
-              children: [
-                _buildLiveAvatar(activeTemplate, 36),
-                const SizedBox(width: 12),
-                Flexible(
-                  child: Text(
-                    headerTitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Container(
+            actions: [
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 3,
+                    horizontal: 14,
+                    vertical: 8,
                   ),
-                  decoration: BoxDecoration(
-                    color: colorForCategory(_category).withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    _category.localizedLabel(l10n),
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w600,
-                      color: colorForCategory(_category),
-                    ),
-                  ),
+                  minimumSize: const Size(0, 34),
                 ),
-                const Spacer(),
-                OutlinedButton(
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 10,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
+                onPressed: _saving
+                    ? null
+                    : () async {
+                        final ok = await _confirmDiscardIfDirty();
+                        if (!ok || !context.mounted) return;
+                        if (widget.onCancel != null) {
+                          widget.onCancel!();
+                        } else {
+                          Navigator.maybePop(context);
+                        }
+                      },
+                child: Text(l10n.actionCancel),
+              ),
+              const SizedBox(width: 8),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: cs.primary,
+                  foregroundColor: cs.onPrimary,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 8,
                   ),
-                  onPressed: _saving
-                      ? null
-                      : () {
-                          if (widget.onCancel != null) {
-                            widget.onCancel!();
-                          } else {
-                            Navigator.maybePop(context);
-                          }
-                        },
-                  child: Text(l10n.actionCancel),
+                  minimumSize: const Size(0, 34),
                 ),
-                const SizedBox(width: 10),
-                FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: AppTheme.brandBlue,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 18,
-                      vertical: 10,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                  ),
-                  onPressed: _saving ? null : _save,
-                  icon: const Icon(Icons.check_rounded, size: 18),
-                  label: Text(_saving ? l10n.actionSaving : l10n.actionSave),
-                ),
-              ],
-            ),
+                onPressed: _saving ? null : _save,
+                icon: const Icon(LucideIcons.check, size: 15.5),
+                label: Text(_saving ? l10n.actionSaving : l10n.actionSave),
+              ),
+            ],
           ),
           Expanded(child: bodyContent),
         ],
       );
     }
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(headerTitle),
-        actions: [
-          FilledButton.icon(
-            style: FilledButton.styleFrom(
-              backgroundColor: AppTheme.brandBlue,
-              foregroundColor: Colors.white,
+    return PopScope(
+      canPop: !_isDirty || _saving || _saved,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        final ok = await _confirmDiscardIfDirty();
+        if (ok && context.mounted) {
+          Navigator.of(context).pop();
+        }
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(headerTitle),
+          actions: [
+            FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: Theme.of(context).colorScheme.primary,
+                foregroundColor: Theme.of(context).colorScheme.onPrimary,
+                minimumSize: const Size(0, 34),
+              ),
+              onPressed: _saving ? null : _save,
+              icon: const Icon(LucideIcons.check, size: 15.5),
+              label: Text(_saving ? l10n.actionSaving : l10n.actionSave),
             ),
-            onPressed: _saving ? null : _save,
-            icon: const Icon(Icons.check_rounded, size: 18),
-            label: Text(_saving ? l10n.actionSaving : l10n.actionSave),
-          ),
-          const SizedBox(width: 12),
-        ],
+            const SizedBox(width: 12),
+          ],
+        ),
+        body: bodyContent,
       ),
-      body: bodyContent,
     );
   }
 }
@@ -1166,8 +1241,8 @@ class _AddCustomFieldDialogState extends State<_AddCustomFieldDialog> {
             ),
           ),
           const SizedBox(height: 12),
-          DropdownButtonFormField<FieldType>(
-            initialValue: _type,
+          VpDropdownFormField<FieldType>(
+            value: _type,
             decoration: InputDecoration(
               labelText: l10n.editorCustomFieldType,
             ),

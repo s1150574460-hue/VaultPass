@@ -23,81 +23,199 @@ type HmacSha1 = Hmac<Sha1>;
 type HmacSha256 = Hmac<Sha256>;
 type HmacSha512 = Hmac<Sha512>;
 
-/// Heap buffer whose backing pages are best-effort locked in RAM (`VirtualLock` / `mlock`)
-/// and forcibly wiped via `zeroize` before release.
+fn os_page_size() -> usize {
+    static PAGE_SIZE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *PAGE_SIZE.get_or_init(|| {
+        #[cfg(windows)]
+        unsafe {
+            let mut info: windows_sys::Win32::System::SystemInformation::SYSTEM_INFO =
+                std::mem::zeroed();
+            windows_sys::Win32::System::SystemInformation::GetSystemInfo(&mut info);
+            let ps = info.dwPageSize as usize;
+            if ps.is_power_of_two() && ps >= 4096 {
+                return ps;
+            }
+        }
+        #[cfg(unix)]
+        unsafe {
+            let ps = libc::sysconf(libc::_SC_PAGESIZE);
+            if ps > 0 {
+                let ps_usize = ps as usize;
+                if ps_usize.is_power_of_two() && ps_usize >= 4096 {
+                    return ps_usize;
+                }
+            }
+        }
+        4096
+    })
+}
+
+#[inline]
+fn checked_page_alloc_len(len: usize, page_size: usize) -> Option<usize> {
+    if len == 0 || page_size == 0 || len > isize::MAX as usize {
+        return None;
+    }
+    let pages = len.div_ceil(page_size);
+    let alloc_len = pages.checked_mul(page_size)?;
+    if alloc_len > isize::MAX as usize {
+        return None;
+    }
+    Some(alloc_len)
+}
+
+/// Private page-aligned secret buffer whose backing pages are best-effort locked
+/// in RAM (`VirtualLock` / `mlock`) BEFORE secrets are copied in, and zeroized +
+/// released on drop without unlocking unrelated heap allocations sharing a page.
 struct LockedSecretBuf {
-    data: Vec<u8>,
+    ptr: *mut u8,
+    len: usize,
+    alloc_len: usize,
     locked: bool,
+    os_pages: bool,
 }
 
 impl LockedSecretBuf {
     fn from_slice(src: &[u8]) -> Self {
-        let mut buf = Self {
-            data: src.to_vec(),
-            locked: false,
-        };
-        buf.try_lock();
+        let mut buf = Self::zeroed(src.len());
+        if !src.is_empty() && buf.len == src.len() {
+            buf.as_mut_slice().copy_from_slice(src);
+        }
         buf
     }
 
     fn zeroed(len: usize) -> Self {
-        let mut buf = Self {
-            data: vec![0u8; len],
-            locked: false,
-        };
-        buf.try_lock();
-        buf
-    }
-
-    fn try_lock(&mut self) {
-        if self.data.is_empty() {
-            return;
-        }
-        #[cfg(windows)]
-        {
-            let ok = unsafe {
-                windows_sys::Win32::System::Memory::VirtualLock(
-                    self.data.as_ptr().cast(),
-                    self.data.len(),
-                )
+        if len == 0 || len > isize::MAX as usize {
+            return Self {
+                ptr: std::ptr::null_mut(),
+                len: 0,
+                alloc_len: 0,
+                locked: false,
+                os_pages: false,
             };
-            self.locked = ok != 0;
         }
-        #[cfg(unix)]
-        {
-            let rc = unsafe { libc::mlock(self.data.as_ptr().cast(), self.data.len()) };
-            self.locked = rc == 0;
+        let page_size = os_page_size();
+        if let Some(alloc_len) = checked_page_alloc_len(len, page_size) {
+            #[cfg(windows)]
+            {
+                use windows_sys::Win32::System::Memory::{
+                    VirtualAlloc, VirtualLock, MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE,
+                };
+                let ptr = unsafe {
+                    VirtualAlloc(
+                        std::ptr::null(),
+                        alloc_len,
+                        MEM_COMMIT | MEM_RESERVE,
+                        PAGE_READWRITE,
+                    ) as *mut u8
+                };
+                if !ptr.is_null() {
+                    let locked = unsafe { VirtualLock(ptr.cast(), alloc_len) != 0 };
+                    return Self {
+                        ptr,
+                        len,
+                        alloc_len,
+                        locked,
+                        os_pages: true,
+                    };
+                }
+            }
+            #[cfg(unix)]
+            {
+                let ptr = unsafe {
+                    libc::mmap(
+                        std::ptr::null_mut(),
+                        alloc_len,
+                        libc::PROT_READ | libc::PROT_WRITE,
+                        libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                        -1,
+                        0,
+                    )
+                };
+                if ptr != libc::MAP_FAILED && !ptr.is_null() {
+                    let locked = unsafe { libc::mlock(ptr, alloc_len) == 0 };
+                    return Self {
+                        ptr: ptr.cast::<u8>(),
+                        len,
+                        alloc_len,
+                        locked,
+                        os_pages: true,
+                    };
+                }
+            }
+        }
+        // Fallback when OS virtual page allocation fails or overflows page rounding:
+        // plain zeroized heap allocation with OOM-safe reservation.
+        let mut fallback_vec: Vec<u8> = Vec::new();
+        if fallback_vec.try_reserve_exact(len).is_err() {
+            return Self {
+                ptr: std::ptr::null_mut(),
+                len: 0,
+                alloc_len: 0,
+                locked: false,
+                os_pages: false,
+            };
+        }
+        fallback_vec.resize(len, 0u8);
+        let mut fallback = fallback_vec.into_boxed_slice();
+        let ptr = fallback.as_mut_ptr();
+        std::mem::forget(fallback);
+        Self {
+            ptr,
+            len,
+            alloc_len: len,
+            locked: false,
+            os_pages: false,
         }
     }
 
     fn as_slice(&self) -> &[u8] {
-        &self.data
+        if self.len == 0 {
+            return &[];
+        }
+        unsafe { slice::from_raw_parts(self.ptr, self.len) }
     }
 
     fn as_mut_slice(&mut self) -> &mut [u8] {
-        &mut self.data
+        if self.len == 0 {
+            return &mut [];
+        }
+        unsafe { slice::from_raw_parts_mut(self.ptr, self.len) }
     }
 }
 
 impl Drop for LockedSecretBuf {
     fn drop(&mut self) {
-        let len = self.data.len();
-        self.data.as_mut_slice().zeroize();
-        if self.locked && len > 0 {
+        if self.len == 0 || self.ptr.is_null() {
+            return;
+        }
+        unsafe {
+            slice::from_raw_parts_mut(self.ptr, self.alloc_len).zeroize();
+        }
+        if self.os_pages {
             #[cfg(windows)]
             unsafe {
-                windows_sys::Win32::System::Memory::VirtualUnlock(
-                    self.data.as_ptr().cast(),
-                    len,
-                );
+                use windows_sys::Win32::System::Memory::{VirtualFree, VirtualUnlock, MEM_RELEASE};
+                if self.locked {
+                    VirtualUnlock(self.ptr.cast(), self.alloc_len);
+                }
+                VirtualFree(self.ptr.cast(), 0, MEM_RELEASE);
             }
             #[cfg(unix)]
             unsafe {
-                libc::munlock(self.data.as_ptr().cast(), len);
+                if self.locked {
+                    libc::munlock(self.ptr.cast(), self.alloc_len);
+                }
+                libc::munmap(self.ptr.cast(), self.alloc_len);
             }
-            self.locked = false;
+        } else {
+            unsafe {
+                drop(Box::from_raw(slice::from_raw_parts_mut(self.ptr, self.alloc_len)));
+            }
         }
-        self.data.zeroize();
+        self.ptr = std::ptr::null_mut();
+        self.len = 0;
+        self.alloc_len = 0;
+        self.locked = false;
     }
 }
 
@@ -106,7 +224,7 @@ unsafe fn slice_from_raw<'a>(ptr: *const u8, len: usize) -> Result<&'a [u8], i32
     if len == 0 {
         return Ok(&[]);
     }
-    if ptr.is_null() {
+    if ptr.is_null() || len > isize::MAX as usize {
         return Err(VP_ERR_INVALID_ARG);
     }
     Ok(slice::from_raw_parts(ptr, len))
@@ -117,10 +235,22 @@ unsafe fn mut_slice_from_raw<'a>(ptr: *mut u8, len: usize) -> Result<&'a mut [u8
     if len == 0 {
         return Ok(&mut []);
     }
-    if ptr.is_null() {
+    if ptr.is_null() || len > isize::MAX as usize {
         return Err(VP_ERR_INVALID_ARG);
     }
     Ok(slice::from_raw_parts_mut(ptr, len))
+}
+
+#[inline]
+fn ranges_overlap(a: *const u8, a_len: usize, b: *const u8, b_len: usize) -> bool {
+    if a_len == 0 || b_len == 0 {
+        return false;
+    }
+    let a_start = a as usize;
+    let b_start = b as usize;
+    let a_end = a_start.saturating_add(a_len);
+    let b_end = b_start.saturating_add(b_len);
+    a_start < b_end && b_start < a_end
 }
 
 #[no_mangle]
@@ -163,7 +293,7 @@ pub extern "C" fn vp_secure_zeroize(ptr: *mut u8, len: usize) -> i32 {
     if len == 0 {
         return VP_OK;
     }
-    if ptr.is_null() {
+    if ptr.is_null() || len > isize::MAX as usize {
         return VP_ERR_INVALID_ARG;
     }
     unsafe {
@@ -208,14 +338,24 @@ pub extern "C" fn vp_derive_kek_argon2id(
     };
 
     let password = LockedSecretBuf::from_slice(password_raw);
+    if password_len > 0 && password.len != password_len {
+        return VP_ERR_KDF_FAILED;
+    }
     let mut derived = LockedSecretBuf::zeroed(out_len);
+    if derived.len != out_len {
+        return VP_ERR_KDF_FAILED;
+    }
 
     let Ok(params) = Params::new(memory_kib, iterations, parallelism, Some(out_len)) else {
         return VP_ERR_INVALID_ARG;
     };
     let block_count = params.block_count();
     let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
-    let mut blocks = vec![argon2::Block::new(); block_count];
+    let mut blocks: Vec<argon2::Block> = Vec::new();
+    if blocks.try_reserve_exact(block_count).is_err() {
+        return VP_ERR_KDF_FAILED;
+    }
+    blocks.resize(block_count, argon2::Block::new());
     let res = argon2.hash_password_into_with_memory(
         password.as_slice(),
         salt_raw,
@@ -264,14 +404,18 @@ pub extern "C" fn vp_aes256_gcm_encrypt(
         Ok(s) => s,
         Err(e) => return e,
     };
-    let plaintext_raw = match unsafe { slice_from_raw(plaintext_ptr, plaintext_len) } {
-        Ok(s) => s,
-        Err(e) => return e,
-    };
-    let out_ciphertext = match unsafe { mut_slice_from_raw(out_ciphertext_ptr, plaintext_len) } {
-        Ok(s) => s,
-        Err(e) => return e,
-    };
+    if ranges_overlap(plaintext_ptr, plaintext_len, out_ciphertext_ptr, plaintext_len)
+        && plaintext_ptr as *const u8 != out_ciphertext_ptr as *const u8
+    {
+        return VP_ERR_INVALID_ARG;
+    }
+    if plaintext_len > 0
+        && (plaintext_ptr.is_null()
+            || out_ciphertext_ptr.is_null()
+            || plaintext_len > isize::MAX as usize)
+    {
+        return VP_ERR_INVALID_ARG;
+    }
     let out_tag = match unsafe { mut_slice_from_raw(out_tag_ptr, 16) } {
         Ok(s) => s,
         Err(e) => return e,
@@ -280,13 +424,24 @@ pub extern "C" fn vp_aes256_gcm_encrypt(
     let Ok(cipher) = Aes256Gcm::new_from_slice(key_raw) else {
         return VP_ERR_INVALID_ARG;
     };
-    out_ciphertext.copy_from_slice(plaintext_raw);
     let nonce = Nonce::<Aes256Gcm>::from_slice(nonce_raw);
-    let Ok(tag) = cipher.encrypt_in_place_detached(nonce, aad, out_ciphertext) else {
-        out_ciphertext.zeroize();
-        return VP_ERR_CRYPTO_FAILED;
+    let out_buf = if plaintext_len == 0 {
+        &mut [][..]
+    } else {
+        unsafe {
+            if plaintext_ptr as *const u8 != out_ciphertext_ptr as *const u8 {
+                std::ptr::copy_nonoverlapping(plaintext_ptr, out_ciphertext_ptr, plaintext_len);
+            }
+            slice::from_raw_parts_mut(out_ciphertext_ptr, plaintext_len)
+        }
     };
-
+    let tag = match cipher.encrypt_in_place_detached(nonce, aad, out_buf) {
+        Ok(t) => t,
+        Err(_) => {
+            out_buf.zeroize();
+            return VP_ERR_CRYPTO_FAILED;
+        }
+    };
     out_tag.copy_from_slice(tag.as_slice());
     VP_OK
 }
@@ -323,20 +478,18 @@ pub extern "C" fn vp_aes256_gcm_decrypt(
         Ok(s) => s,
         Err(e) => return e,
     };
-    let ciphertext_raw = match unsafe { slice_from_raw(ciphertext_ptr, ciphertext_len) } {
-        Ok(s) => s,
-        Err(e) => return e,
-    };
+    if ranges_overlap(ciphertext_ptr, ciphertext_len, out_plaintext_ptr, ciphertext_len)
+        && ciphertext_ptr != out_plaintext_ptr
+    {
+        return VP_ERR_INVALID_ARG;
+    }
     let tag_raw = match unsafe { slice_from_raw(tag_ptr, tag_len) } {
         Ok(s) => s,
         Err(e) => return e,
     };
-    let out_plaintext = match unsafe { mut_slice_from_raw(out_plaintext_ptr, ciphertext_len) } {
-        Ok(s) => s,
-        Err(e) => return e,
-    };
-
-    let mut work_buf = LockedSecretBuf::from_slice(ciphertext_raw);
+    if ciphertext_len > 0 && (ciphertext_ptr.is_null() || out_plaintext_ptr.is_null() || ciphertext_len > isize::MAX as usize) {
+        return VP_ERR_INVALID_ARG;
+    }
 
     let Ok(cipher) = Aes256Gcm::new_from_slice(key_raw) else {
         return VP_ERR_INVALID_ARG;
@@ -344,14 +497,44 @@ pub extern "C" fn vp_aes256_gcm_decrypt(
     let nonce = Nonce::<Aes256Gcm>::from_slice(nonce_raw);
     let tag = Tag::<Aes256Gcm>::from_slice(tag_raw);
 
+    // Fast zero-copy path when caller supplies a single in-place work buffer.
+    if ciphertext_len == 0 || ciphertext_ptr as *const u8 == out_plaintext_ptr as *const u8 {
+        let in_place_buf = if ciphertext_len == 0 {
+            &mut [][..]
+        } else {
+            unsafe { slice::from_raw_parts_mut(out_plaintext_ptr, ciphertext_len) }
+        };
+        if cipher
+            .decrypt_in_place_detached(nonce, aad, in_place_buf, tag)
+            .is_err()
+        {
+            in_place_buf.zeroize();
+            return VP_ERR_AUTH_FAILED;
+        }
+        return VP_OK;
+    }
+
+    let mut work_buf: Vec<u8> = Vec::new();
+    if work_buf.try_reserve_exact(ciphertext_len).is_err() {
+        return VP_ERR_CRYPTO_FAILED;
+    }
+    work_buf.resize(ciphertext_len, 0u8);
+    unsafe {
+        std::ptr::copy_nonoverlapping(ciphertext_ptr, work_buf.as_mut_ptr(), ciphertext_len);
+    }
+
     if cipher
-        .decrypt_in_place_detached(nonce, aad, work_buf.as_mut_slice(), tag)
+        .decrypt_in_place_detached(nonce, aad, &mut work_buf, tag)
         .is_err()
     {
+        work_buf.zeroize();
         return VP_ERR_AUTH_FAILED;
     }
 
-    out_plaintext.copy_from_slice(work_buf.as_slice());
+    unsafe {
+        std::ptr::copy_nonoverlapping(work_buf.as_ptr(), out_plaintext_ptr, ciphertext_len);
+    }
+    work_buf.zeroize();
     VP_OK
 }
 
@@ -502,19 +685,31 @@ pub extern "C" fn vp_zxcvbn_evaluate(
         Err(e) => return e,
     };
 
-    let Ok(password_str) = std::str::from_utf8(password_raw) else {
+    let Ok(password_str_full) = std::str::from_utf8(password_raw) else {
         return VP_ERR_INVALID_ARG;
+    };
+    // Cap evaluated length on a UTF-8 char boundary to avoid O(n^2-n^3) zxcvbn UI freezes.
+    let password_str = match password_str_full.char_indices().nth(256) {
+        Some((idx, _)) => &password_str_full[..idx],
+        None => password_str_full,
     };
 
     let mut owned_inputs: Vec<&str> = Vec::new();
     if !user_inputs_raw.is_empty() {
         for part in user_inputs_raw.split(|&b| b == 0) {
+            if owned_inputs.len() >= 16 {
+                break;
+            }
             if part.is_empty() {
                 continue;
             }
             if let Ok(s) = std::str::from_utf8(part) {
                 if !s.trim().is_empty() {
-                    owned_inputs.push(s);
+                    let capped = match s.char_indices().nth(128) {
+                        Some((idx, _)) => &s[..idx],
+                        None => s,
+                    };
+                    owned_inputs.push(capped);
                 }
             }
         }
@@ -747,6 +942,84 @@ mod tests {
             VP_OK
         );
         assert_eq!(code, 90693936);
+    }
+
+    #[test]
+    fn page_size_and_overflow_bounds() {
+        let ps = os_page_size();
+        assert!(ps >= 4096 && ps.is_power_of_two());
+        assert_eq!(checked_page_alloc_len(0, 16384), None);
+        assert_eq!(checked_page_alloc_len(32, 16384), Some(16384));
+        assert_eq!(checked_page_alloc_len(16385, 16384), Some(32768));
+        assert_eq!(checked_page_alloc_len(isize::MAX as usize, 16384), None);
+        assert_eq!(checked_page_alloc_len(usize::MAX, 4096), None);
+
+        let secret = LockedSecretBuf::from_slice(b"32-byte-secret-material-test-key");
+        assert_eq!(secret.as_slice(), b"32-byte-secret-material-test-key");
+        assert!(secret.alloc_len >= secret.len);
+    }
+
+    #[test]
+    fn aes256_gcm_in_place_zero_copy_and_auth_wipe() {
+        let key = [0x55u8; 32];
+        let nonce = [0x22u8; 12];
+        let aad = b"vpx:2|in-place";
+        let mut work = b"super-secret-payload".to_vec();
+        let mut tag = [0u8; 16];
+
+        assert_eq!(
+            vp_aes256_gcm_encrypt(
+                key.as_ptr(),
+                key.len(),
+                nonce.as_ptr(),
+                nonce.len(),
+                aad.as_ptr(),
+                aad.len(),
+                work.as_ptr(),
+                work.len(),
+                work.as_mut_ptr(),
+                tag.as_mut_ptr(),
+            ),
+            VP_OK
+        );
+        assert_ne!(work.as_slice(), b"super-secret-payload");
+
+        assert_eq!(
+            vp_aes256_gcm_decrypt(
+                key.as_ptr(),
+                key.len(),
+                nonce.as_ptr(),
+                nonce.len(),
+                aad.as_ptr(),
+                aad.len(),
+                work.as_ptr(),
+                work.len(),
+                tag.as_ptr(),
+                tag.len(),
+                work.as_mut_ptr(),
+            ),
+            VP_OK
+        );
+        assert_eq!(work.as_slice(), b"super-secret-payload");
+
+        // In-place auth failure must zeroize the work buffer.
+        assert_eq!(
+            vp_aes256_gcm_decrypt(
+                key.as_ptr(),
+                key.len(),
+                nonce.as_ptr(),
+                nonce.len(),
+                b"wrong-aad".as_ptr(),
+                9,
+                work.as_ptr(),
+                work.len(),
+                tag.as_ptr(),
+                tag.len(),
+                work.as_mut_ptr(),
+            ),
+            VP_ERR_AUTH_FAILED
+        );
+        assert!(work.iter().all(|&b| b == 0));
     }
 
     #[test]

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:vaultpass/core/crypto/vault_crypto.dart';
 import 'package:vaultpass/core/models/vault_models.dart';
 import 'package:vaultpass/core/storage/vault_repository.dart';
@@ -293,24 +294,24 @@ void main() {
       expect(find.text('使用主密码解锁'), findsOneWidget);
 
       await tester.enterText(find.byType(TextField), '246810');
-      await tester.tap(find.byIcon(Icons.arrow_forward_rounded));
+      await tester.tap(find.byIcon(LucideIcons.arrowRight));
       await tester.pump();
       expect(notifier.pinAttempts, ['246810']);
 
       // Switch to Master Password mode
-      await tester.tap(find.byIcon(Icons.key_rounded));
+      await tester.tap(find.byIcon(LucideIcons.keyRound));
       await tester.pumpAndSettle();
 
       expect(find.text('主密码'), findsOneWidget);
       expect(find.text('使用 PIN 码解锁'), findsOneWidget);
 
       await tester.enterText(find.byType(TextField), 'Master#123');
-      await tester.tap(find.byIcon(Icons.arrow_forward_rounded));
+      await tester.tap(find.byIcon(LucideIcons.arrowRight));
       await tester.pump();
       expect(notifier.passwordAttempts, ['Master#123']);
 
       // Explicit tap on biometric icon triggers biometric once
-      await tester.tap(find.byIcon(Icons.fingerprint_rounded));
+      await tester.tap(find.byIcon(LucideIcons.fingerprint));
       await tester.pump();
       expect(notifier.biometricUnlockCalls, 1);
     });

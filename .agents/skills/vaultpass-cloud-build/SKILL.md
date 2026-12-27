@@ -12,6 +12,11 @@ description: >-
 
 # VaultPass Google Cloud Build Runbook
 
+## Goal, Deliverables & Verification Gate
+- **Goal & Deliverables**: Complete a green Google Cloud Build or `vaultpass-dev` remote build run, delivering SHA-256-verified artifacts to `dist\cloud\` when packaging is enabled.
+- **Autonomous Error Recovery**: If a Cloud Build fails, automatically fetch the tail of Cloud Logging (Section 2), diagnose the root cause (quota/OOM, `CR` line endings, missing Linux `.so`, platform test guard, or cache config), apply the minimal fix within scope, and re-run verification.
+- **Acceptance Criteria**: Build status is `SUCCESS`; when downloading deliverables, every entry in `SHA256SUMS-cloud.txt` reports `match=True`; modified shell/YAML/Dockerfile scripts satisfy `CR_BYTES=0`; and `vaultpass-dev` is confirmed `TERMINATED` after automated remote runs.
+
 ## 1. GCP Coordinates & Local CLI Setup
 - **GCP Project**: `ceshi-517007` (project number `1047213601623`), **Region**: `us-central1`
 - **Artifact Registry**: `us-central1-docker.pkg.dev/ceshi-517007/vaultpass`

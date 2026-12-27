@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:local_auth/local_auth.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
@@ -28,6 +29,7 @@ import '../core/sync/webdav_sync_service.dart';
 import '../core/totp/totp_service.dart';
 import '../core/utils/chinese_sort.dart';
 import '../l10n/app_language.dart';
+import '../ui/theme/vault_theme_tokens.dart';
 
 enum VaultScreenPhase { loading, onboarding, locked, unlocked }
 
@@ -124,6 +126,7 @@ class BrowseFilter {
 class AppSettingsState {
   AppSettingsState({
     this.themeMode = ThemeMode.system,
+    this.accentPreset = VaultAccentPreset.vaultBlue,
     this.language = AppLanguage.system,
     this.autoLockMinutes = 5,
     this.clipboardClearSeconds = 30,
@@ -151,6 +154,7 @@ class AppSettingsState {
   static bool get defaultRequireMasterOnAppStart => PlatformBridge.isDesktop;
 
   final ThemeMode themeMode;
+  final VaultAccentPreset accentPreset;
   final AppLanguage language;
   final int autoLockMinutes;
   final int clipboardClearSeconds;
@@ -172,6 +176,7 @@ class AppSettingsState {
 
   AppSettingsState copyWith({
     ThemeMode? themeMode,
+    VaultAccentPreset? accentPreset,
     AppLanguage? language,
     int? autoLockMinutes,
     int? clipboardClearSeconds,
@@ -193,6 +198,7 @@ class AppSettingsState {
   }) {
     return AppSettingsState(
       themeMode: themeMode ?? this.themeMode,
+      accentPreset: accentPreset ?? this.accentPreset,
       language: language ?? this.language,
       autoLockMinutes: autoLockMinutes ?? this.autoLockMinutes,
       clipboardClearSeconds:
@@ -223,6 +229,7 @@ class AppSettingsState {
 
 class SettingsNotifier extends Notifier<AppSettingsState> {
   static const _kTheme = 'settings_theme_mode';
+  static const _kAccentPreset = 'settings_accent_preset';
   static const _kLanguage = 'settings_app_language';
   static const _kAutoLock = 'settings_auto_lock_minutes';
   static const _kClipClear = 'settings_clipboard_clear_seconds';
@@ -242,6 +249,7 @@ class SettingsNotifier extends Notifier<AppSettingsState> {
   static const _kDiagnosticLogging = 'settings_diagnostic_logging_enabled';
 
   bool _disposed = false;
+  final Set<String> _dirtyKeys = {};
 
   @override
   AppSettingsState build() {
@@ -254,6 +262,8 @@ class SettingsNotifier extends Notifier<AppSettingsState> {
     try {
       final prefs = await SharedPreferences.getInstance();
       final themeIdx = prefs.getInt(_kTheme) ?? ThemeMode.system.index;
+      final accentPreset =
+          VaultAccentPreset.fromStorageKey(prefs.getString(_kAccentPreset));
       final language = AppLanguage.fromStorageKey(prefs.getString(_kLanguage));
       final autoLock = prefs.getInt(_kAutoLock) ?? 5;
       final clipClear = prefs.getInt(_kClipClear) ?? 30;
@@ -278,7 +288,7 @@ class SettingsNotifier extends Notifier<AppSettingsState> {
 
       if (PlatformBridge.isWindows) {
         final osStartup = await PlatformBridge.getWindowsLaunchAtStartup();
-        if (osStartup != null) {
+        if (osStartup != null && !_dirtyKeys.contains(_kLaunchAtStartup)) {
           if (osStartup != launchAtStartup) {
             await prefs.setBool(_kLaunchAtStartup, osStartup);
           }
@@ -290,33 +300,88 @@ class SettingsNotifier extends Notifier<AppSettingsState> {
       }
 
       if (_disposed) return;
+      final cur = state;
+      final effectiveTheme = _dirtyKeys.contains(_kTheme)
+          ? cur.themeMode
+          : ThemeMode.values[themeIdx.clamp(0, ThemeMode.values.length - 1)];
+      final effectiveAccent = _dirtyKeys.contains(_kAccentPreset)
+          ? cur.accentPreset
+          : accentPreset;
+      final effectiveLang =
+          _dirtyKeys.contains(_kLanguage) ? cur.language : language;
+      final effectiveAutoLock =
+          _dirtyKeys.contains(_kAutoLock) ? cur.autoLockMinutes : autoLock;
+      final effectiveClipClear =
+          _dirtyKeys.contains(_kClipClear) ? cur.clipboardClearSeconds : clipClear;
+      final effectiveFlagSecure =
+          _dirtyKeys.contains(_kFlagSecure) ? cur.flagSecure : flagSecure;
+      final effectiveLockOnSystem = _dirtyKeys.contains(_kLockOnSystemLock)
+          ? cur.lockOnSystemLock
+          : lockOnSystemLock;
+      final effectiveMinimize = _dirtyKeys.contains(_kMinimizeToTray)
+          ? cur.minimizeToTrayOnClose
+          : minimizeToTray;
+      final effectiveHotkey = _dirtyKeys.contains(_kAssistantHotkey)
+          ? cur.enableGlobalAssistantHotkey
+          : assistantHotkey;
+      final effectiveStartup = _dirtyKeys.contains(_kLaunchAtStartup)
+          ? cur.launchAtStartup
+          : launchAtStartup;
+      final effectiveRequireMaster = _dirtyKeys.contains(_kRequireMasterOnStart)
+          ? cur.requireMasterPasswordOnAppStart
+          : requireMasterOnStart;
+      final effectiveShowItemCount = _dirtyKeys.contains(_kViewShowItemCount)
+          ? cur.showItemCount
+          : showItemCount;
+      final effectiveHideSensitive = _dirtyKeys.contains(_kViewHideSensitive)
+          ? cur.hideSensitive
+          : hideSensitive;
+      final effectiveShowCat = _dirtyKeys.contains(_kViewSidebarCategories)
+          ? cur.showSidebarCategories
+          : showSidebarCategories;
+      final effectiveShowTags = _dirtyKeys.contains(_kViewSidebarTags)
+          ? cur.showSidebarTags
+          : showSidebarTags;
+      final effectiveShowAudit = _dirtyKeys.contains(_kViewSidebarAudit)
+          ? cur.showSidebarAudit
+          : showSidebarAudit;
+      final effectiveShowOld = _dirtyKeys.contains(_kViewShowOldPasswords)
+          ? cur.showOldPasswords
+          : showOldPasswords;
+      final effectiveShowOthers = _dirtyKeys.contains(_kViewSidebarOthers)
+          ? cur.showSidebarOthers
+          : showSidebarOthers;
+      final effectiveDiag = _dirtyKeys.contains(_kDiagnosticLogging)
+          ? cur.diagnosticLoggingEnabled
+          : diagnosticLoggingEnabled;
+
       state = AppSettingsState(
-        themeMode:
-            ThemeMode.values[themeIdx.clamp(0, ThemeMode.values.length - 1)],
-        language: language,
-        autoLockMinutes: autoLock,
-        clipboardClearSeconds: clipClear,
-        flagSecure: flagSecure,
-        lockOnSystemLock: lockOnSystemLock,
-        minimizeToTrayOnClose: minimizeToTray,
-        enableGlobalAssistantHotkey: assistantHotkey,
-        launchAtStartup: launchAtStartup,
-        requireMasterPasswordOnAppStart: requireMasterOnStart,
-        showItemCount: showItemCount,
-        hideSensitive: hideSensitive,
-        showSidebarCategories: showSidebarCategories,
-        showSidebarTags: showSidebarTags,
-        showSidebarAudit: showSidebarAudit,
-        showOldPasswords: showOldPasswords,
-        showSidebarOthers: showSidebarOthers,
-        diagnosticLoggingEnabled: diagnosticLoggingEnabled,
+        themeMode: effectiveTheme,
+        accentPreset: effectiveAccent,
+        language: effectiveLang,
+        autoLockMinutes: effectiveAutoLock,
+        clipboardClearSeconds: effectiveClipClear,
+        flagSecure: effectiveFlagSecure,
+        lockOnSystemLock: effectiveLockOnSystem,
+        minimizeToTrayOnClose: effectiveMinimize,
+        enableGlobalAssistantHotkey: effectiveHotkey,
+        launchAtStartup: effectiveStartup,
+        requireMasterPasswordOnAppStart: effectiveRequireMaster,
+        showItemCount: effectiveShowItemCount,
+        hideSensitive: effectiveHideSensitive,
+        showSidebarCategories: effectiveShowCat,
+        showSidebarTags: effectiveShowTags,
+        showSidebarAudit: effectiveShowAudit,
+        showOldPasswords: effectiveShowOld,
+        showSidebarOthers: effectiveShowOthers,
+        diagnosticLoggingEnabled: effectiveDiag,
         loaded: true,
       );
-      await DiagnosticLogService.instance.setEnabled(diagnosticLoggingEnabled);
-      await PlatformBridge.setFlagSecure(flagSecure);
+      await DiagnosticLogService.instance.setEnabled(effectiveDiag);
+      await PlatformBridge.setFlagSecure(effectiveFlagSecure);
       if (PlatformBridge.isWindows) {
-        await PlatformBridge.setWindowsTrayBehavior(minimizeToTray);
-        await PlatformBridge.setWindowsAssistantHotkey(assistantHotkey);
+        await PlatformBridge.setWindowsTrayBehavior(effectiveMinimize);
+        await PlatformBridge.setWindowsAssistantHotkey(effectiveHotkey);
       }
     } catch (e) {
       AppDiagnostics.record(
@@ -332,30 +397,42 @@ class SettingsNotifier extends Notifier<AppSettingsState> {
   }
 
   Future<void> setThemeMode(ThemeMode mode) async {
+    _dirtyKeys.add(_kTheme);
     state = state.copyWith(themeMode: mode);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_kTheme, mode.index);
   }
 
+  Future<void> setAccentPreset(VaultAccentPreset preset) async {
+    _dirtyKeys.add(_kAccentPreset);
+    state = state.copyWith(accentPreset: preset);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kAccentPreset, preset.storageKey);
+  }
+
   Future<void> setLanguage(AppLanguage language) async {
+    _dirtyKeys.add(_kLanguage);
     state = state.copyWith(language: language);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kLanguage, language.storageKey);
   }
 
   Future<void> setAutoLockMinutes(int minutes) async {
+    _dirtyKeys.add(_kAutoLock);
     state = state.copyWith(autoLockMinutes: minutes);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_kAutoLock, minutes);
   }
 
   Future<void> setClipboardClearSeconds(int seconds) async {
+    _dirtyKeys.add(_kClipClear);
     state = state.copyWith(clipboardClearSeconds: seconds);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_kClipClear, seconds);
   }
 
   Future<void> setFlagSecure(bool enabled) async {
+    _dirtyKeys.add(_kFlagSecure);
     state = state.copyWith(flagSecure: enabled);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kFlagSecure, enabled);
@@ -363,12 +440,14 @@ class SettingsNotifier extends Notifier<AppSettingsState> {
   }
 
   Future<void> setLockOnSystemLock(bool enabled) async {
+    _dirtyKeys.add(_kLockOnSystemLock);
     state = state.copyWith(lockOnSystemLock: enabled);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kLockOnSystemLock, enabled);
   }
 
   Future<void> setMinimizeToTrayOnClose(bool enabled) async {
+    _dirtyKeys.add(_kMinimizeToTray);
     state = state.copyWith(minimizeToTrayOnClose: enabled);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kMinimizeToTray, enabled);
@@ -376,16 +455,21 @@ class SettingsNotifier extends Notifier<AppSettingsState> {
   }
 
   Future<bool> setEnableGlobalAssistantHotkey(bool enabled) async {
+    final ok = await PlatformBridge.setWindowsAssistantHotkey(enabled);
+    if (_disposed) return ok;
+    if (!ok) return false;
+    _dirtyKeys.add(_kAssistantHotkey);
     state = state.copyWith(enableGlobalAssistantHotkey: enabled);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kAssistantHotkey, enabled);
-    return PlatformBridge.setWindowsAssistantHotkey(enabled);
+    return true;
   }
 
   Future<bool> setLaunchAtStartup(bool enabled) async {
     if (!PlatformBridge.isLaunchAtStartupSupported) return false;
     final ok = await PlatformBridge.setWindowsLaunchAtStartup(enabled);
-    if (!ok) return false;
+    if (_disposed || !ok) return ok;
+    _dirtyKeys.add(_kLaunchAtStartup);
     state = state.copyWith(launchAtStartup: enabled);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kLaunchAtStartup, enabled);
@@ -393,54 +477,63 @@ class SettingsNotifier extends Notifier<AppSettingsState> {
   }
 
   Future<void> setRequireMasterPasswordOnAppStart(bool enabled) async {
+    _dirtyKeys.add(_kRequireMasterOnStart);
     state = state.copyWith(requireMasterPasswordOnAppStart: enabled);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kRequireMasterOnStart, enabled);
   }
 
   Future<void> setShowItemCount(bool enabled) async {
+    _dirtyKeys.add(_kViewShowItemCount);
     state = state.copyWith(showItemCount: enabled);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kViewShowItemCount, enabled);
   }
 
   Future<void> setHideSensitive(bool enabled) async {
+    _dirtyKeys.add(_kViewHideSensitive);
     state = state.copyWith(hideSensitive: enabled);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kViewHideSensitive, enabled);
   }
 
   Future<void> setShowSidebarCategories(bool enabled) async {
+    _dirtyKeys.add(_kViewSidebarCategories);
     state = state.copyWith(showSidebarCategories: enabled);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kViewSidebarCategories, enabled);
   }
 
   Future<void> setShowSidebarTags(bool enabled) async {
+    _dirtyKeys.add(_kViewSidebarTags);
     state = state.copyWith(showSidebarTags: enabled);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kViewSidebarTags, enabled);
   }
 
   Future<void> setShowSidebarAudit(bool enabled) async {
+    _dirtyKeys.add(_kViewSidebarAudit);
     state = state.copyWith(showSidebarAudit: enabled);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kViewSidebarAudit, enabled);
   }
 
   Future<void> setShowOldPasswords(bool enabled) async {
+    _dirtyKeys.add(_kViewShowOldPasswords);
     state = state.copyWith(showOldPasswords: enabled);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kViewShowOldPasswords, enabled);
   }
 
   Future<void> setShowSidebarOthers(bool enabled) async {
+    _dirtyKeys.add(_kViewSidebarOthers);
     state = state.copyWith(showSidebarOthers: enabled);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kViewSidebarOthers, enabled);
   }
 
   Future<void> setDiagnosticLoggingEnabled(bool enabled) async {
+    _dirtyKeys.add(_kDiagnosticLogging);
     state = state.copyWith(diagnosticLoggingEnabled: enabled);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kDiagnosticLogging, enabled);
@@ -532,6 +625,41 @@ class VaultSessionState {
     for (final entry in a.entries) {
       final other = b[entry.key];
       if (other == null || !identical(entry.value.data.items, other.data.items)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  static bool _sameAuditInputs(
+    Map<String, UnlockedVault> a,
+    Map<String, UnlockedVault> b,
+    String? selectedVaultId,
+  ) {
+    if (selectedVaultId != null) {
+      final listA = a[selectedVaultId]?.data.items ?? const <VaultItem>[];
+      final listB = b[selectedVaultId]?.data.items ?? const <VaultItem>[];
+      return _sameItemListAuditInputs(listA, listB);
+    }
+    if (a.length != b.length) return false;
+    for (final entry in a.entries) {
+      final other = b[entry.key];
+      if (other == null) return false;
+      if (!_sameItemListAuditInputs(entry.value.data.items, other.data.items)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  static bool _sameItemListAuditInputs(
+    List<VaultItem> a,
+    List<VaultItem> b,
+  ) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!PasswordAuditService.itemAuditInputsEqual(a[i], b[i])) {
         return false;
       }
     }
@@ -1103,21 +1231,55 @@ class VaultSessionState {
     } else if (sameVaultScope) {
       final src = _derived;
       final canReuseFiltered =
-          nextSearchQuery == searchQuery &&
-              identical(nextFtsIds, ftsMatchedItemIds) &&
-              nextFilter == filter &&
+          nextSearchQuery == this.searchQuery &&
+              identical(nextFtsIds, this.ftsMatchedItemIds) &&
+              nextFilter == this.filter &&
               sameSort &&
               nextFilter.kind != BrowseFilterKind.audit;
+      final updatedAudit = src.auditReport != null
+          ? PasswordAuditService.withBreachedItemIds(
+              src.auditReport!,
+              src.allUnlockedItems ?? allUnlockedItems,
+              nextBreachCounts.keys.toSet(),
+            )
+          : null;
       nextCache = _VaultSessionDerivedCache(
         allUnlockedItems: src.allUnlockedItems,
         itemsById: src.itemsById,
         activeItems: src.activeItems,
         allActiveItems: src.allActiveItems,
         allTags: src.allTags,
+        auditReport: updatedAudit,
         sortedUnlockedItems: sameSort ? src.sortedUnlockedItems : null,
         sortedOrder: sameSort ? src.sortedOrder : null,
         filteredItems: canReuseFiltered ? src.filteredItems : null,
       );
+    } else if (nextSelectedVaultId == this.selectedVaultId &&
+        _derived.auditReport != null &&
+        _sameAuditInputs(
+          nextUnlockedVaults,
+          this.unlockedVaults,
+          nextSelectedVaultId,
+        )) {
+      final nextItemsList = nextSelectedVaultId != null
+          ? (nextUnlockedVaults[nextSelectedVaultId]?.data.items ??
+              const <VaultItem>[])
+          : nextUnlockedVaults.values
+              .expand((v) => v.data.items)
+              .toList(growable: false);
+      final nextById = <String, VaultItem>{
+        for (final item in nextItemsList) item.id: item,
+      };
+      final remapped =
+          PasswordAuditService.remapItems(_derived.auditReport!, nextById);
+      final reusedAudit = sameBreach
+          ? remapped
+          : PasswordAuditService.withBreachedItemIds(
+              remapped,
+              nextItemsList,
+              nextBreachCounts.keys.toSet(),
+            );
+      nextCache = _VaultSessionDerivedCache(auditReport: reusedAudit);
     } else {
       nextCache = null;
     }
@@ -1263,7 +1425,10 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
   }
 
   bool _disposed = false;
+  int _lockGeneration = 0;
+  int _clipboardCopyGeneration = 0;
 
+  DateTime get lastActivityAt => _lastActivityAt;
   VaultRepository get repository => _repo;
 
   void _triggerLockAll(String reason) {
@@ -1279,19 +1444,41 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     );
   }
 
+  Future<void> _cleanupEphemeralShareDir() async {
+    try {
+      final tmpDir = await getTemporaryDirectory();
+      final shareRoot = Directory(
+        '${tmpDir.path}${Platform.pathSeparator}vp_ephemeral_share',
+      );
+      if (await shareRoot.exists()) {
+        await shareRoot.delete(recursive: true);
+      }
+    } on Exception catch (e) {
+      AppDiagnostics.record(
+        'ui.temp_cleanup',
+        'Failed to sweep ephemeral share directory',
+        error: e,
+      );
+    }
+  }
+
   Future<void> _init() async {
     try {
+      unawaited(_cleanupEphemeralShareDir());
       PlatformBridge.setWindowsSystemLockListener(() {
+        if (_disposed) return;
         if (state.phase == VaultScreenPhase.unlocked &&
             ref.read(settingsProvider).lockOnSystemLock) {
           _triggerLockAll('system_lock');
         }
       });
       PlatformBridge.setWindowsAssistantModeListener((active) {
+        if (_disposed) return;
         state = state.copyWith(assistantMode: active);
         recordUserActivity();
       });
       PlatformBridge.setWindowsTrayLockListener(() {
+        if (_disposed) return;
         if (state.phase == VaultScreenPhase.unlocked) {
           _triggerLockAll('tray_lock');
         }
@@ -1327,6 +1514,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
           getVaultPhase: () => state.phase.name,
           onUnlockRequested: unlockFromBrowserIpc,
           onPendingPairingChanged: (pairing) {
+            if (_disposed) return;
             state = pairing == null
                 ? state.copyWith(clearPendingBrowserPairing: true)
                 : state.copyWith(pendingBrowserPairing: pairing);
@@ -1335,6 +1523,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
             }
           },
           onPairedClientsChanged: (clients) {
+            if (_disposed) return;
             state = state.copyWith(pairedBrowsers: clients);
           },
           onSaveCredentialRequested: ({
@@ -1343,6 +1532,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
             required String username,
             required String password,
           }) {
+            if (_disposed) return;
             final host = BrowserIpcServer.extractHost(url) ?? title;
             state = state.copyWith(
               pendingAutofillSave: PendingAutofillSave(
@@ -1380,6 +1570,13 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
               }),
             ),
           );
+        }).catchError((Object e) {
+          AppDiagnostics.record(
+            'ipc.init',
+            'Browser IPC server init failed; continuing without IPC',
+            error: e,
+            level: AppDiagnosticLevel.error,
+          );
         });
       }
 
@@ -1405,10 +1602,33 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
         }
       });
 
-      final nodeIdFuture = _hlcClock.ensurePersistentNodeId();
+      final nodeIdFuture = _hlcClock.ensurePersistentNodeId().catchError((Object e) {
+        AppDiagnostics.record(
+          'sync.hlc',
+          'Failed to initialize persistent HLC node ID',
+          error: e,
+        );
+        return _hlcClock.nodeId;
+      });
       final vaultsFuture = _repo.listVaults();
-      final autofillReqFuture = PlatformBridge.getPendingAutofillRequest();
-      final autofillSaveFuture = PlatformBridge.getPendingAutofillSave();
+      final autofillReqFuture =
+          PlatformBridge.getPendingAutofillRequest().catchError((Object e) {
+        AppDiagnostics.record(
+          'session.autofill',
+          'Failed to read pending autofill request',
+          error: e,
+        );
+        return null;
+      });
+      final autofillSaveFuture =
+          PlatformBridge.getPendingAutofillSave().catchError((Object e) {
+        AppDiagnostics.record(
+          'session.autofill',
+          'Failed to read pending autofill save',
+          error: e,
+        );
+        return null;
+      });
       final sortOrderFuture = () async {
         var savedSortOrder = ItemSortOrder.title;
         try {
@@ -1449,6 +1669,8 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       );
       if (_disposed) return;
       _syncWindowsIdleTimer();
+      final effectiveAutofillReq = state.pendingAutofill ?? autofillReq;
+      final effectiveAutofillSave = state.pendingAutofillSave ?? autofillSave;
       state = state.copyWith(
         vaults: vaults,
         selectedVaultId: vaults.isNotEmpty ? vaults.first.id : null,
@@ -1456,9 +1678,9 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
             ? VaultScreenPhase.onboarding
             : VaultScreenPhase.locked,
         sortOrder: savedSortOrder,
-        pendingAutofill: autofillReq,
-        pendingAutofillSave: autofillSave,
-        searchQuery: autofillReq?.webDomain ?? '',
+        pendingAutofill: effectiveAutofillReq,
+        pendingAutofillSave: effectiveAutofillSave,
+        searchQuery: effectiveAutofillReq?.webDomain ?? state.searchQuery,
         masterUnlockedVaultIdsThisAppRun: const {},
         masterUnlockedVaultIdsThisOsBoot: bootUnlockedIds,
       );
@@ -1480,39 +1702,32 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
   }
 
   void _syncWindowsIdleTimer() {
-    if (!PlatformBridge.isWindows) return;
-    final minutes = ref.read(settingsProvider).autoLockMinutes;
-    final shouldRun =
-        state.phase == VaultScreenPhase.unlocked && minutes > 0;
-    if (!shouldRun) {
-      _windowsIdleCheckTimer?.cancel();
-      _windowsIdleCheckTimer = null;
-      return;
-    }
-    if (_windowsIdleCheckTimer == null || !_windowsIdleCheckTimer!.isActive) {
-      _windowsIdleCheckTimer = Timer.periodic(
-        const Duration(seconds: 15),
-        (_) => _checkWindowsIdleLock(),
-      );
-    }
+    // Windows idle checks are driven by the smart one-shot _autoLockTimer
+    // (no periodic wakeups while hidden to tray).
+    _windowsIdleCheckTimer?.cancel();
+    _windowsIdleCheckTimer = null;
   }
 
-  void _checkWindowsIdleLock() {
-    if (state.phase != VaultScreenPhase.unlocked) {
-      _syncWindowsIdleTimer();
-      return;
-    }
+  void _onAutoLockTimerFired() {
+    if (_disposed || state.phase != VaultScreenPhase.unlocked) return;
     final minutes = ref.read(settingsProvider).autoLockMinutes;
-    if (minutes <= 0) {
-      _syncWindowsIdleTimer();
+    if (minutes <= 0) return;
+    if (PlatformBridge.isWindows) {
+      final threshold = Duration(minutes: minutes);
+      final osIdle = WindowsIdleMonitor.getSystemIdleDuration();
+      if (osIdle != null && osIdle < threshold) {
+        final remaining = threshold - osIdle;
+        final nextDelay = remaining < const Duration(seconds: 1)
+            ? const Duration(seconds: 1)
+            : remaining;
+        _autoLockTimer?.cancel();
+        _autoLockTimer = Timer(nextDelay, _onAutoLockTimerFired);
+        return;
+      }
+      _triggerLockAll('windows_idle');
       return;
     }
-    final threshold = Duration(minutes: minutes);
-    final appIdle = DateTime.now().difference(_lastActivityAt);
-    final osIdle = WindowsIdleMonitor.getSystemIdleDuration();
-    if (appIdle >= threshold && (osIdle == null || osIdle >= threshold)) {
-      _triggerLockAll('windows_idle');
-    }
+    _triggerLockAll('idle_timeout');
   }
 
   Future<void> openAssistantMode() async {
@@ -1574,12 +1789,34 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
         !_autoLockTimer!.isActive ||
         now.difference(_lastAutoLockTimerResetAt).inSeconds >= 5) {
       _autoLockTimer?.cancel();
-      _autoLockTimer = Timer(Duration(minutes: minutes), lockAll);
+      _autoLockTimer = Timer(Duration(minutes: minutes), _onAutoLockTimerFired);
       _lastAutoLockTimerResetAt = now;
     }
   }
 
+  void rescheduleAutoLockAfterResume() {
+    if (_disposed || state.phase != VaultScreenPhase.unlocked) return;
+    final minutes = ref.read(settingsProvider).autoLockMinutes;
+    if (minutes <= 0) {
+      _autoLockTimer?.cancel();
+      _autoLockTimer = null;
+      return;
+    }
+    final threshold = Duration(minutes: minutes);
+    final elapsed = DateTime.now().difference(_lastActivityAt);
+    final remaining = threshold - elapsed;
+    if (remaining <= Duration.zero) {
+      _triggerLockAll('resume_expired');
+      return;
+    }
+    _autoLockTimer?.cancel();
+    _autoLockTimer = Timer(remaining, _onAutoLockTimerFired);
+    _lastAutoLockTimerResetAt = DateTime.now();
+  }
+
   Future<void> lockAll() async {
+    unawaited(_cleanupEphemeralShareDir());
+    _lockGeneration++;
     _autoLockTimer?.cancel();
     _autoLockTimer = null;
     _lastAutoLockTimerResetAt = DateTime.fromMillisecondsSinceEpoch(0);
@@ -1638,6 +1875,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     }
 
     _repo.closeAllStores();
+    _breachCheck.clearCache();
     for (final unlocked in toZeroize) {
       VaultCrypto.zeroize(unlocked.dek);
     }
@@ -1682,11 +1920,23 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     }
   }
 
+  bool _isSessionValid(int lockGen, [String? vaultId]) =>
+      !_disposed &&
+      _lockGeneration == lockGen &&
+      state.phase == VaultScreenPhase.unlocked &&
+      (vaultId == null || state.unlockedVaults.containsKey(vaultId));
+
+  void _discardUnlockedVault(UnlockedVault unlocked) {
+    _repo.closeStore(unlocked.summary.id);
+    VaultCrypto.zeroize(unlocked.dek);
+  }
+
   Future<void> createInitialVault({
     required String name,
     required String masterPassword,
     bool enableBiometric = false,
   }) async {
+    final lockGen = _lockGeneration;
     state = state.copyWith(isBusy: true, clearError: true);
     try {
       var bioOk = enableBiometric;
@@ -1700,14 +1950,23 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
         masterPassword: masterPassword,
         enableBiometric: useImmediateLegacySave,
       );
+      if (_disposed || _lockGeneration != lockGen) {
+        _discardUnlockedVault(unlocked);
+        return;
+      }
       String? bioBindWarning;
       if (bioOk && cap != null && cap.supported) {
+        final dekCopy = Uint8List.fromList(unlocked.dek);
         try {
           final sealed = await PlatformBridge.sealDekHardware(
             vaultId: unlocked.summary.id,
-            dek: unlocked.dek,
+            dek: dekCopy,
             reason: '验证身份以绑定硬件生物识别密钥',
           );
+          if (_disposed || _lockGeneration != lockGen) {
+            _discardUnlockedVault(unlocked);
+            return;
+          }
           if (sealed != null) {
             final envelope = HardwareKeyEnvelope(
               platform: PlatformBridge.isAndroid ? 'android' : 'windows',
@@ -1738,10 +1997,16 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
             level: AppDiagnosticLevel.error,
           );
           bioBindWarning = '保险库已创建，但硬件生物识别绑定失败';
+        } finally {
+          VaultCrypto.zeroize(dekCopy);
         }
       }
       await _bootSession.markMasterPasswordUnlocked(unlocked.summary.id);
       final vaults = await _repo.listVaults();
+      if (_disposed || _lockGeneration != lockGen) {
+        _discardUnlockedVault(unlocked);
+        return;
+      }
       state = state.copyWith(
         phase: VaultScreenPhase.unlocked,
         vaults: vaults,
@@ -1761,7 +2026,9 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       await _syncAutofillCache();
       recordUserActivity();
     } catch (e) {
-      state = state.copyWith(isBusy: false, errorMessage: '创建保险库失败: $e');
+      if (!_disposed) {
+        state = state.copyWith(isBusy: false, errorMessage: '创建保险库失败: $e');
+      }
     }
   }
 
@@ -1770,6 +2037,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     required String masterPassword,
     int colorValue = 0xFF0EA5E9,
   }) async {
+    final lockGen = _lockGeneration;
     state = state.copyWith(isBusy: true, clearError: true);
     try {
       final unlocked = await _repo.createVault(
@@ -1779,9 +2047,14 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       );
       await _bootSession.markMasterPasswordUnlocked(unlocked.summary.id);
       final vaults = await _repo.listVaults();
+      if (_disposed || _lockGeneration != lockGen) {
+        _discardUnlockedVault(unlocked);
+        return null;
+      }
       final nextUnlocked = Map<String, UnlockedVault>.from(state.unlockedVaults)
         ..[unlocked.summary.id] = unlocked;
       state = state.copyWith(
+        phase: VaultScreenPhase.unlocked,
         vaults: vaults,
         unlockedVaults: nextUnlocked,
         selectedVaultId: unlocked.summary.id,
@@ -1796,6 +2069,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
         },
       );
       await _syncAutofillCache();
+      recordUserActivity();
       return null;
     } catch (e) {
       AppDiagnostics.record(
@@ -1805,7 +2079,9 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
         level: AppDiagnosticLevel.error,
       );
       final msg = '新增保险库失败: $e';
-      state = state.copyWith(isBusy: false, errorMessage: msg);
+      if (!_disposed) {
+        state = state.copyWith(isBusy: false, errorMessage: msg);
+      }
       return msg;
     }
   }
@@ -1815,10 +2091,10 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
   static bool _isAuthenticationFailure(Object? error) {
     if (error is VaultIndexCorruptedException) return false;
     if (error is! VaultDecryptionException) return false;
+    if (error.isAuthFailure) return true;
     final msg = error.message;
     return msg.contains('主密码错误') ||
         msg.contains('密码不正确') ||
-        msg.contains('数据完整性校验失败') ||
         msg.contains('PIN');
   }
 
@@ -1930,12 +2206,22 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     String password,
   ) async {
     if (state.isBusy) return false;
+    final lockGen = _lockGeneration;
     _lastUnlockError = null;
     state = state.copyWith(isBusy: true, clearError: true);
     try {
       final unlocked = await _repo.unlockWithPassword(summary, password);
+      if (_disposed || _lockGeneration != lockGen) {
+        _discardUnlockedVault(unlocked);
+        return false;
+      }
+      _seedHlcClockForVault(summary.id, unlocked.data.items);
       await _bootSession.markMasterPasswordUnlocked(summary.id);
       final vaults = await _repo.listVaults();
+      if (_disposed || _lockGeneration != lockGen) {
+        _discardUnlockedVault(unlocked);
+        return false;
+      }
       final nextUnlocked = Map<String, UnlockedVault>.from(state.unlockedVaults)
         ..[summary.id] = unlocked;
       state = state.copyWith(
@@ -1962,16 +2248,19 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       return true;
     } catch (e) {
       _lastUnlockError = e;
-      state = state.copyWith(
-        isBusy: false,
-        errorMessage: e.toString().replaceFirst('VaultDecryptionException: ', ''),
-      );
+      if (!_disposed) {
+        state = state.copyWith(
+          isBusy: false,
+          errorMessage: e.toString().replaceFirst('VaultDecryptionException: ', ''),
+        );
+      }
       return false;
     }
   }
 
   Future<bool> unlockWithPin(VaultSummary summary, String pin) async {
     if (state.isBusy) return false;
+    final lockGen = _lockGeneration;
     _lastUnlockError = null;
     final settings = ref.read(settingsProvider);
     final blockReason = state.pinBlockReason(
@@ -1987,7 +2276,16 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     state = state.copyWith(isBusy: true, clearError: true);
     try {
       final unlocked = await _repo.unlockWithPin(summary, pin);
+      if (_disposed || _lockGeneration != lockGen) {
+        _discardUnlockedVault(unlocked);
+        return false;
+      }
+      _seedHlcClockForVault(summary.id, unlocked.data.items);
       final vaults = await _repo.listVaults();
+      if (_disposed || _lockGeneration != lockGen) {
+        _discardUnlockedVault(unlocked);
+        return false;
+      }
       final nextUnlocked = Map<String, UnlockedVault>.from(state.unlockedVaults)
         ..[summary.id] = unlocked;
       state = state.copyWith(
@@ -2007,17 +2305,20 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     } catch (e) {
       _lastUnlockError = e;
       final vaults = await _repo.listVaults();
-      state = state.copyWith(
-        vaults: vaults,
-        isBusy: false,
-        errorMessage: e.toString().replaceFirst('VaultDecryptionException: ', ''),
-      );
+      if (!_disposed) {
+        state = state.copyWith(
+          vaults: vaults,
+          isBusy: false,
+          errorMessage: e.toString().replaceFirst('VaultDecryptionException: ', ''),
+        );
+      }
       return false;
     }
   }
 
   Future<bool> unlockWithBiometric(VaultSummary summary) async {
     if (state.isBusy) return false;
+    final lockGen = _lockGeneration;
     final settings = ref.read(settingsProvider);
     final blockReason = state.biometricBlockReason(
       summary,
@@ -2032,6 +2333,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     state = state.copyWith(isBusy: true, clearError: true);
     try {
       final hwEnvelope = await _repo.keyStore.readHardwareEnvelope(summary.id);
+      if (_disposed || _lockGeneration != lockGen) return false;
       UnlockedVault unlocked;
 
       if (hwEnvelope != null) {
@@ -2043,8 +2345,8 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
               stickyAuth: true,
             ),
           );
-          if (!authenticated) {
-            state = state.copyWith(isBusy: false);
+          if (_disposed || _lockGeneration != lockGen || !authenticated) {
+            if (!_disposed) state = state.copyWith(isBusy: false);
             return false;
           }
         }
@@ -2059,16 +2361,19 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
             reason: '验证生物识别以解封「${summary.name}」',
           );
         } on HardwareKeyException catch (e) {
+          if (_disposed || _lockGeneration != lockGen) return false;
           if (e.code == 'KEY_INVALIDATED' || e.code == 'KEY_MISSING') {
             await _repo.disableBiometricForSummary(summary);
             final vaults = await _repo.listVaults();
-            state = state.copyWith(
-              vaults: vaults,
-              isBusy: false,
-              errorMessage: e.code == 'KEY_INVALIDATED'
-                  ? '检测到系统生物识别信息已变更，原硬件密钥已失效，请使用主密码解锁后重新开启'
-                  : '硬件密钥凭据缺失，请使用主密码解锁后重新开启',
-            );
+            if (!_disposed) {
+              state = state.copyWith(
+                vaults: vaults,
+                isBusy: false,
+                errorMessage: e.code == 'KEY_INVALIDATED'
+                    ? '检测到系统生物识别信息已变更，原硬件密钥已失效，请使用主密码解锁后重新开启'
+                    : '硬件密钥凭据缺失，请使用主密码解锁后重新开启',
+              );
+            }
             return false;
           }
           if (e.code == 'AUTH_CANCELLED') {
@@ -2079,6 +2384,10 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
           return false;
         }
 
+        if (_disposed || _lockGeneration != lockGen) {
+          if (plainDek != null) VaultCrypto.zeroize(plainDek);
+          return false;
+        }
         if (plainDek == null) {
           state = state.copyWith(
             isBusy: false,
@@ -2096,24 +2405,29 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
             stickyAuth: true,
           ),
         );
-        if (!authenticated) {
-          state = state.copyWith(isBusy: false);
+        if (_disposed || _lockGeneration != lockGen || !authenticated) {
+          if (!_disposed) state = state.copyWith(isBusy: false);
           return false;
         }
 
         unlocked = await _repo.unlockWithBiometric(summary);
+        if (_disposed || _lockGeneration != lockGen) {
+          _discardUnlockedVault(unlocked);
+          return false;
+        }
 
         // Opportunistically upgrade Windows legacy DEK to CNG/TPM after successful unlock.
         if (PlatformBridge.isWindows) {
+          final dekCopy = Uint8List.fromList(unlocked.dek);
           try {
             final cap = await PlatformBridge.getHardwareKeyCapability();
-            if (cap.supported) {
+            if (cap.supported && !_disposed && _lockGeneration == lockGen) {
               final sealed = await PlatformBridge.sealDekHardware(
                 vaultId: summary.id,
-                dek: unlocked.dek,
+                dek: dekCopy,
                 reason: '升级硬件密钥保护',
               );
-              if (sealed != null) {
+              if (sealed != null && !_disposed && _lockGeneration == lockGen) {
                 await _repo.saveHardwareBiometricDek(
                   summary,
                   HardwareKeyEnvelope(
@@ -2137,11 +2451,22 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
               'Opportunistic Windows hardware DEK upgrade failed',
               error: e,
             );
+          } finally {
+            VaultCrypto.zeroize(dekCopy);
           }
         }
       }
 
+      if (_disposed || _lockGeneration != lockGen) {
+        _discardUnlockedVault(unlocked);
+        return false;
+      }
+      _seedHlcClockForVault(summary.id, unlocked.data.items);
       final vaults = await _repo.listVaults();
+      if (_disposed || _lockGeneration != lockGen) {
+        _discardUnlockedVault(unlocked);
+        return false;
+      }
       final nextUnlocked = Map<String, UnlockedVault>.from(state.unlockedVaults)
         ..[summary.id] = unlocked;
       state = state.copyWith(
@@ -2159,10 +2484,12 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       }
       return true;
     } catch (e) {
-      state = state.copyWith(
-        isBusy: false,
-        errorMessage: e.toString().replaceFirst('VaultDecryptionException: ', ''),
-      );
+      if (!_disposed) {
+        state = state.copyWith(
+          isBusy: false,
+          errorMessage: e.toString().replaceFirst('VaultDecryptionException: ', ''),
+        );
+      }
       return false;
     }
   }
@@ -2275,15 +2602,29 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
   }
 
   Future<void> renameVault(UnlockedVault vault, String newName) async {
-    final updated = await _repo.renameVault(vault, newName);
-    final vaults = await _repo.listVaults();
-    final nextMap = Map<String, UnlockedVault>.from(state.unlockedVaults)
-      ..[vault.summary.id] = updated;
-    state = state.copyWith(vaults: vaults, unlockedVaults: nextMap);
-    if (updated.summary.webDavEnabled) {
-      _scheduleAutoSync(updated.summary.id);
+    final lockGen = _lockGeneration;
+    final dekCopy = Uint8List.fromList(vault.dek);
+    try {
+      final updated = await _repo.renameVault(
+        vault.copyWith(dek: dekCopy),
+        newName,
+      );
+      final vaults = await _repo.listVaults();
+      if (!_isSessionValid(lockGen, vault.summary.id)) return;
+      final current = state.unlockedVaults[vault.summary.id] ?? vault;
+      final nextMap = Map<String, UnlockedVault>.from(state.unlockedVaults)
+        ..[vault.summary.id] = current.copyWith(
+          summary: updated.summary,
+          header: updated.header,
+        );
+      state = state.copyWith(vaults: vaults, unlockedVaults: nextMap);
+      if (updated.summary.webDavEnabled) {
+        _scheduleAutoSync(updated.summary.id);
+      }
+      recordUserActivity();
+    } finally {
+      VaultCrypto.zeroize(dekCopy);
     }
-    recordUserActivity();
   }
 
   Future<void> deleteVault(VaultSummary summary) async {
@@ -2294,11 +2635,11 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
 
     final nextUnlocked = Map<String, UnlockedVault>.from(state.unlockedVaults);
     final removed = nextUnlocked.remove(summary.id);
+
+    await _repo.deleteVault(summary.id);
     if (removed != null) {
       VaultCrypto.zeroize(removed.dek);
     }
-
-    await _repo.deleteVault(summary.id);
     await _bootSession.clearBootVerification(summary.id);
     final remainingVaults = await _repo.listVaults();
 
@@ -2318,6 +2659,27 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       nextPhase = VaultScreenPhase.unlocked;
     }
 
+    var hadActiveClipboardTimer = false;
+    String? copiedVal;
+    int? pendingPairingConnId;
+    if (nextPhase != VaultScreenPhase.unlocked) {
+      _lockGeneration++;
+      _autoLockTimer?.cancel();
+      _autoLockTimer = null;
+      _windowsIdleCheckTimer?.cancel();
+      _windowsIdleCheckTimer = null;
+      hadActiveClipboardTimer = _clipboardClearTimer?.isActive ?? false;
+      _clipboardClearTimer?.cancel();
+      _clipboardClearTimer = null;
+      _clipboardUiTicker?.cancel();
+      _clipboardUiTicker = null;
+      _clipboardClearAt = null;
+      _clipboardNativeClearScheduled = false;
+      copiedVal = _lastCopiedSensitiveValue;
+      _lastCopiedSensitiveValue = null;
+      pendingPairingConnId = state.pendingBrowserPairing?.connectionId;
+    }
+
     state = state.copyWith(
       phase: nextPhase,
       vaults: remainingVaults,
@@ -2325,19 +2687,44 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       selectedVaultId: nextSelectedVaultId,
       clearSelectedVaultId: nextSelectedVaultId == null,
       clearSelectedItemId: true,
+      clearFtsMatchedItemIds: nextPhase != VaultScreenPhase.unlocked,
+      clearPendingAutofillSave: nextPhase != VaultScreenPhase.unlocked,
+      clearPendingBrowserPairing: nextPhase != VaultScreenPhase.unlocked,
+      clipboardCountdown: nextPhase != VaultScreenPhase.unlocked ? 0 : null,
+      breachCountsByItemId:
+          nextPhase != VaultScreenPhase.unlocked ? const {} : null,
       masterUnlockedVaultIdsThisAppRun:
           state.masterUnlockedVaultIdsThisAppRun.difference({summary.id}),
       masterUnlockedVaultIdsThisOsBoot:
           state.masterUnlockedVaultIdsThisOsBoot.difference({summary.id}),
     );
+    if (nextPhase != VaultScreenPhase.unlocked) {
+      if (hadActiveClipboardTimer && copiedVal != null) {
+        unawaited(PlatformBridge.clearSensitiveClipboardIfMatches(copiedVal));
+      }
+      await PlatformBridge.clearPendingAutofillSave();
+      if (pendingPairingConnId != null) {
+        try {
+          await _ipcServer?.rejectPendingPairing(pendingPairingConnId);
+        } on Exception catch (e) {
+          AppDiagnostics.record(
+            'ipc.delete_vault',
+            'Failed to reject pending browser pairing during deleteVault',
+            error: e,
+          );
+        }
+      }
+    }
     await _syncAutofillCache();
-    recordUserActivity();
+    if (nextPhase == VaultScreenPhase.unlocked) {
+      recordUserActivity();
+    }
   }
 
-  Future<void> saveItem(VaultItem item) async {
+  Future<bool> saveItem(VaultItem item) async {
     final targetVaultId = item.vaultId;
     final vault = state.unlockedVaults[targetVaultId];
-    if (vault == null) return;
+    if (vault == null) return false;
 
     final now = DateTime.now().toUtc();
     final existingIdx = vault.data.items.indexWhere((i) => i.id == item.id);
@@ -2375,7 +2762,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     final nextVault = vault.copyWith(
       data: vault.data.copyWith(items: nextItems, updatedAt: now),
     );
-    await _persistUnlockedVault(nextVault, upsertItems: [updatedItem]);
+    return _persistUnlockedVault(nextVault, upsertItems: [updatedItem]);
   }
 
   Future<int> saveItemsBatch(List<VaultItem> newItems) async {
@@ -2604,12 +2991,22 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
         updatedAt: DateTime.now().toUtc(),
       ),
     );
-    await _persistUnlockedVault(nextVault, deleteItemIds: [item.id]);
-    for (final att in item.attachments) {
-      await _deleteAttachmentBestEffort(item.vaultId, att.id);
-    }
-    if (state.selectedItemId == item.id) {
-      state = state.copyWith(clearSelectedItemId: true);
+    final purgeHlc = _hlcClock.now().toString();
+    final purged = Map<String, String>.from(_repo.readPurgedItems(item.vaultId))
+      ..[item.id] = purgeHlc;
+    final saved = await _persistUnlockedVault(
+      nextVault,
+      deleteItemIds: [item.id],
+      purgedItemsToSave: purged,
+    );
+    if (saved) {
+      _repo.saveHlcLast(item.vaultId, _hlcClock.last.toString());
+      for (final att in item.attachments) {
+        await _deleteAttachmentBestEffort(item.vaultId, att.id);
+      }
+      if (state.selectedItemId == item.id) {
+        state = state.copyWith(clearSelectedItemId: true);
+      }
     }
   }
 
@@ -2620,7 +3017,11 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       final deletedIds = trashedItems.map((i) => i.id).toList();
       final kept = entry.value.data.items.where((i) => !i.isDeleted).toList();
       if (deletedIds.isNotEmpty) {
-        await _persistUnlockedVault(
+        final purged = Map<String, String>.from(_repo.readPurgedItems(entry.key));
+        for (final id in deletedIds) {
+          purged[id] = _hlcClock.now().toString();
+        }
+        final saved = await _persistUnlockedVault(
           entry.value.copyWith(
             data: entry.value.data.copyWith(
               items: kept,
@@ -2628,10 +3029,14 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
             ),
           ),
           deleteItemIds: deletedIds,
+          purgedItemsToSave: purged,
         );
-        for (final item in trashedItems) {
-          for (final att in item.attachments) {
-            await _deleteAttachmentBestEffort(item.vaultId, att.id);
+        if (saved) {
+          _repo.saveHlcLast(entry.key, _hlcClock.last.toString());
+          for (final item in trashedItems) {
+            for (final att in item.attachments) {
+              await _deleteAttachmentBestEffort(item.vaultId, att.id);
+            }
           }
         }
       }
@@ -2648,13 +3053,24 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     if (vault == null) {
       throw VaultDecryptionException('保险库已锁定，无法加密附件');
     }
-    return _repo.attachmentStore.encryptFile(
-      vaultId: vaultId,
-      itemId: itemId,
-      sourceFile: sourceFile,
-      dek: vault.dek,
-      overrideFileName: overrideFileName,
-    );
+    final lockGen = _lockGeneration;
+    final dekCopy = Uint8List.fromList(vault.dek);
+    try {
+      final att = await _repo.attachmentStore.encryptFile(
+        vaultId: vaultId,
+        itemId: itemId,
+        sourceFile: sourceFile,
+        dek: dekCopy,
+        overrideFileName: overrideFileName,
+      );
+      if (!_isSessionValid(lockGen, vaultId)) {
+        await _deleteAttachmentBestEffort(vaultId, att.id);
+        throw VaultDecryptionException('保险库已锁定，已取消保存附件');
+      }
+      return att;
+    } finally {
+      VaultCrypto.zeroize(dekCopy);
+    }
   }
 
   Future<void> deleteLocalAttachment(String vaultId, String attachmentId) async {
@@ -2670,11 +3086,26 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       itemId: item.id,
       sourceFile: sourceFile,
     );
-    final updatedItem = item.copyWith(
-      attachments: [...item.attachments, att],
-    );
-    await saveItem(updatedItem);
-    return updatedItem;
+    try {
+      final latestVault = state.unlockedVaults[item.vaultId];
+      final latestItem = latestVault?.data.items
+          .where((i) => i.id == item.id)
+          .firstOrNull;
+      if (latestVault == null || latestItem == null) {
+        throw VaultDecryptionException('保险库已锁定或条目已被删除，无法附加文件');
+      }
+      final updatedItem = latestItem.copyWith(
+        attachments: [...latestItem.attachments, att],
+      );
+      final saved = await _saveItemWithResult(updatedItem);
+      if (!saved) {
+        throw VaultDecryptionException('保险库已锁定，无法保存附件');
+      }
+      return updatedItem;
+    } catch (_) {
+      await _deleteAttachmentBestEffort(item.vaultId, att.id);
+      rethrow;
+    }
   }
 
   Future<VaultItem> removeAttachmentFromItem(
@@ -2684,9 +3115,34 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     final nextAttachments =
         item.attachments.where((a) => a.id != attachment.id).toList();
     final updatedItem = item.copyWith(attachments: nextAttachments);
-    await saveItem(updatedItem);
-    await _deleteAttachmentBestEffort(item.vaultId, attachment.id);
+    final saved = await _saveItemWithResult(updatedItem);
+    if (saved) {
+      await _deleteAttachmentBestEffort(item.vaultId, attachment.id);
+    }
     return updatedItem;
+  }
+
+  Future<bool> _saveItemWithResult(VaultItem item) async {
+    final vault = state.unlockedVaults[item.vaultId];
+    if (vault == null) return false;
+    final now = DateTime.now().toUtc();
+    final existingIdx = vault.data.items.indexWhere((i) => i.id == item.id);
+    final oldItem = existingIdx >= 0 ? vault.data.items[existingIdx] : null;
+    final updatedItem = HlcMergeEngine.stampItemChanges(
+      previous: oldItem,
+      next: item.copyWith(updatedAt: now),
+      hlc: _hlcClock.now(wallClock: now),
+    );
+    final nextItems = List<VaultItem>.from(vault.data.items);
+    if (existingIdx >= 0) {
+      nextItems[existingIdx] = updatedItem;
+    } else {
+      nextItems.insert(0, updatedItem);
+    }
+    final nextVault = vault.copyWith(
+      data: vault.data.copyWith(items: nextItems, updatedAt: now),
+    );
+    return _persistUnlockedVault(nextVault, upsertItems: [updatedItem]);
   }
 
   Future<Uint8List> readAttachmentBytes(
@@ -2697,13 +3153,18 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     if (vault == null) {
       throw VaultDecryptionException('保险库已锁定，无法读取附件');
     }
-    recordUserActivity();
-    return _repo.attachmentStore.decryptToBytes(
-      vaultId: item.vaultId,
-      itemId: item.id,
-      attachment: attachment,
-      dek: vault.dek,
-    );
+    final dekCopy = Uint8List.fromList(vault.dek);
+    try {
+      recordUserActivity();
+      return await _repo.attachmentStore.decryptToBytes(
+        vaultId: item.vaultId,
+        itemId: item.id,
+        attachment: attachment,
+        dek: dekCopy,
+      );
+    } finally {
+      VaultCrypto.zeroize(dekCopy);
+    }
   }
 
   Future<void> exportAttachmentToFile(
@@ -2715,45 +3176,61 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     if (vault == null) {
       throw VaultDecryptionException('保险库已锁定，无法导出附件');
     }
-    recordUserActivity();
-    await _repo.attachmentStore.decryptToFile(
-      vaultId: item.vaultId,
-      itemId: item.id,
-      attachment: attachment,
-      dek: vault.dek,
-      destinationFile: destinationFile,
-    );
+    final dekCopy = Uint8List.fromList(vault.dek);
+    try {
+      recordUserActivity();
+      await _repo.attachmentStore.decryptToFile(
+        vaultId: item.vaultId,
+        itemId: item.id,
+        attachment: attachment,
+        dek: dekCopy,
+        destinationFile: destinationFile,
+      );
+    } finally {
+      VaultCrypto.zeroize(dekCopy);
+    }
   }
 
-  Future<void> _persistUnlockedVault(
+  Future<bool> _persistUnlockedVault(
     UnlockedVault nextVault, {
     List<VaultItem>? upsertItems,
     List<String>? deleteItemIds,
+    Map<String, String>? purgedItemsToSave,
   }) async {
     // Pre-await lock check: avoid opening/writing SQLCipher using a DEK zeroized by auto-lock.
-    if (state.phase != VaultScreenPhase.unlocked ||
+    if (_disposed ||
+        state.phase != VaultScreenPhase.unlocked ||
         !state.unlockedVaults.containsKey(nextVault.summary.id)) {
-      return;
+      return false;
     }
+    final lockGen = _lockGeneration;
     if (upsertItems != null && upsertItems.isNotEmpty) {
       if (upsertItems.length == 1) {
         await _repo.saveItem(nextVault, upsertItems.first);
       } else {
         await _repo.saveItemsBatch(nextVault, upsertItems);
       }
+      _repo.saveHlcLast(nextVault.summary.id, _hlcClock.last.toString());
     } else if (deleteItemIds != null && deleteItemIds.isNotEmpty) {
       if (deleteItemIds.length == 1) {
-        await _repo.deleteItemPermanently(nextVault, deleteItemIds.first);
+        await _repo.deleteItemPermanently(
+          nextVault,
+          deleteItemIds.first,
+          purgedItemsToSave: purgedItemsToSave,
+        );
       } else {
-        await _repo.deleteItemsPermanently(nextVault, deleteItemIds);
+        await _repo.deleteItemsPermanently(
+          nextVault,
+          deleteItemIds,
+          purgedItemsToSave: purgedItemsToSave,
+        );
       }
     } else {
       await _repo.saveUnlockedVault(nextVault);
     }
     // Post-await lock check: auto-lock may have locked & cleared memory during the async write.
-    if (state.phase != VaultScreenPhase.unlocked ||
-        !state.unlockedVaults.containsKey(nextVault.summary.id)) {
-      return;
+    if (!_isSessionValid(lockGen, nextVault.summary.id)) {
+      return false;
     }
     final nextMap = Map<String, UnlockedVault>.from(state.unlockedVaults)
       ..[nextVault.summary.id] = nextVault;
@@ -2766,6 +3243,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     if (nextVault.summary.webDavEnabled) {
       _scheduleAutoSync(nextVault.summary.id);
     }
+    return true;
   }
 
   void _scheduleAutoSync(String vaultId) {
@@ -2863,11 +3341,21 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
   }
 
   Future<void> copySensitive(String value) async {
+    final copyGen = ++_clipboardCopyGeneration;
+    final lockGen = _lockGeneration;
     final seconds = ref.read(settingsProvider).clipboardClearSeconds;
     final nativeClearScheduled = await PlatformBridge.copySensitiveToClipboard(
       value,
       clearAfterSeconds: seconds,
     );
+    if (_disposed || copyGen != _clipboardCopyGeneration) return;
+    if (_lockGeneration != lockGen ||
+        state.phase != VaultScreenPhase.unlocked) {
+      if (seconds > 0) {
+        unawaited(PlatformBridge.clearSensitiveClipboardIfMatches(value));
+      }
+      return;
+    }
     _clipboardClearTimer?.cancel();
     _clipboardClearTimer = null;
     _clipboardUiTicker?.cancel();
@@ -2891,6 +3379,9 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       _clipboardClearAt = null;
       _clipboardNativeClearScheduled = false;
       _lastCopiedSensitiveValue = null;
+      if (state.clipboardCountdown != 0) {
+        state = state.copyWith(clipboardCountdown: 0);
+      }
     }
     recordUserActivity();
   }
@@ -2899,117 +3390,151 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       _repo.getBiometricBackingMode(vaultId);
 
   Future<String?> toggleBiometric(UnlockedVault vault, bool enabled) async {
-    if (enabled) {
-      final available = await isBiometricAvailable();
-      if (!available) {
-        return '当前设备不支持生物识别解锁';
-      }
-      final HardwareKeyCapability cap;
-      try {
-        cap = await PlatformBridge.getHardwareKeyCapability();
-      } on HardwareKeyException catch (e) {
-        return e.message;
-      }
-      if (PlatformBridge.isAndroid && cap.supported) {
+    final lockGen = _lockGeneration;
+    final dekCopy = Uint8List.fromList(vault.dek);
+    final vaultCopy = vault.copyWith(dek: dekCopy);
+    try {
+      if (enabled) {
+        final available = await isBiometricAvailable();
+        if (!available) {
+          return '当前设备不支持生物识别解锁';
+        }
+        final HardwareKeyCapability cap;
         try {
-          final sealed = await PlatformBridge.sealDekHardware(
-            vaultId: vault.summary.id,
-            dek: vault.dek,
-            reason: '验证指纹或面容以绑定硬件密钥',
-          );
-          if (sealed == null) {
-            return '硬件密钥绑定不可用';
-          }
-          await _repo.saveHardwareBiometricDek(
-            vault.summary,
-            HardwareKeyEnvelope(
-              platform: 'android',
-              backing: sealed.backing,
-              wrappedBase64: sealed.wrappedBase64,
-              ivBase64: sealed.ivBase64,
-            ),
-          );
+          cap = await PlatformBridge.getHardwareKeyCapability();
         } on HardwareKeyException catch (e) {
-          if (e.code == 'AUTH_CANCELLED') {
-            return '生物识别验证未通过';
-          }
           return e.message;
         }
-      } else {
-        try {
-          final authenticated = await _localAuth.authenticate(
-            localizedReason: '验证身份以开启快捷解锁',
-            options: AuthenticationOptions(
-              biometricOnly: PlatformBridge.isAndroid,
-              stickyAuth: true,
-            ),
-          );
-          if (!authenticated) {
-            return '生物识别验证未通过';
-          }
-        } catch (e) {
-          return '生物识别验证失败: $e';
+        if (!_isSessionValid(lockGen, vault.summary.id)) {
+          return '保险库已锁定，操作已取消';
         }
-
-        if (cap.supported) {
+        if (PlatformBridge.isAndroid && cap.supported) {
           try {
             final sealed = await PlatformBridge.sealDekHardware(
               vaultId: vault.summary.id,
-              dek: vault.dek,
-              reason: '绑定硬件密钥',
+              dek: dekCopy,
+              reason: '验证指纹或面容以绑定硬件密钥',
             );
+            if (!_isSessionValid(lockGen, vault.summary.id)) {
+              return '保险库已锁定，操作已取消';
+            }
             if (sealed == null) {
               return '硬件密钥绑定不可用';
             }
             await _repo.saveHardwareBiometricDek(
               vault.summary,
               HardwareKeyEnvelope(
-                platform: PlatformBridge.isWindows ? 'windows' : 'android',
+                platform: 'android',
                 backing: sealed.backing,
                 wrappedBase64: sealed.wrappedBase64,
                 ivBase64: sealed.ivBase64,
               ),
             );
           } on HardwareKeyException catch (e) {
+            if (e.code == 'AUTH_CANCELLED') {
+              return '生物识别验证未通过';
+            }
             return e.message;
           }
         } else {
-          await _repo.setBiometricEnabled(vault, true);
-        }
-      }
-    } else {
-      await _repo.setBiometricEnabled(vault, false);
-    }
+          try {
+            final authenticated = await _localAuth.authenticate(
+              localizedReason: '验证身份以开启快捷解锁',
+              options: AuthenticationOptions(
+                biometricOnly: PlatformBridge.isAndroid,
+                stickyAuth: true,
+              ),
+            );
+            if (!authenticated) {
+              return '生物识别验证未通过';
+            }
+          } catch (e) {
+            return '生物识别验证失败: $e';
+          }
+          if (!_isSessionValid(lockGen, vault.summary.id)) {
+            return '保险库已锁定，操作已取消';
+          }
 
-    final vaults = await _repo.listVaults();
-    final updatedSummary = vault.summary.copyWith(biometricEnabled: enabled);
-    final nextMap = Map<String, UnlockedVault>.from(state.unlockedVaults)
-      ..[vault.summary.id] = vault.copyWith(summary: updatedSummary);
-    state = state.copyWith(vaults: vaults, unlockedVaults: nextMap);
-    return null;
+          if (cap.supported) {
+            try {
+              final sealed = await PlatformBridge.sealDekHardware(
+                vaultId: vault.summary.id,
+                dek: dekCopy,
+                reason: '绑定硬件密钥',
+              );
+              if (!_isSessionValid(lockGen, vault.summary.id)) {
+                return '保险库已锁定，操作已取消';
+              }
+              if (sealed == null) {
+                return '硬件密钥绑定不可用';
+              }
+              await _repo.saveHardwareBiometricDek(
+                vault.summary,
+                HardwareKeyEnvelope(
+                  platform: PlatformBridge.isWindows ? 'windows' : 'android',
+                  backing: sealed.backing,
+                  wrappedBase64: sealed.wrappedBase64,
+                  ivBase64: sealed.ivBase64,
+                ),
+              );
+            } on HardwareKeyException catch (e) {
+              return e.message;
+            }
+          } else {
+            await _repo.setBiometricEnabled(vaultCopy, true);
+          }
+        }
+      } else {
+        await _repo.setBiometricEnabled(vaultCopy, false);
+      }
+
+      final vaults = await _repo.listVaults();
+      if (!_isSessionValid(lockGen, vault.summary.id)) return null;
+      final current = state.unlockedVaults[vault.summary.id] ?? vault;
+      final updatedSummary = current.summary.copyWith(biometricEnabled: enabled);
+      final nextMap = Map<String, UnlockedVault>.from(state.unlockedVaults)
+        ..[vault.summary.id] = current.copyWith(summary: updatedSummary);
+      state = state.copyWith(vaults: vaults, unlockedVaults: nextMap);
+      return null;
+    } finally {
+      VaultCrypto.zeroize(dekCopy);
+    }
   }
 
   Future<String?> enableQuickPin(UnlockedVault vault, String pin) async {
+    final lockGen = _lockGeneration;
+    final dekCopy = Uint8List.fromList(vault.dek);
+    final vaultCopy = vault.copyWith(dek: dekCopy);
     try {
-      await _repo.setQuickPin(vault, pin);
+      await _repo.setQuickPin(vaultCopy, pin);
+      if (!_isSessionValid(lockGen, vault.summary.id)) {
+        return '保险库已锁定，操作已取消';
+      }
       final vaults = await _repo.listVaults();
-      final updatedSummary = vault.summary.copyWith(pinEnabled: true);
+      if (!_isSessionValid(lockGen, vault.summary.id)) return null;
+      final current = state.unlockedVaults[vault.summary.id] ?? vault;
+      final updatedSummary = current.summary.copyWith(pinEnabled: true);
       final nextMap = Map<String, UnlockedVault>.from(state.unlockedVaults)
-        ..[vault.summary.id] = vault.copyWith(summary: updatedSummary);
+        ..[vault.summary.id] = current.copyWith(summary: updatedSummary);
       state = state.copyWith(vaults: vaults, unlockedVaults: nextMap);
       recordUserActivity();
       return null;
     } catch (e) {
       return e.toString().replaceFirst('VaultDecryptionException: ', '');
+    } finally {
+      VaultCrypto.zeroize(dekCopy);
     }
   }
 
   Future<void> disableQuickPin(UnlockedVault vault) async {
+    final lockGen = _lockGeneration;
     await _repo.disableQuickPin(vault.summary);
     final vaults = await _repo.listVaults();
-    final updatedSummary = vault.summary.copyWith(pinEnabled: false);
+    if (!_isSessionValid(lockGen, vault.summary.id)) return;
+    final current = state.unlockedVaults[vault.summary.id] ?? vault;
+    final updatedSummary = current.summary.copyWith(pinEnabled: false);
     final nextMap = Map<String, UnlockedVault>.from(state.unlockedVaults)
-      ..[vault.summary.id] = vault.copyWith(summary: updatedSummary);
+      ..[vault.summary.id] = current.copyWith(summary: updatedSummary);
     state = state.copyWith(vaults: vaults, unlockedVaults: nextMap);
     recordUserActivity();
   }
@@ -3028,18 +3553,32 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     required String currentPassword,
     required String newPassword,
   }) async {
+    final lockGen = _lockGeneration;
+    final dekCopy = Uint8List.fromList(vault.dek);
+    final vaultCopy = vault.copyWith(dek: dekCopy);
     try {
       final updated = await _repo.changeMasterPassword(
-        vault: vault,
+        vault: vaultCopy,
         currentPassword: currentPassword,
         newPassword: newPassword,
       );
+      final vaults = await _repo.listVaults();
+      if (!_isSessionValid(lockGen, vault.summary.id)) return null;
+      final current = state.unlockedVaults[vault.summary.id] ?? vault;
       final nextMap = Map<String, UnlockedVault>.from(state.unlockedVaults)
-        ..[vault.summary.id] = updated;
-      state = state.copyWith(unlockedVaults: nextMap);
+        ..[vault.summary.id] = current.copyWith(
+          summary: updated.summary,
+          header: updated.header,
+        );
+      state = state.copyWith(vaults: vaults, unlockedVaults: nextMap);
+      if (updated.summary.webDavEnabled) {
+        _scheduleAutoSync(updated.summary.id);
+      }
       return null;
     } catch (e) {
       return e.toString().replaceFirst('VaultDecryptionException: ', '');
+    } finally {
+      VaultCrypto.zeroize(dekCopy);
     }
   }
 
@@ -3072,6 +3611,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     required String masterPassword,
     String? overrideName,
   }) async {
+    final lockGen = _lockGeneration;
     final restored = await _webDav.downloadRemoteVaultBundle(
       config: config,
       vaultId: vaultId,
@@ -3084,7 +3624,16 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       overrideName: overrideName,
       preserveVaultId: true,
     );
-    _advanceHlcClockFromItems(imported.data.items);
+    if (_disposed || _lockGeneration != lockGen) {
+      _discardUnlockedVault(imported);
+      throw WebDavSyncException('恢复期间保险库已锁定，已取消打开');
+    }
+    _seedHlcClockForVault(imported.summary.id, imported.data.items);
+    _repo.saveHlcLast(imported.summary.id, _hlcClock.last.toString());
+    _repo.saveLastSyncedItemIds(
+      imported.summary.id,
+      imported.data.items.map((i) => i.id),
+    );
     final cleanTargetId = vaultId
         .trim()
         .replaceFirst(_vpxExtRegex, '')
@@ -3101,6 +3650,10 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       lastSyncedAt: DateTime.now().toUtc(),
     );
     final vaults = await _repo.updateSummary(updatedSummary);
+    if (_disposed || _lockGeneration != lockGen) {
+      _discardUnlockedVault(imported);
+      throw WebDavSyncException('恢复期间保险库已锁定，已取消打开');
+    }
     final finalVault = imported.copyWith(summary: updatedSummary);
     final nextMap = Map<String, UnlockedVault>.from(state.unlockedVaults)
       ..[finalVault.summary.id] = finalVault;
@@ -3170,6 +3723,59 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     unawaited(future);
   }
 
+  VaultData _reconcileItems(
+    VaultData baseAtStart,
+    VaultData latestInMemory,
+    Iterable<VaultItem> incomingItems, {
+    DateTime? incomingUpdatedAt,
+  }) {
+    final latestById = {for (final it in latestInMemory.items) it.id: it};
+    final deletedDuringOpIds = {
+      for (final it in baseAtStart.items)
+        if (!latestById.containsKey(it.id)) it.id,
+    };
+    final mergedMap = Map<String, VaultItem>.from(latestById);
+    for (final incomingItem in incomingItems) {
+      if (deletedDuringOpIds.contains(incomingItem.id)) continue;
+      final localItem = mergedMap[incomingItem.id];
+      if (localItem == null) {
+        mergedMap[incomingItem.id] = incomingItem;
+      } else {
+        mergedMap[incomingItem.id] =
+            HlcMergeEngine.mergeItem(localItem, incomingItem).merged;
+      }
+    }
+    final mergedItems = mergedMap.values.toList()
+      ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    final latestUpdate = (incomingUpdatedAt != null &&
+            incomingUpdatedAt.isAfter(latestInMemory.updatedAt))
+        ? incomingUpdatedAt
+        : latestInMemory.updatedAt;
+    return latestInMemory.copyWith(
+      items: mergedItems,
+      updatedAt: latestUpdate,
+    );
+  }
+
+  Future<void> _cleanupOrphanedLocalAttachments(
+    String vaultId,
+    Iterable<VaultItem> prevItems,
+    Iterable<VaultItem> nextItems,
+  ) async {
+    final prevAttIds = <String>{
+      for (final it in prevItems)
+        for (final att in it.attachments) att.id,
+    };
+    if (prevAttIds.isEmpty) return;
+    final nextAttIds = <String>{
+      for (final it in nextItems)
+        for (final att in it.attachments) att.id,
+    };
+    for (final orphanId in prevAttIds.difference(nextAttIds)) {
+      await _deleteAttachmentBestEffort(vaultId, orphanId);
+    }
+  }
+
   Future<void> _runStartupPull(String vaultId) async {
     if (_disposed || state.phase != VaultScreenPhase.unlocked) {
       _startupPulledVaultIds.remove(vaultId);
@@ -3179,21 +3785,25 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     if (vault == null || !vault.summary.webDavEnabled) {
       return;
     }
+    final lockGen = _lockGeneration;
     final dekCopy = Uint8List.fromList(vault.dek);
     try {
       final config = await _repo.keyStore.readWebDavConfig(vaultId);
       if (config == null) return;
       final cachedValidator = _repo.readWebDavSyncValidator(vaultId);
+      final localPurged = _repo.readPurgedItems(vaultId);
+      final lastSyncedIds = _repo.readLastSyncedItemIds(vaultId);
       final result = await _webDav.pullVaultIncremental(
         localData: vault.data,
+        localHeader: vault.header,
         dek: dekCopy,
         config: config,
         attachmentStore: _repo.attachmentStore,
         cachedValidator: cachedValidator,
+        localPurgedItems: localPurged,
+        lastSyncedItemIds: lastSyncedIds,
       );
-      if (_disposed ||
-          state.phase != VaultScreenPhase.unlocked ||
-          !state.unlockedVaults.containsKey(vaultId)) {
+      if (!_isSessionValid(lockGen, vaultId)) {
         if (!_disposed) {
           _startupPulledVaultIds.remove(vaultId);
         }
@@ -3202,45 +3812,47 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       if (result.remoteValidator != null) {
         _repo.saveWebDavSyncValidator(vaultId, result.remoteValidator);
       }
+      if (result.mergedPurgedItems.isNotEmpty) {
+        _repo.savePurgedItems(vaultId, result.mergedPurgedItems);
+      }
+      var effectiveHeader = vault.header;
+      if (result.updatedHeader != null &&
+          _headersDiffer(vault.header, result.updatedHeader!)) {
+        await _repo.updateHeaderFromSync(
+          vault.copyWith(dek: dekCopy),
+          result.updatedHeader!,
+        );
+        if (!_isSessionValid(lockGen, vaultId)) {
+          if (!_disposed) {
+            _startupPulledVaultIds.remove(vaultId);
+          }
+          return;
+        }
+        effectiveHeader = result.updatedHeader!;
+        final cur = state.unlockedVaults[vaultId];
+        if (cur != null) {
+          state = state.copyWith(
+            unlockedVaults: Map<String, UnlockedVault>.from(state.unlockedVaults)
+              ..[vaultId] = cur.copyWith(header: effectiveHeader),
+          );
+        }
+      }
       if (result.notModified ||
           (result.downloadedItems == 0 && result.downloadedAttachments == 0)) {
         return;
       }
       _advanceHlcClockFromItems(result.mergedData.items);
+      _repo.saveHlcLast(vaultId, _hlcClock.last.toString());
       final latestVault = state.unlockedVaults[vaultId] ?? vault;
-      final VaultData finalData;
-      if (!identical(latestVault.data.items, vault.data.items)) {
-        final latestById = {
-          for (final it in latestVault.data.items) it.id: it,
-        };
-        final deletedDuringPullIds = {
-          for (final it in vault.data.items)
-            if (!latestById.containsKey(it.id)) it.id,
-        };
-        final mergedMap = Map<String, VaultItem>.from(latestById);
-        for (final remoteItem in result.downloadedRemoteItems) {
-          if (deletedDuringPullIds.contains(remoteItem.id)) continue;
-          final localItem = mergedMap[remoteItem.id];
-          if (localItem == null) {
-            mergedMap[remoteItem.id] = remoteItem;
-          } else {
-            mergedMap[remoteItem.id] =
-                HlcMergeEngine.mergeItem(localItem, remoteItem).merged;
-          }
-        }
-        final mergedItems = mergedMap.values.toList()
-          ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-        final latestUpdate =
-            latestVault.data.updatedAt.isAfter(result.mergedData.updatedAt)
-                ? latestVault.data.updatedAt
-                : result.mergedData.updatedAt;
-        finalData = latestVault.data.copyWith(
-          items: mergedItems,
-          updatedAt: latestUpdate,
-        );
-      } else {
-        finalData = result.mergedData;
-      }
+      final VaultData finalData =
+          !identical(latestVault.data.items, vault.data.items)
+              ? _reconcileItems(
+                  vault.data,
+                  latestVault.data,
+                  result.downloadedRemoteItems,
+                  incomingUpdatedAt: result.mergedData.updatedAt,
+                )
+              : result.mergedData;
       final updatedSummary =
           latestVault.summary.copyWith(lastSyncedAt: result.syncedAt);
       final vaults = await _repo.updateSummary(updatedSummary);
@@ -3254,6 +3866,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       }
       final updatedVault = latestVault.copyWith(
         summary: updatedSummary,
+        header: effectiveHeader,
         data: finalData,
         dek: dekCopy,
       );
@@ -3270,18 +3883,40 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       if (changedItems.isNotEmpty) {
         await _repo.saveItemsBatch(updatedVault, changedItems);
       }
-      if (removedIds.isNotEmpty) {
-        await _repo.deleteItemsPermanently(updatedVault, removedIds);
-      }
-      if (_disposed ||
-          state.phase != VaultScreenPhase.unlocked ||
-          !state.unlockedVaults.containsKey(vaultId)) {
+      if (!_isSessionValid(lockGen, vaultId)) {
         if (!_disposed) {
           _startupPulledVaultIds.remove(vaultId);
         }
         return;
       }
+      if (removedIds.isNotEmpty) {
+        await _repo.deleteItemsPermanently(updatedVault, removedIds);
+      }
+      if (!_isSessionValid(lockGen, vaultId)) {
+        if (!_disposed) {
+          _startupPulledVaultIds.remove(vaultId);
+        }
+        return;
+      }
+      _repo.saveLastSyncedItemIds(
+        vaultId,
+        finalData.items.map((i) => i.id),
+      );
+      await _cleanupOrphanedLocalAttachments(
+        vaultId,
+        latestVault.data.items,
+        finalData.items,
+      );
       final currentVault = state.unlockedVaults[vaultId] ?? latestVault;
+      final reconciledFinalData =
+          !identical(currentVault.data.items, latestVault.data.items)
+              ? _reconcileItems(
+                  latestVault.data,
+                  currentVault.data,
+                  finalData.items,
+                  incomingUpdatedAt: finalData.updatedAt,
+                )
+              : finalData;
       final mergedSummary =
           currentVault.summary.copyWith(lastSyncedAt: result.syncedAt);
       final nextVaults = vaults
@@ -3290,7 +3925,8 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       final nextMap = Map<String, UnlockedVault>.from(state.unlockedVaults)
         ..[vaultId] = currentVault.copyWith(
           summary: mergedSummary,
-          data: finalData,
+          header: effectiveHeader,
+          data: reconciledFinalData,
         );
       final syncMsg = result.downloadedItems > 0
           ? '启动同步：已从云端拉取 ${result.downloadedItems} 项更新${result.downloadedAttachments > 0 ? '，附件 ↓${result.downloadedAttachments}' : ''}'
@@ -3326,30 +3962,41 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     if (config == null) {
       throw WebDavSyncException('尚未配置 WebDAV 服务器');
     }
+    final lockGen = _lockGeneration;
     final dekCopy = Uint8List.fromList(vault.dek);
     try {
+      final localPurged = _repo.readPurgedItems(vaultId);
+      final lastSyncedIds = _repo.readLastSyncedItemIds(vaultId);
       final result = await _webDav.syncVaultIncremental(
         localData: vault.data,
         header: vault.header,
         dek: dekCopy,
         config: config,
         attachmentStore: _repo.attachmentStore,
+        localPurgedItems: localPurged,
+        lastSyncedItemIds: lastSyncedIds,
       );
-      if (state.phase != VaultScreenPhase.unlocked ||
-          !state.unlockedVaults.containsKey(vaultId)) {
+      if (!_isSessionValid(lockGen, vaultId)) {
         throw WebDavSyncException('同步期间保险库已锁定，已取消写入本地');
       }
       _advanceHlcClockFromItems(result.mergedData.items);
+      _repo.saveHlcLast(vaultId, _hlcClock.last.toString());
       final latestVault = state.unlockedVaults[vaultId] ?? vault;
-      final finalData = latestVault.data.updatedAt != vault.data.updatedAt
-          ? WebDavSyncService.mergeVaultData(
-              localData: latestVault.data,
-              remoteData: result.mergedData,
-            ).merged
-          : result.mergedData;
+      final VaultData finalData =
+          !identical(latestVault.data.items, vault.data.items)
+              ? _reconcileItems(
+                  vault.data,
+                  latestVault.data,
+                  result.mergedData.items,
+                  incomingUpdatedAt: result.mergedData.updatedAt,
+                )
+              : result.mergedData;
       final updatedSummary =
           latestVault.summary.copyWith(lastSyncedAt: result.syncedAt);
       final vaults = await _repo.updateSummary(updatedSummary);
+      if (!_isSessionValid(lockGen, vaultId)) {
+        throw WebDavSyncException('同步期间保险库已锁定');
+      }
 
       final updatedVault = latestVault.copyWith(
         summary: updatedSummary,
@@ -3369,11 +4016,34 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       if (changedItems.isNotEmpty) {
         await _repo.saveItemsBatch(updatedVault, changedItems);
       }
+      if (!_isSessionValid(lockGen, vaultId)) {
+        throw WebDavSyncException('同步期间保险库已锁定');
+      }
       if (removedIds.isNotEmpty) {
         await _repo.deleteItemsPermanently(updatedVault, removedIds);
       }
-      if (state.phase != VaultScreenPhase.unlocked ||
-          !state.unlockedVaults.containsKey(vaultId)) {
+      if (!_isSessionValid(lockGen, vaultId)) {
+        throw WebDavSyncException('同步期间保险库已锁定');
+      }
+      if (result.mergedPurgedItems.isNotEmpty) {
+        _repo.savePurgedItems(vaultId, result.mergedPurgedItems);
+      }
+      _repo.saveLastSyncedItemIds(
+        vaultId,
+        finalData.items.map((i) => i.id),
+      );
+      await _cleanupOrphanedLocalAttachments(
+        vaultId,
+        latestVault.data.items,
+        finalData.items,
+      );
+      var effectiveHeader = latestVault.header;
+      if (result.updatedHeader != null &&
+          _headersDiffer(latestVault.header, result.updatedHeader!)) {
+        await _repo.updateHeaderFromSync(updatedVault, result.updatedHeader!);
+        effectiveHeader = result.updatedHeader!;
+      }
+      if (!_isSessionValid(lockGen, vaultId)) {
         throw WebDavSyncException('同步期间保险库已锁定');
       }
       _startupPulledVaultIds.add(vaultId);
@@ -3384,10 +4054,21 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
           !result.incrementalUsed) {
         _repo.saveWebDavSyncValidator(vaultId, null);
       }
+      final currentAfterWrite = state.unlockedVaults[vaultId] ?? latestVault;
+      final reconciledFinalData =
+          !identical(currentAfterWrite.data.items, latestVault.data.items)
+              ? _reconcileItems(
+                  latestVault.data,
+                  currentAfterWrite.data,
+                  finalData.items,
+                  incomingUpdatedAt: finalData.updatedAt,
+                )
+              : finalData;
       final nextMap = Map<String, UnlockedVault>.from(state.unlockedVaults)
-        ..[vaultId] = latestVault.copyWith(
+        ..[vaultId] = currentAfterWrite.copyWith(
           summary: updatedSummary,
-          data: finalData,
+          header: effectiveHeader,
+          data: reconciledFinalData,
         );
       final attSuffix =
           (result.downloadedAttachments > 0 || result.uploadedAttachments > 0)
@@ -3403,6 +4084,28 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       return result;
     } finally {
       VaultCrypto.zeroize(dekCopy);
+    }
+  }
+
+  static bool _headersDiffer(VaultHeader a, VaultHeader b) =>
+      a.wrappedDek.ciphertextBase64 != b.wrappedDek.ciphertextBase64 ||
+      a.vaultName != b.vaultName ||
+      a.updatedAt != b.updatedAt ||
+      a.kdfParams.saltBase64 != b.kdfParams.saltBase64 ||
+      a.kdfParams.iterations != b.kdfParams.iterations ||
+      a.kdfParams.memoryKiB != b.kdfParams.memoryKiB ||
+      a.kdfParams.parallelism != b.kdfParams.parallelism;
+
+  void _seedHlcClockForVault(String vaultId, List<VaultItem> items) {
+    _hlcClock.seedFromRaw(_repo.readHlcLast(vaultId));
+    for (final raw in _repo.readPurgedItems(vaultId).values) {
+      _hlcClock.seedFromRaw(raw);
+    }
+    for (final item in items) {
+      _hlcClock.seedFromRaw(item.itemHlc);
+      for (final raw in item.fieldHlcs.values) {
+        _hlcClock.seedFromRaw(raw);
+      }
     }
   }
 
@@ -3437,6 +4140,27 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     }
   }
 
+  Future<Map<String, File>> collectEncryptedAttachmentFilesForBackup(
+    UnlockedVault vault,
+  ) async {
+    final result = <String, File>{};
+    for (final item in vault.data.items) {
+      for (final att in item.attachments) {
+        if (result.containsKey(att.id)) continue;
+        final file = await _repo.attachmentStore.attachmentFile(
+          vault.summary.id,
+          att.id,
+        );
+        if (await file.exists()) {
+          result[att.id] = file;
+        } else if (!item.isDeleted) {
+          throw VaultDecryptionException('附件文件缺失，无法完整备份: ${att.fileName}');
+        }
+      }
+    }
+    return result;
+  }
+
   Future<Map<String, Uint8List>> collectEncryptedAttachmentsForBackup(
     UnlockedVault vault,
   ) async {
@@ -3450,6 +4174,8 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
         );
         if (await file.exists()) {
           result[att.id] = await file.readAsBytes();
+        } else if (!item.isDeleted) {
+          throw VaultDecryptionException('附件文件缺失，无法完整备份: ${att.fileName}');
         }
       }
     }
@@ -3460,13 +4186,23 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     String filePath,
     String password,
   ) async {
-    final content = await File(filePath).readAsString();
-    final imported = await _repo.importEncryptedBackup(
-      envelopeJson: content,
+    final lockGen = _lockGeneration;
+    final imported = await _repo.importEncryptedBackupFromFile(
+      backupFile: File(filePath),
       masterPassword: password,
     );
+    if (_disposed || _lockGeneration != lockGen) {
+      _discardUnlockedVault(imported);
+      return;
+    }
+    _seedHlcClockForVault(imported.summary.id, imported.data.items);
+    _repo.saveHlcLast(imported.summary.id, _hlcClock.last.toString());
     await _bootSession.markMasterPasswordUnlocked(imported.summary.id);
     final vaults = await _repo.listVaults();
+    if (_disposed || _lockGeneration != lockGen) {
+      _discardUnlockedVault(imported);
+      return;
+    }
     final nextMap = Map<String, UnlockedVault>.from(state.unlockedVaults)
       ..[imported.summary.id] = imported;
     state = state.copyWith(
@@ -3497,6 +4233,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
         detectedFormat: '未解锁',
       );
     }
+    final lockGen = _lockGeneration;
     final vaultId = vault.summary.id;
     final result = await Isolate.run(
       () => VaultImportExportService.importAuto(
@@ -3506,6 +4243,13 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       ),
     );
     if (result.items.isEmpty) return result;
+    if (!_isSessionValid(lockGen, vaultId)) {
+      return const VaultImportResult(
+        items: [],
+        detectedFormat: '已锁定',
+      );
+    }
+    final currentVault = state.unlockedVaults[vaultId] ?? vault;
 
     final now = DateTime.now().toUtc();
     final stampedItems = result.items
@@ -3517,9 +4261,9 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
         )
         .toList();
 
-    final nextVault = vault.copyWith(
-      data: vault.data.copyWith(
-        items: [...stampedItems, ...vault.data.items],
+    final nextVault = currentVault.copyWith(
+      data: currentVault.data.copyWith(
+        items: [...stampedItems, ...currentVault.data.items],
         updatedAt: now,
       ),
     );
@@ -3551,11 +4295,22 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
         rawTotp.trim().isNotEmpty) {
       final cfg = TotpConfig.parse(rawTotp);
       if (cfg != null) {
+        final clearSec = ref.read(settingsProvider).clipboardClearSeconds;
+        final effectiveSec = clearSec > 0 ? clearSec : 30;
         final code = await TotpService.generateCode(cfg);
-        await PlatformBridge.copySensitiveToClipboard(
+        final nativeScheduled = await PlatformBridge.copySensitiveToClipboard(
           code,
-          clearAfterSeconds: 30,
+          clearAfterSeconds: effectiveSec,
         );
+        if (!nativeScheduled) {
+          _lastCopiedSensitiveValue = code;
+          _clipboardNativeClearScheduled = false;
+          _clipboardClearTimer?.cancel();
+          _clipboardClearTimer = Timer(
+            Duration(seconds: effectiveSec),
+            _handleClipboardExpired,
+          );
+        }
       }
     }
     await PlatformBridge.completeAutofillSelection(

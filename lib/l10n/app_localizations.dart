@@ -1068,6 +1068,36 @@ abstract class AppLocalizations {
   /// **'深色'**
   String get settingsThemeDark;
 
+  /// No description provided for @settingsAccentTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'主题强调色'**
+  String get settingsAccentTitle;
+
+  /// No description provided for @settingsAccentBlue.
+  ///
+  /// In zh, this message translates to:
+  /// **'深海蓝'**
+  String get settingsAccentBlue;
+
+  /// No description provided for @settingsAccentIndigo.
+  ///
+  /// In zh, this message translates to:
+  /// **'极光靛'**
+  String get settingsAccentIndigo;
+
+  /// No description provided for @settingsAccentEmerald.
+  ///
+  /// In zh, this message translates to:
+  /// **'翡翠绿'**
+  String get settingsAccentEmerald;
+
+  /// No description provided for @settingsAccentTeal.
+  ///
+  /// In zh, this message translates to:
+  /// **'曜石青'**
+  String get settingsAccentTeal;
+
   /// No description provided for @settingsLanguage.
   ///
   /// In zh, this message translates to:
@@ -4503,6 +4533,228 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'无法打开浏览器，完整反馈内容已复制到剪贴板，请手动访问 GitHub Issues 粘贴提交'**
   String get feedbackLaunchFailedToast;
+
+  /// No description provided for @editorVaultLockedError.
+  ///
+  /// In zh, this message translates to:
+  /// **'保险库已锁定'**
+  String get editorVaultLockedError;
+
+  /// No description provided for @editorDiscardTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'放弃未保存的更改？'**
+  String get editorDiscardTitle;
+
+  /// No description provided for @editorDiscardMessage.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前有未保存的更改，离开后将丢失这些修改。'**
+  String get editorDiscardMessage;
+
+  /// No description provided for @editorDiscardBtn.
+  ///
+  /// In zh, this message translates to:
+  /// **'放弃更改'**
+  String get editorDiscardBtn;
+
+  /// No description provided for @settingsAutofillOpenFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'无法打开系统自动填充设置，请在系统设置中手动启用 VaultPass'**
+  String get settingsAutofillOpenFailed;
+
+  /// No description provided for @importSkippedSuffix.
+  ///
+  /// In zh, this message translates to:
+  /// **'（已跳过 {count} 条无效或已删除记录）'**
+  String importSkippedSuffix(Object count);
+
+  /// No description provided for @feedbackLogTooLarge.
+  ///
+  /// In zh, this message translates to:
+  /// **'文件超出 5 MB 大小限制'**
+  String get feedbackLogTooLarge;
+
+  /// No description provided for @exportFormatVpxLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'加密备份 (.vpx)'**
+  String get exportFormatVpxLabel;
+
+  /// No description provided for @exportFormatVpxDesc.
+  ///
+  /// In zh, this message translates to:
+  /// **'Argon2id + AES-256-GCM 端到端加密，完整保留全部数据，推荐用于备份与跨设备迁移'**
+  String get exportFormatVpxDesc;
+
+  /// No description provided for @exportFormatJsonLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'JSON 文件 (.json)'**
+  String get exportFormatJsonLabel;
+
+  /// No description provided for @exportFormatJsonDesc.
+  ///
+  /// In zh, this message translates to:
+  /// **'结构化明文，完整保留类别、自定义字段、标签与收藏状态'**
+  String get exportFormatJsonDesc;
+
+  /// No description provided for @exportFormatCsvLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'CSV 表格 (.csv)'**
+  String get exportFormatCsvLabel;
+
+  /// No description provided for @exportFormatCsvDesc.
+  ///
+  /// In zh, this message translates to:
+  /// **'通用明文表格（UTF-8 含 BOM，Excel 可直接打开无乱码），兼容主流密码管理器'**
+  String get exportFormatCsvDesc;
+
+  /// No description provided for @exportFormatTxtLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'纯文本 (.txt)'**
+  String get exportFormatTxtLabel;
+
+  /// No description provided for @exportFormatTxtDesc.
+  ///
+  /// In zh, this message translates to:
+  /// **'按条目分块排版，便于人工查阅、打印归档或重新导入 VaultPass'**
+  String get exportFormatTxtDesc;
+
+  /// No description provided for @templateGroupTechAndCloud.
+  ///
+  /// In zh, this message translates to:
+  /// **'科技与云盘'**
+  String get templateGroupTechAndCloud;
+
+  /// No description provided for @templateGroupSocial.
+  ///
+  /// In zh, this message translates to:
+  /// **'社交与社区'**
+  String get templateGroupSocial;
+
+  /// No description provided for @templateGroupShoppingAndPay.
+  ///
+  /// In zh, this message translates to:
+  /// **'购物与支付'**
+  String get templateGroupShoppingAndPay;
+
+  /// No description provided for @templateGroupGaming.
+  ///
+  /// In zh, this message translates to:
+  /// **'游戏平台'**
+  String get templateGroupGaming;
+
+  /// No description provided for @templateGroupMedia.
+  ///
+  /// In zh, this message translates to:
+  /// **'影音娱乐'**
+  String get templateGroupMedia;
+
+  /// No description provided for @templateGroupDevAndWork.
+  ///
+  /// In zh, this message translates to:
+  /// **'开发与办公'**
+  String get templateGroupDevAndWork;
+
+  /// No description provided for @pwdWarn1.
+  ///
+  /// In zh, this message translates to:
+  /// **'连续键盘按键路径极易被猜测'**
+  String get pwdWarn1;
+
+  /// No description provided for @pwdWarn2.
+  ///
+  /// In zh, this message translates to:
+  /// **'短键盘规律组合容易被猜测'**
+  String get pwdWarn2;
+
+  /// No description provided for @pwdWarn3.
+  ///
+  /// In zh, this message translates to:
+  /// **'单字符重复（如 aaa）极易被破解'**
+  String get pwdWarn3;
+
+  /// No description provided for @pwdWarn4.
+  ///
+  /// In zh, this message translates to:
+  /// **'重复片段组合仅略强于简单重复'**
+  String get pwdWarn4;
+
+  /// No description provided for @pwdWarn5.
+  ///
+  /// In zh, this message translates to:
+  /// **'属于全球 Top-10 高危常见密码'**
+  String get pwdWarn5;
+
+  /// No description provided for @pwdWarn6.
+  ///
+  /// In zh, this message translates to:
+  /// **'属于全球 Top-100 常见弱密码'**
+  String get pwdWarn6;
+
+  /// No description provided for @pwdWarn7.
+  ///
+  /// In zh, this message translates to:
+  /// **'属于非常常见的弱密码'**
+  String get pwdWarn7;
+
+  /// No description provided for @pwdWarn8.
+  ///
+  /// In zh, this message translates to:
+  /// **'与常见弱密码高度相似'**
+  String get pwdWarn8;
+
+  /// No description provided for @pwdWarn9.
+  ///
+  /// In zh, this message translates to:
+  /// **'连续字母或数字序列（如 abc / 1234）易被猜测'**
+  String get pwdWarn9;
+
+  /// No description provided for @pwdWarn10.
+  ///
+  /// In zh, this message translates to:
+  /// **'包含近期年份容易被猜中'**
+  String get pwdWarn10;
+
+  /// No description provided for @pwdWarn11.
+  ///
+  /// In zh, this message translates to:
+  /// **'单个常见英文单词易被字典攻击'**
+  String get pwdWarn11;
+
+  /// No description provided for @pwdWarn12.
+  ///
+  /// In zh, this message translates to:
+  /// **'包含常见日期模式容易被猜中'**
+  String get pwdWarn12;
+
+  /// No description provided for @pwdWarn13.
+  ///
+  /// In zh, this message translates to:
+  /// **'纯姓名或常见姓氏组合易被猜中'**
+  String get pwdWarn13;
+
+  /// No description provided for @pwdWarn14.
+  ///
+  /// In zh, this message translates to:
+  /// **'包含常见人名或姓氏'**
+  String get pwdWarn14;
+
+  /// No description provided for @pwdWarn15.
+  ///
+  /// In zh, this message translates to:
+  /// **'属于常见弱密码，极易被字典攻击破解'**
+  String get pwdWarn15;
+
+  /// No description provided for @pwdWarn16.
+  ///
+  /// In zh, this message translates to:
+  /// **'包含常见弱密码词根、键盘路径或年份组合，容易被猜解'**
+  String get pwdWarn16;
 }
 
 class _AppLocalizationsDelegate

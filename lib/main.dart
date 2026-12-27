@@ -57,6 +57,7 @@ class _VaultPassAppState extends ConsumerState<VaultPassApp>
   DateTime _lastKeyboardPing = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _lastPointerSignalPing = DateTime.fromMillisecondsSinceEpoch(0);
   bool _pairingDialogOpen = false;
+  DialogRoute<void>? _pairingDialogRoute;
   Locale? _lastSyncedTrayLocale;
 
   @override
@@ -97,9 +98,11 @@ class _VaultPassAppState extends ConsumerState<VaultPassApp>
     ref.read(appWindowVisibleProvider.notifier).setVisible(visible);
 
     final autoLockMin = ref.read(settingsProvider).autoLockMinutes;
+    final session = ref.read(vaultSessionProvider);
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
-      if (!_pausedStopwatch.isRunning) {
+      if (session.phase == VaultScreenPhase.unlocked &&
+          !_pausedStopwatch.isRunning) {
         _pausedStopwatch
           ..reset()
           ..start();
@@ -116,8 +119,14 @@ class _VaultPassAppState extends ConsumerState<VaultPassApp>
           ..reset();
         _pausedAtWall = null;
         final threshold = Duration(minutes: autoLockMin);
-        if (autoLockMin > 0 &&
-            (monoElapsed >= threshold || wallElapsed >= threshold)) {
+        final lastActivity =
+            ref.read(vaultSessionProvider.notifier).lastActivityAt;
+        final activityElapsed = DateTime.now().difference(lastActivity);
+        if (session.phase == VaultScreenPhase.unlocked &&
+            autoLockMin > 0 &&
+            (activityElapsed >= threshold ||
+                monoElapsed >= threshold ||
+                wallElapsed >= threshold)) {
           unawaited(
             ref.read(vaultSessionProvider.notifier).lockAll().catchError((Object e) {
               AppDiagnostics.record(
@@ -128,6 +137,10 @@ class _VaultPassAppState extends ConsumerState<VaultPassApp>
               );
             }),
           );
+        } else if (session.phase == VaultScreenPhase.unlocked) {
+          ref
+              .read(vaultSessionProvider.notifier)
+              .rescheduleAutoLockAfterResume();
         }
       }
     }
@@ -138,6 +151,14 @@ class _VaultPassAppState extends ConsumerState<VaultPassApp>
     ref.listen<VaultScreenPhase>(
       vaultSessionProvider.select((s) => s.phase),
       (prev, next) {
+        if (next == VaultScreenPhase.locked ||
+            next == VaultScreenPhase.onboarding ||
+            next == VaultScreenPhase.unlocked) {
+          _pausedStopwatch
+            ..stop()
+            ..reset();
+          _pausedAtWall = null;
+        }
         if (next == VaultScreenPhase.locked ||
             next == VaultScreenPhase.onboarding) {
           _navigatorKey.currentState?.popUntil((route) => route.isFirst);
@@ -154,15 +175,19 @@ class _VaultPassAppState extends ConsumerState<VaultPassApp>
           });
         } else if (next == null && _pairingDialogOpen) {
           _pairingDialogOpen = false;
+          final route = _pairingDialogRoute;
+          _pairingDialogRoute = null;
           final nav = _navigatorKey.currentState;
-          if (nav != null && nav.canPop()) {
-            nav.pop();
+          if (route != null && route.isActive && nav != null) {
+            nav.removeRoute(route);
           }
         }
       },
     );
 
     final themeMode = ref.watch(settingsProvider.select((s) => s.themeMode));
+    final accentPreset =
+        ref.watch(settingsProvider.select((s) => s.accentPreset));
     final appLanguage = ref.watch(settingsProvider.select((s) => s.language));
     final phase = ref.watch(vaultSessionProvider.select((s) => s.phase));
     final assistantMode =
@@ -183,8 +208,8 @@ class _VaultPassAppState extends ConsumerState<VaultPassApp>
         navigatorKey: _navigatorKey,
         title: 'VaultPass',
         debugShowCheckedModeBanner: false,
-        theme: AppTheme.light(),
-        darkTheme: AppTheme.dark(),
+        theme: AppTheme.light(accent: accentPreset),
+        darkTheme: AppTheme.dark(accent: accentPreset),
         themeMode: themeMode,
         locale: appLanguage.locale,
         localizationsDelegates: const [
@@ -229,14 +254,19 @@ class _VaultPassAppState extends ConsumerState<VaultPassApp>
   }
 
   Future<void> _showBrowserPairingDialog() async {
+    if (!mounted ||
+        _pairingDialogOpen ||
+        ref.read(vaultSessionProvider).pendingBrowserPairing == null) {
+      return;
+    }
+    final nav = _navigatorKey.currentState;
     final ctx = _navigatorKey.currentContext;
-    if (ctx == null || _pairingDialogOpen) return;
+    if (nav == null || ctx == null) return;
     _pairingDialogOpen = true;
-    try {
-      await showDialog<void>(
-        context: ctx,
-        barrierDismissible: false,
-        builder: (dialogCtx) => Consumer(
+    final route = DialogRoute<void>(
+      context: ctx,
+      barrierDismissible: false,
+      builder: (dialogCtx) => Consumer(
           builder: (dialogCtx, widgetRef, _) {
             final pairing = widgetRef.watch(
               vaultSessionProvider.select((s) => s.pendingBrowserPairing),
@@ -301,7 +331,11 @@ class _VaultPassAppState extends ConsumerState<VaultPassApp>
                     widgetRef
                         .read(vaultSessionProvider.notifier)
                         .rejectPendingBrowserPairing(pairing.connectionId);
-                    Navigator.of(dialogCtx).pop();
+                    final activeRoute = _pairingDialogRoute;
+                    _pairingDialogRoute = null;
+                    if (activeRoute != null && activeRoute.isActive) {
+                      Navigator.of(dialogCtx).removeRoute(activeRoute);
+                    }
                   },
                   child: Text(l10n.browserPairingReject),
                 ),
@@ -309,8 +343,14 @@ class _VaultPassAppState extends ConsumerState<VaultPassApp>
             );
           },
         ),
-      );
+    );
+    _pairingDialogRoute = route;
+    try {
+      await nav.push<void>(route);
     } finally {
+      if (identical(_pairingDialogRoute, route)) {
+        _pairingDialogRoute = null;
+      }
       _pairingDialogOpen = false;
     }
   }

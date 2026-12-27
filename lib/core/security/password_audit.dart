@@ -15,7 +15,8 @@ class PasswordAuditReport {
     required this.oldItems,
     required this.missing2faItems,
     required this.expiringCards,
-  });
+    List<VaultItem>? strongCandidates,
+  }) : strongCandidates = strongCandidates ?? strongItems;
 
   final int totalChecked;
   final int healthScore;
@@ -26,6 +27,10 @@ class PasswordAuditReport {
   final List<VaultItem> oldItems;
   final List<VaultItem> missing2faItems;
   final List<VaultItem> expiringCards;
+
+  /// Pre-breach strong item candidates so breach-only updates avoid re-running
+  /// password strength checks and Levenshtein similarity comparisons.
+  final List<VaultItem> strongCandidates;
 
   int get reusedCount => reusedGroups.values.fold<int>(
         0,
@@ -219,17 +224,20 @@ class PasswordAuditService {
         .map((e) => e.item)
         .toList();
 
-    final strongItems = passwordEntries
+    final strongCandidates = passwordEntries
         .where(
           (e) =>
               e.score >= 3 &&
               e.pwd.length >= 10 &&
               !weakIds.contains(e.item.id) &&
               !similarIds.contains(e.item.id) &&
-              !oldIds.contains(e.item.id) &&
-              !breachedItemIds.contains(e.item.id),
+              !oldIds.contains(e.item.id),
         )
         .map((e) => e.item)
+        .toList();
+
+    final strongItems = strongCandidates
+        .where((item) => !breachedItemIds.contains(item.id))
         .toList();
 
     final breachedCount = active
@@ -257,7 +265,113 @@ class PasswordAuditService {
       oldItems: oldItems,
       missing2faItems: missing2faItems,
       expiringCards: expiringCards,
+      strongCandidates: strongCandidates,
     );
+  }
+
+  /// Recomputes [strongItems] and [healthScore] for updated [breachedItemIds]
+  /// in O(n) without re-running zxcvbn or Levenshtein similarity checks.
+  static PasswordAuditReport withBreachedItemIds(
+    PasswordAuditReport base,
+    List<VaultItem> items,
+    Set<String> breachedItemIds,
+  ) {
+    final candidates = base.strongCandidates;
+    final strongItems = candidates
+        .where((item) => !breachedItemIds.contains(item.id))
+        .toList();
+    final reusedIds =
+        base.reusedGroups.values.expand((l) => l).map((e) => e.id).toSet();
+    final breachedCount = items
+        .where(
+          (i) =>
+              !i.isDeleted &&
+              !i.isArchived &&
+              breachedItemIds.contains(i.id) &&
+              (i.primaryPassword?.isNotEmpty ?? false),
+        )
+        .length;
+    final score = _calculateScore(
+      totalChecked: base.totalChecked,
+      weakCount: base.weakItems.length,
+      reusedCount: reusedIds.length,
+      oldCount: base.oldItems.length,
+      missing2faCount: base.missing2faItems.length,
+      breachedCount: breachedCount,
+    );
+    return PasswordAuditReport(
+      totalChecked: base.totalChecked,
+      healthScore: score,
+      strongItems: strongItems,
+      weakItems: base.weakItems,
+      reusedGroups: base.reusedGroups,
+      similarItems: base.similarItems,
+      oldItems: base.oldItems,
+      missing2faItems: base.missing2faItems,
+      expiringCards: base.expiringCards,
+      strongCandidates: candidates,
+    );
+  }
+
+  /// Rebinds cached audit report item references to fresh [VaultItem] instances
+  /// after non-audit metadata edits (title, favorite, tags, etc.).
+  static PasswordAuditReport remapItems(
+    PasswordAuditReport base,
+    Map<String, VaultItem> itemsById,
+  ) {
+    VaultItem resolve(VaultItem old) => itemsById[old.id] ?? old;
+    List<VaultItem> remapList(List<VaultItem> src) =>
+        src.map(resolve).toList(growable: false);
+    final remappedReused = <String, List<VaultItem>>{
+      for (final entry in base.reusedGroups.entries)
+        entry.key: remapList(entry.value),
+    };
+    return PasswordAuditReport(
+      totalChecked: base.totalChecked,
+      healthScore: base.healthScore,
+      strongItems: remapList(base.strongItems),
+      weakItems: remapList(base.weakItems),
+      reusedGroups: remappedReused,
+      similarItems: remapList(base.similarItems),
+      oldItems: remapList(base.oldItems),
+      missing2faItems: remapList(base.missing2faItems),
+      expiringCards: remapList(base.expiringCards),
+      strongCandidates: remapList(base.strongCandidates),
+    );
+  }
+
+  /// Returns true when two items produce identical audit classification inputs
+  /// (ignoring display-only metadata like title, favorite, tags, notes, etc.).
+  static bool itemAuditInputsEqual(VaultItem a, VaultItem b) {
+    if (identical(a, b)) return true;
+    if (a.id != b.id ||
+        a.category != b.category ||
+        a.isDeleted != b.isDeleted ||
+        a.isArchived != b.isArchived ||
+        a.createdAt != b.createdAt ||
+        a.primaryPassword != b.primaryPassword ||
+        a.primaryTotp != b.primaryTotp ||
+        a.passwordHistory.length != b.passwordHistory.length) {
+      return false;
+    }
+    if (a.passwordHistory.isNotEmpty &&
+        a.passwordHistory.last.changedAt != b.passwordHistory.last.changedAt) {
+      return false;
+    }
+    if (a.category == ItemCategory.creditCard ||
+        a.category == ItemCategory.passport) {
+      final expA = a.fields.where(_isExpiryField).toList(growable: false);
+      final expB = b.fields.where(_isExpiryField).toList(growable: false);
+      if (expA.length != expB.length) return false;
+      for (var i = 0; i < expA.length; i++) {
+        if (expA[i].id != expB[i].id ||
+            expA[i].label != expB[i].label ||
+            expA[i].value != expB[i].value) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 
   static String _normalizeBase(String input) {
@@ -344,10 +458,21 @@ class PasswordAuditService {
     return raw.round().clamp(0, 100);
   }
 
+  static bool _isExpiryField(ItemField f) {
+    final idLower = f.id.toLowerCase();
+    final labelLower = f.label.toLowerCase();
+    return idLower.contains('expir') ||
+        idLower.contains('due') ||
+        labelLower.contains('expir') ||
+        f.label.contains('有效') ||
+        f.label.contains('到期');
+  }
+
   static bool _isExpiringSoon(VaultItem item, DateTime now) {
     final threshold = now.add(const Duration(days: 60));
     for (final f in item.fields) {
       if (f.type != FieldType.date || f.value.trim().isEmpty) continue;
+      if (!_isExpiryField(f)) continue;
       final parsed = _tryParseExpiry(f.value.trim());
       if (parsed != null && !parsed.isAfter(threshold)) {
         return true;
@@ -356,8 +481,12 @@ class PasswordAuditService {
     return false;
   }
 
+  static final RegExp _yyyyMmRe = RegExp(r'^(\d{4})[-/](\d{1,2})$');
+  static final RegExp _yyyyMmDdSlashRe =
+      RegExp(r'^(\d{4})/(\d{1,2})/(\d{1,2})$');
+
   static DateTime? _tryParseExpiry(String raw) {
-    // Support MM/YY, MM/YYYY, YYYY-MM-DD
+    // Support MM/YY, MM/YYYY, YYYY-MM, YYYY/MM, YYYY/MM/DD, YYYY-MM-DD
     final mmYy = _mmYyRe.firstMatch(raw);
     if (mmYy != null) {
       final month = int.tryParse(mmYy.group(1)!);
@@ -366,8 +495,32 @@ class PasswordAuditService {
         return null;
       }
       if (year < 100) year += 2000;
-      // End of expiry month
       return DateTime.utc(year, month + 1, 0, 23, 59, 59);
+    }
+    final yyyyMm = _yyyyMmRe.firstMatch(raw);
+    if (yyyyMm != null) {
+      final year = int.tryParse(yyyyMm.group(1)!);
+      final month = int.tryParse(yyyyMm.group(2)!);
+      if (year == null || month == null || month < 1 || month > 12) {
+        return null;
+      }
+      return DateTime.utc(year, month + 1, 0, 23, 59, 59);
+    }
+    final slashDate = _yyyyMmDdSlashRe.firstMatch(raw);
+    if (slashDate != null) {
+      final year = int.tryParse(slashDate.group(1)!);
+      final month = int.tryParse(slashDate.group(2)!);
+      final day = int.tryParse(slashDate.group(3)!);
+      if (year == null ||
+          month == null ||
+          day == null ||
+          month < 1 ||
+          month > 12 ||
+          day < 1 ||
+          day > 31) {
+        return null;
+      }
+      return DateTime.utc(year, month, day, 23, 59, 59);
     }
     return DateTime.tryParse(raw)?.toUtc();
   }

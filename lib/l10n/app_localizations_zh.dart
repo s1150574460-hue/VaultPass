@@ -547,6 +547,21 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsThemeDark => '深色';
 
   @override
+  String get settingsAccentTitle => '主题强调色';
+
+  @override
+  String get settingsAccentBlue => '深海蓝';
+
+  @override
+  String get settingsAccentIndigo => '极光靛';
+
+  @override
+  String get settingsAccentEmerald => '翡翠绿';
+
+  @override
+  String get settingsAccentTeal => '曜石青';
+
+  @override
   String get settingsLanguage => '界面语言';
 
   @override
@@ -2444,6 +2459,121 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get feedbackLaunchFailedToast =>
       '无法打开浏览器，完整反馈内容已复制到剪贴板，请手动访问 GitHub Issues 粘贴提交';
+
+  @override
+  String get editorVaultLockedError => '保险库已锁定';
+
+  @override
+  String get editorDiscardTitle => '放弃未保存的更改？';
+
+  @override
+  String get editorDiscardMessage => '当前有未保存的更改，离开后将丢失这些修改。';
+
+  @override
+  String get editorDiscardBtn => '放弃更改';
+
+  @override
+  String get settingsAutofillOpenFailed => '无法打开系统自动填充设置，请在系统设置中手动启用 VaultPass';
+
+  @override
+  String importSkippedSuffix(Object count) {
+    return '（已跳过 $count 条无效或已删除记录）';
+  }
+
+  @override
+  String get feedbackLogTooLarge => '文件超出 5 MB 大小限制';
+
+  @override
+  String get exportFormatVpxLabel => '加密备份 (.vpx)';
+
+  @override
+  String get exportFormatVpxDesc =>
+      'Argon2id + AES-256-GCM 端到端加密，完整保留全部数据，推荐用于备份与跨设备迁移';
+
+  @override
+  String get exportFormatJsonLabel => 'JSON 文件 (.json)';
+
+  @override
+  String get exportFormatJsonDesc => '结构化明文，完整保留类别、自定义字段、标签与收藏状态';
+
+  @override
+  String get exportFormatCsvLabel => 'CSV 表格 (.csv)';
+
+  @override
+  String get exportFormatCsvDesc =>
+      '通用明文表格（UTF-8 含 BOM，Excel 可直接打开无乱码），兼容主流密码管理器';
+
+  @override
+  String get exportFormatTxtLabel => '纯文本 (.txt)';
+
+  @override
+  String get exportFormatTxtDesc => '按条目分块排版，便于人工查阅、打印归档或重新导入 VaultPass';
+
+  @override
+  String get templateGroupTechAndCloud => '科技与云盘';
+
+  @override
+  String get templateGroupSocial => '社交与社区';
+
+  @override
+  String get templateGroupShoppingAndPay => '购物与支付';
+
+  @override
+  String get templateGroupGaming => '游戏平台';
+
+  @override
+  String get templateGroupMedia => '影音娱乐';
+
+  @override
+  String get templateGroupDevAndWork => '开发与办公';
+
+  @override
+  String get pwdWarn1 => '连续键盘按键路径极易被猜测';
+
+  @override
+  String get pwdWarn2 => '短键盘规律组合容易被猜测';
+
+  @override
+  String get pwdWarn3 => '单字符重复（如 aaa）极易被破解';
+
+  @override
+  String get pwdWarn4 => '重复片段组合仅略强于简单重复';
+
+  @override
+  String get pwdWarn5 => '属于全球 Top-10 高危常见密码';
+
+  @override
+  String get pwdWarn6 => '属于全球 Top-100 常见弱密码';
+
+  @override
+  String get pwdWarn7 => '属于非常常见的弱密码';
+
+  @override
+  String get pwdWarn8 => '与常见弱密码高度相似';
+
+  @override
+  String get pwdWarn9 => '连续字母或数字序列（如 abc / 1234）易被猜测';
+
+  @override
+  String get pwdWarn10 => '包含近期年份容易被猜中';
+
+  @override
+  String get pwdWarn11 => '单个常见英文单词易被字典攻击';
+
+  @override
+  String get pwdWarn12 => '包含常见日期模式容易被猜中';
+
+  @override
+  String get pwdWarn13 => '纯姓名或常见姓氏组合易被猜中';
+
+  @override
+  String get pwdWarn14 => '包含常见人名或姓氏';
+
+  @override
+  String get pwdWarn15 => '属于常见弱密码，极易被字典攻击破解';
+
+  @override
+  String get pwdWarn16 => '包含常见弱密码词根、键盘路径或年份组合，容易被猜解';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -2987,6 +3117,21 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get settingsThemeDark => '深色';
+
+  @override
+  String get settingsAccentTitle => '主題強調色';
+
+  @override
+  String get settingsAccentBlue => '深海藍';
+
+  @override
+  String get settingsAccentIndigo => '極光靛';
+
+  @override
+  String get settingsAccentEmerald => '翡翠綠';
+
+  @override
+  String get settingsAccentTeal => '曜石青';
 
   @override
   String get settingsLanguage => '介面語言';
@@ -4890,4 +5035,119 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   @override
   String get feedbackLaunchFailedToast =>
       '無法開啟瀏覽器，完整回饋內容已複製到剪貼簿，請手動前往 GitHub Issues 貼上提交';
+
+  @override
+  String get editorVaultLockedError => '保險庫已鎖定';
+
+  @override
+  String get editorDiscardTitle => '放棄未儲存的變更？';
+
+  @override
+  String get editorDiscardMessage => '目前有未儲存的變更，離開後將遺失這些修改。';
+
+  @override
+  String get editorDiscardBtn => '放棄變更';
+
+  @override
+  String get settingsAutofillOpenFailed => '無法開啟系統自動填寫設定，請在系統設定中手動啟用 VaultPass';
+
+  @override
+  String importSkippedSuffix(Object count) {
+    return '（已略過 $count 筆無效或已刪除紀錄）';
+  }
+
+  @override
+  String get feedbackLogTooLarge => '檔案超過 5 MB 大小限制';
+
+  @override
+  String get exportFormatVpxLabel => '加密備份 (.vpx)';
+
+  @override
+  String get exportFormatVpxDesc =>
+      'Argon2id + AES-256-GCM 端對端加密，完整保留全部資料，建議用於備份與跨裝置遷移';
+
+  @override
+  String get exportFormatJsonLabel => 'JSON 檔案 (.json)';
+
+  @override
+  String get exportFormatJsonDesc => '結構化明文，完整保留類別、自訂欄位、標籤與收藏狀態';
+
+  @override
+  String get exportFormatCsvLabel => 'CSV 表格 (.csv)';
+
+  @override
+  String get exportFormatCsvDesc =>
+      '通用明文表格（UTF-8 含 BOM，Excel 可直接開啟無亂碼），相容主流密碼管理器';
+
+  @override
+  String get exportFormatTxtLabel => '純文字 (.txt)';
+
+  @override
+  String get exportFormatTxtDesc => '依項目分塊排版，便於人工查閱、列印封存或重新匯入 VaultPass';
+
+  @override
+  String get templateGroupTechAndCloud => '科技與雲端';
+
+  @override
+  String get templateGroupSocial => '社交與社群';
+
+  @override
+  String get templateGroupShoppingAndPay => '購物與支付';
+
+  @override
+  String get templateGroupGaming => '遊戲平台';
+
+  @override
+  String get templateGroupMedia => '影音娛樂';
+
+  @override
+  String get templateGroupDevAndWork => '開發與辦公';
+
+  @override
+  String get pwdWarn1 => '連續鍵盤按鍵路徑極易被猜測';
+
+  @override
+  String get pwdWarn2 => '短鍵盤規律組合容易被猜測';
+
+  @override
+  String get pwdWarn3 => '單字元重複（如 aaa）極易被破解';
+
+  @override
+  String get pwdWarn4 => '重複片段組合僅略強於簡單重複';
+
+  @override
+  String get pwdWarn5 => '屬於全球 Top-10 高危常見密碼';
+
+  @override
+  String get pwdWarn6 => '屬於全球 Top-100 常見弱密碼';
+
+  @override
+  String get pwdWarn7 => '屬於非常常見的弱密碼';
+
+  @override
+  String get pwdWarn8 => '與常見弱密碼高度相似';
+
+  @override
+  String get pwdWarn9 => '連續字母或數字序列（如 abc / 1234）易被猜測';
+
+  @override
+  String get pwdWarn10 => '包含近期年份容易被猜中';
+
+  @override
+  String get pwdWarn11 => '單個常見英文單字易被字典攻擊';
+
+  @override
+  String get pwdWarn12 => '包含常見日期模式容易被猜中';
+
+  @override
+  String get pwdWarn13 => '純姓名或常見姓氏組合易被猜中';
+
+  @override
+  String get pwdWarn14 => '包含常見人名或姓氏';
+
+  @override
+  String get pwdWarn15 => '屬於常見弱密碼，極易被字典攻擊破解';
+
+  @override
+  String get pwdWarn16 => '包含常見弱密碼詞根、鍵盤路徑或年份組合，容易被猜解';
 }

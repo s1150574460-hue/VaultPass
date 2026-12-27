@@ -53,9 +53,9 @@ class _FakeHomeSessionNotifier extends VaultSessionNotifier {
   }
 
   @override
-  Future<void> saveItem(VaultItem item) async {
+  Future<bool> saveItem(VaultItem item) async {
     final vault = state.unlockedVaults[item.vaultId];
-    if (vault == null) return;
+    if (vault == null) return false;
     final items = List<VaultItem>.from(vault.data.items);
     final idx = items.indexWhere((i) => i.id == item.id);
     if (idx >= 0) {
@@ -69,6 +69,7 @@ class _FakeHomeSessionNotifier extends VaultSessionNotifier {
     final nextMap = Map<String, UnlockedVault>.from(state.unlockedVaults)
       ..[item.vaultId] = nextVault;
     state = state.copyWith(unlockedVaults: nextMap);
+    return true;
   }
 
   @override

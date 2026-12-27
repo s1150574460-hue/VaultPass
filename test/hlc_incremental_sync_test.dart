@@ -489,10 +489,19 @@ void main() {
             .where((e) => e.$1 == 'PUT')
             .map((e) => e.$2)
             .toList();
-        expect(putPaths, [
-          '/dav/VaultPass/${vaultId}_v2/items/item-5.vpi',
+        expect(putPaths.length, 2);
+        expect(
+          putPaths.first,
+          matches(
+            RegExp(
+              '^/dav/VaultPass/${RegExp.escape(vaultId)}_v2/items/item-5_[0-9a-f]{16}\\.vpi\$',
+            ),
+          ),
+        );
+        expect(
+          putPaths.last,
           '/dav/VaultPass/${vaultId}_v2/manifest.json',
-        ]);
+        );
 
         // 3. Simulate HTTP 412 race on manifest.json during concurrent remote edit -> auto-retry + delta merge!
         final t2 = t1.add(const Duration(minutes: 1));
@@ -1248,10 +1257,19 @@ void main() {
             .where((e) => e.$1 == 'GET')
             .map((e) => e.$2)
             .toList();
-        expect(getPaths, [
+        expect(getPaths.length, 2);
+        expect(
+          getPaths.first,
           '/dav/VaultPass/${vault.summary.id}_v2/manifest.json',
-          '/dav/VaultPass/${vault.summary.id}_v2/items/item-3.vpi',
-        ]);
+        );
+        expect(
+          getPaths.last,
+          matches(
+            RegExp(
+              '^/dav/VaultPass/${RegExp.escape(vault.summary.id)}_v2/items/item-3_[0-9a-f]{16}\\.vpi\$',
+            ),
+          ),
+        );
 
         VaultCrypto.zeroize(vault.dek);
       } finally {

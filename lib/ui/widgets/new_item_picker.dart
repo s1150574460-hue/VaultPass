@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../core/models/item_preset_templates.dart';
 import '../../core/models/login_templates.dart';
@@ -11,6 +12,7 @@ import '../screens/item_editor_screen.dart';
 import '../screens/login_template_picker_screen.dart';
 import '../theme/app_theme.dart';
 import 'category_icon.dart';
+import 'vp_components.dart';
 
 class NewItemSelection {
   const NewItemSelection({
@@ -443,11 +445,11 @@ class _AddItemDialogState extends State<_AddItemDialog> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final isDark = AppTheme.isDark(context);
+    final tokens = context.vpTokens;
     final colorScheme = Theme.of(context).colorScheme;
-    final borderColor = AppTheme.borderColor(context);
-    final sidebarBg = AppTheme.sidebarBg(context);
-    final panelBg = isDark ? colorScheme.surface : Colors.white;
+    final borderColor = tokens.borderSubtle;
+    final sidebarBg = tokens.sidebarBg;
+    final panelBg = tokens.elevatedBg;
     final trimmedQuery = _query.trim();
     final isSearching = trimmedQuery.isNotEmpty;
     final entries = _buildEntries(l10n, trimmedQuery);
@@ -460,8 +462,10 @@ class _AddItemDialogState extends State<_AddItemDialog> {
         constraints: const BoxConstraints(maxWidth: 680, maxHeight: 510),
         child: Material(
           color: panelBg,
-          elevation: 12,
-          shadowColor: Colors.black38,
+          elevation: 14,
+          shadowColor:
+              Colors.black.withValues(alpha: tokens.isDark ? 0.55 : 0.24),
+          surfaceTintColor: Colors.transparent,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
             side: BorderSide(color: borderColor),
@@ -470,260 +474,191 @@ class _AddItemDialogState extends State<_AddItemDialog> {
           child: Row(
             children: [
               // Left Category Sidebar
-              Container(
-                width: 196,
-                color: sidebarBg,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 16, 12, 10),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              l10n.addItemTitle,
-                              style: const TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                          Icon(
-                            Icons.more_horiz_rounded,
-                            size: 18,
-                            color: colorScheme.onSurfaceVariant,
-                          ),
-                        ],
-                      ),
-                    ),
-                    Expanded(
-                      child: ListView.builder(
-                        padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
-                        itemCount: ItemCategory.values.length,
-                        itemExtent: 39.0,
-                        itemBuilder: (ctx, idx) {
-                          final cat = ItemCategory.values[idx];
-                          final selected =
-                              !isSearching && cat == _selectedCategory;
-                          return Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 1.5),
-                            child: Material(
-                              color: selected
-                                  ? AppTheme.selectedTileBg(context)
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(8),
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(8),
-                                onTap: () {
-                                  setState(() {
-                                    _selectedCategory = cat;
-                                    if (_query.isNotEmpty) {
-                                      _searchCtrl.clear();
-                                      _query = '';
-                                    }
-                                  });
-                                },
-                                child: SizedBox(
-                                  height: 36,
-                                  child: Row(
-                                    children: [
-                                      AnimatedContainer(
-                                        duration:
-                                            const Duration(milliseconds: 140),
-                                        width: 3,
-                                        height: selected ? 18 : 0,
-                                        margin: const EdgeInsets.only(right: 9),
-                                        decoration: BoxDecoration(
-                                          color: selected
-                                              ? AppTheme.brandBlue
-                                              : Colors.transparent,
-                                          borderRadius:
-                                              BorderRadius.circular(2),
-                                        ),
-                                      ),
-                                      Icon(
-                                        iconForCategory(cat),
-                                        size: 17,
-                                        color: colorForCategory(cat),
-                                      ),
-                                      const SizedBox(width: 10),
-                                      Expanded(
-                                        child: Text(
-                                          cat.localizedLabel(l10n),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 13.5,
-                                            fontWeight: selected
-                                                ? FontWeight.w600
-                                                : FontWeight.w400,
-                                            color: selected
-                                                ? colorScheme.onSurface
-                                                : colorScheme.onSurfaceVariant,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
+              RepaintBoundary(
+                child: Container(
+                  width: 196,
+                  color: sidebarBg,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 16, 12, 10),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                l10n.addItemTitle,
+                                style: const TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
                             ),
-                          );
-                        },
+                            Icon(
+                              LucideIcons.ellipsis,
+                              size: 16,
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+                      Expanded(
+                        child: ListView.builder(
+                          padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
+                          itemCount: ItemCategory.values.length,
+                          itemExtent: 39.0,
+                          itemBuilder: (ctx, idx) {
+                            final cat = ItemCategory.values[idx];
+                            final selected =
+                                !isSearching && cat == _selectedCategory;
+                            return Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(vertical: 1.5),
+                              child: Material(
+                                color: selected
+                                    ? tokens.selectedBg
+                                    : Colors.transparent,
+                                borderRadius: BorderRadius.circular(8),
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(8),
+                                  hoverColor: tokens.hoverBg,
+                                  onTap: () {
+                                    setState(() {
+                                      _selectedCategory = cat;
+                                      if (_query.isNotEmpty) {
+                                        _searchCtrl.clear();
+                                        _query = '';
+                                      }
+                                    });
+                                  },
+                                  child: SizedBox(
+                                    height: 36,
+                                    child: Row(
+                                      children: [
+                                        AnimatedContainer(
+                                          duration:
+                                              const Duration(milliseconds: 140),
+                                          width: 3,
+                                          height: selected ? 18 : 0,
+                                          margin:
+                                              const EdgeInsets.only(right: 9),
+                                          decoration: BoxDecoration(
+                                            color: selected
+                                                ? colorScheme.primary
+                                                : Colors.transparent,
+                                            borderRadius:
+                                                BorderRadius.circular(2),
+                                          ),
+                                        ),
+                                        Icon(
+                                          iconForCategory(cat),
+                                          size: 15.5,
+                                          color: colorForCategory(cat),
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Text(
+                                            cat.localizedLabel(l10n),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 13.5,
+                                              fontWeight: selected
+                                                  ? FontWeight.w600
+                                                  : FontWeight.w400,
+                                              color: selected
+                                                  ? colorScheme.onSurface
+                                                  : colorScheme
+                                                      .onSurfaceVariant,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
               VerticalDivider(width: 1, thickness: 1, color: borderColor),
               // Right Search + Grid + Footer
               Expanded(
-                child: Column(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
-                      child: SizedBox(
-                        height: 38,
-                        child: TextField(
+                child: RepaintBoundary(
+                  child: Column(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+                        child: VpSearchField(
                           controller: _searchCtrl,
+                          height: 38,
+                          hintText: l10n.addItemSearchHint,
                           onChanged: (v) => setState(() => _query = v),
-                          style: const TextStyle(fontSize: 13.5),
-                          decoration: InputDecoration(
-                            hintText: l10n.addItemSearchHint,
-                            hintStyle: TextStyle(
-                              fontSize: 13,
-                              color: colorScheme.onSurfaceVariant
-                                  .withValues(alpha: 0.7),
-                            ),
-                            isDense: true,
-                            contentPadding:
-                                const EdgeInsets.symmetric(vertical: 0),
-                            prefixIcon: const Icon(
-                              Icons.search_rounded,
-                              size: 18,
-                            ),
-                            suffixIcon: _query.isNotEmpty
-                                ? IconButton(
-                                    icon: const Icon(
-                                      Icons.clear_rounded,
-                                      size: 16,
-                                    ),
-                                    onPressed: () {
-                                      _searchCtrl.clear();
-                                      setState(() => _query = '');
-                                    },
-                                  )
-                                : null,
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(8),
-                              borderSide: BorderSide(color: borderColor),
-                            ),
-                            enabledBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(8),
-                              borderSide: BorderSide(color: borderColor),
-                            ),
-                            focusedBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(8),
-                              borderSide: const BorderSide(
-                                color: AppTheme.brandBlue,
-                                width: 1.5,
-                              ),
-                            ),
-                          ),
+                          onClear: () => setState(() => _query = ''),
                         ),
                       ),
-                    ),
-                    Expanded(
-                      child: entries.isEmpty
-                          ? Center(
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    Icons.search_off_rounded,
-                                    size: 40,
-                                    color: colorScheme.outline,
-                                  ),
-                                  const SizedBox(height: 10),
-                                  Text(
-                                    l10n.addItemNoMatch,
-                                    style:
-                                        Theme.of(context).textTheme.bodyMedium,
-                                  ),
-                                  const SizedBox(height: 12),
-                                  FilledButton.tonal(
-                                    onPressed: () => Navigator.pop(
-                                      context,
-                                      NewItemSelection(
-                                        category: ItemCategory.login,
-                                        initialTitle: trimmedQuery,
-                                      ),
+                      Expanded(
+                        child: entries.isEmpty
+                            ? VpEmptyState(
+                                icon: LucideIcons.searchX,
+                                title: l10n.addItemNoMatch,
+                                action: FilledButton.tonal(
+                                  onPressed: () => Navigator.pop(
+                                    context,
+                                    NewItemSelection(
+                                      category: ItemCategory.login,
+                                      initialTitle: trimmedQuery,
                                     ),
-                                    child: Text(l10n.addItemCreateDefaultLogin),
                                   ),
-                                ],
+                                  child: Text(l10n.addItemCreateDefaultLogin),
+                                ),
+                              )
+                            : GridView.builder(
+                                padding:
+                                    const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                                gridDelegate:
+                                    const SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: 4,
+                                  mainAxisSpacing: 8,
+                                  crossAxisSpacing: 8,
+                                  childAspectRatio: 0.92,
+                                ),
+                                itemCount: entries.length,
+                                itemBuilder: (ctx, idx) =>
+                                    _buildTile(ctx, entries[idx]),
                               ),
-                            )
-                          : GridView.builder(
-                              padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-                              gridDelegate:
-                                  const SliverGridDelegateWithFixedCrossAxisCount(
-                                crossAxisCount: 4,
-                                mainAxisSpacing: 8,
-                                crossAxisSpacing: 8,
-                                childAspectRatio: 0.92,
-                              ),
-                              itemCount: entries.length,
-                              itemBuilder: (ctx, idx) =>
-                                  _buildTile(ctx, entries[idx]),
-                            ),
-                    ),
-                    Divider(height: 1, thickness: 1, color: borderColor),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 12,
                       ),
-                      child: Row(
-                        children: [
-                          OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 10,
+                      Divider(height: 1, thickness: 1, color: borderColor),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
+                        child: Row(
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: _addFromClipboard,
+                              icon: const Icon(
+                                LucideIcons.clipboardPaste,
+                                size: 15,
                               ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              side: BorderSide(color: borderColor),
+                              label: Text(l10n.addItemFromClipboard),
                             ),
-                            onPressed: _addFromClipboard,
-                            icon: const Icon(
-                              Icons.content_paste_rounded,
-                              size: 16,
+                            const Spacer(),
+                            OutlinedButton(
+                              onPressed: () => Navigator.pop(context),
+                              child: Text(l10n.actionCancel),
                             ),
-                            label: Text(l10n.addItemFromClipboard),
-                          ),
-                          const Spacer(),
-                          OutlinedButton(
-                            style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 22,
-                                vertical: 10,
-                              ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              side: BorderSide(color: borderColor),
-                            ),
-                            onPressed: () => Navigator.pop(context),
-                            child: Text(l10n.actionCancel),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ],

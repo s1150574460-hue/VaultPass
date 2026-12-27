@@ -1,7 +1,8 @@
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
-import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart';
 
 import '../diagnostics/app_diagnostics.dart';
 
@@ -249,8 +250,10 @@ class NativeCrypto {
       final candidates = <String>[
         '$exeDir$sep..${sep}Frameworks${sep}libvaultpass_crypto.dylib',
         'VaultPassCrypto.framework/VaultPassCrypto',
-        'libvaultpass_crypto.dylib',
-        '${Directory.current.path}${sep}rust${sep}vaultpass_crypto${sep}target${sep}release${sep}libvaultpass_crypto.dylib',
+        if (!kReleaseMode) ...[
+          'libvaultpass_crypto.dylib',
+          '${Directory.current.path}${sep}rust${sep}vaultpass_crypto${sep}target${sep}release${sep}libvaultpass_crypto.dylib',
+        ],
       ];
       for (final path in candidates) {
         try {
@@ -270,8 +273,10 @@ class NativeCrypto {
       final exeDir = File(Platform.resolvedExecutable).parent.path;
       final candidates = <String>[
         '$exeDir${sep}vaultpass_crypto.dll',
-        'vaultpass_crypto.dll',
-        '${Directory.current.path}${sep}rust${sep}vaultpass_crypto${sep}target${sep}release${sep}vaultpass_crypto.dll',
+        if (!kReleaseMode) ...[
+          'vaultpass_crypto.dll',
+          '${Directory.current.path}${sep}rust${sep}vaultpass_crypto${sep}target${sep}release${sep}vaultpass_crypto.dll',
+        ],
       ];
       for (final path in candidates) {
         try {
@@ -290,8 +295,10 @@ class NativeCrypto {
       final candidates = <String>[
         '$exeDir${sep}lib${sep}libvaultpass_crypto.so',
         '$exeDir${sep}libvaultpass_crypto.so',
-        'libvaultpass_crypto.so',
-        '${Directory.current.path}${sep}rust${sep}vaultpass_crypto${sep}target${sep}release${sep}libvaultpass_crypto.so',
+        if (!kReleaseMode) ...[
+          'libvaultpass_crypto.so',
+          '${Directory.current.path}${sep}rust${sep}vaultpass_crypto${sep}target${sep}release${sep}libvaultpass_crypto.so',
+        ],
       ];
       for (final path in candidates) {
         try {
@@ -390,15 +397,13 @@ class NativeCrypto {
     Pointer<Uint8> keyPtr = nullptr;
     Pointer<Uint8> noncePtr = nullptr;
     Pointer<Uint8> aadPtr = nullptr;
-    Pointer<Uint8> plainPtr = nullptr;
-    Pointer<Uint8> cipherPtr = nullptr;
+    Pointer<Uint8> workPtr = nullptr;
     Pointer<Uint8> tagPtr = nullptr;
     try {
       keyPtr = _allocCopy(b, key);
       noncePtr = _allocCopy(b, nonce);
       aadPtr = _allocCopy(b, aadBytes);
-      plainPtr = _allocCopy(b, plaintext);
-      cipherPtr = _allocBytes(b, plaintext.length);
+      workPtr = _allocCopy(b, plaintext);
       tagPtr = _allocBytes(b, 16);
 
       final rc = b.aesEncrypt(
@@ -408,9 +413,9 @@ class NativeCrypto {
         nonce.length,
         aadPtr,
         aadBytes.length,
-        plainPtr,
+        workPtr,
         plaintext.length,
-        cipherPtr,
+        workPtr,
         tagPtr,
       );
       if (rc != 0) {
@@ -419,15 +424,14 @@ class NativeCrypto {
 
       final cipher = plaintext.isEmpty
           ? Uint8List(0)
-          : Uint8List.fromList(cipherPtr.asTypedList(plaintext.length));
+          : Uint8List.fromList(workPtr.asTypedList(plaintext.length));
       final tag = Uint8List.fromList(tagPtr.asTypedList(16));
       return (ciphertext: cipher, tag: tag);
     } finally {
       b.freeZeroize(keyPtr, key.length);
       b.freeZeroize(noncePtr, nonce.length);
       b.freeZeroize(aadPtr, aadBytes.length);
-      b.freeZeroize(plainPtr, plaintext.length);
-      b.freeZeroize(cipherPtr, plaintext.length);
+      b.freeZeroize(workPtr, plaintext.length);
       b.freeZeroize(tagPtr, 16);
     }
   }
@@ -446,16 +450,14 @@ class NativeCrypto {
     Pointer<Uint8> keyPtr = nullptr;
     Pointer<Uint8> noncePtr = nullptr;
     Pointer<Uint8> aadPtr = nullptr;
-    Pointer<Uint8> cipherPtr = nullptr;
+    Pointer<Uint8> workPtr = nullptr;
     Pointer<Uint8> tagPtr = nullptr;
-    Pointer<Uint8> plainPtr = nullptr;
     try {
       keyPtr = _allocCopy(b, key);
       noncePtr = _allocCopy(b, nonce);
       aadPtr = _allocCopy(b, aadBytes);
-      cipherPtr = _allocCopy(b, ciphertext);
+      workPtr = _allocCopy(b, ciphertext);
       tagPtr = _allocCopy(b, tag);
-      plainPtr = _allocBytes(b, ciphertext.length);
 
       final rc = b.aesDecrypt(
         keyPtr,
@@ -464,11 +466,11 @@ class NativeCrypto {
         nonce.length,
         aadPtr,
         aadBytes.length,
-        cipherPtr,
+        workPtr,
         ciphertext.length,
         tagPtr,
         tag.length,
-        plainPtr,
+        workPtr,
       );
       if (rc == errAuthFailed) {
         throw const NativeCryptoAuthException();
@@ -479,14 +481,13 @@ class NativeCrypto {
 
       return ciphertext.isEmpty
           ? Uint8List(0)
-          : Uint8List.fromList(plainPtr.asTypedList(ciphertext.length));
+          : Uint8List.fromList(workPtr.asTypedList(ciphertext.length));
     } finally {
       b.freeZeroize(keyPtr, key.length);
       b.freeZeroize(noncePtr, nonce.length);
       b.freeZeroize(aadPtr, aadBytes.length);
-      b.freeZeroize(cipherPtr, ciphertext.length);
+      b.freeZeroize(workPtr, ciphertext.length);
       b.freeZeroize(tagPtr, tag.length);
-      b.freeZeroize(plainPtr, ciphertext.length);
     }
   }
 

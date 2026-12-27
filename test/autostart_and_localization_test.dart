@@ -11,6 +11,7 @@ import 'package:vaultpass/core/platform/platform_bridge.dart';
 import 'package:vaultpass/l10n/l10n.dart';
 import 'package:vaultpass/state/app_providers.dart';
 import 'package:vaultpass/ui/screens/settings_screen.dart';
+import 'package:vaultpass/ui/widgets/vp_components.dart';
 
 class _TestSettingsNotifier extends SettingsNotifier {
   _TestSettingsNotifier({
@@ -348,7 +349,7 @@ void main() {
       final zhL10n = lookupAppLocalizations(const Locale('zh'));
       expect(find.text(zhL10n.settingsTitleSync), findsOneWidget);
 
-      final dropdown = find.byType(DropdownButton<AppLanguage>);
+      final dropdown = find.byType(VpDropdownBox<AppLanguage>);
       await tester.scrollUntilVisible(
         dropdown,
         200,
@@ -490,7 +491,7 @@ void main() {
       await tester.tap(find.text(zhL10n.settingsSectionAppearance));
       await tester.pumpAndSettle();
 
-      final dropdown = find.byType(DropdownButton<AppLanguage>);
+      final dropdown = find.byType(VpDropdownBox<AppLanguage>);
       expect(dropdown, findsOneWidget);
       await tester.tap(dropdown);
       await tester.pumpAndSettle();

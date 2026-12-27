@@ -64,10 +64,9 @@ class MainActivity : FlutterFragmentActivity() {
         )
     }
 
-    override fun onDestroy() {
-        SensitiveClipboardHelper.cancelScheduledClear()
-        super.onDestroy()
-    }
+    // Do not cancel SensitiveClipboardHelper's process-wide clear timer here:
+    // autofill selection calls finish() immediately after copying TOTP, and
+    // configuration changes recreate the Activity.
 
     private fun isTrustedAutofillCaller(): Boolean {
         val caller = callingActivity ?: return false
@@ -134,6 +133,11 @@ class MainActivity : FlutterFragmentActivity() {
                     result.success(null)
                 }
 
+                "clearSensitiveClipboardIfUnchanged" -> {
+                    SensitiveClipboardHelper.clearIfUnchanged(applicationContext)
+                    result.success(null)
+                }
+
                 "isAutofillEnabled" -> {
                     val afm = getSystemService(AutofillManager::class.java)
                     result.success(afm?.hasEnabledAutofillServices() == true)
@@ -158,12 +162,18 @@ class MainActivity : FlutterFragmentActivity() {
                 "updateAutofillCache" -> {
                     val rawList = call.argument<List<Map<String, Any?>>>("entries") ?: emptyList()
                     val parsed = rawList.map { map ->
+                        val domain = map["domain"]?.toString() ?: ""
+                        val rawDomains = map["domains"] as? List<*>
+                        val domains = rawDomains
+                            ?.mapNotNull { it?.toString()?.takeIf { s -> s.isNotEmpty() } }
+                            ?: if (domain.isNotEmpty()) listOf(domain) else emptyList()
                         AutofillEntry(
                             id = map["id"]?.toString() ?: "",
                             title = map["title"]?.toString() ?: "",
                             username = map["username"]?.toString() ?: "",
                             password = map["password"]?.toString() ?: "",
-                            domain = map["domain"]?.toString() ?: "",
+                            domain = domain.ifEmpty { domains.firstOrNull() ?: "" },
+                            domains = domains,
                             totpUri = map["totpUri"]?.toString() ?: "",
                         )
                     }

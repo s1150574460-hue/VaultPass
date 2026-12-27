@@ -185,6 +185,8 @@ class VaultAttachment {
         'createdAt': createdAt.toUtc().toIso8601String(),
       };
 
+  static final RegExp _safeAttachmentIdRegex = RegExp(r'^[a-zA-Z0-9_-]+$');
+
   factory VaultAttachment.fromJson(Map<String, dynamic> json) {
     final id = json['id'];
     final sha256Hex = json['sha256Hex'];
@@ -196,16 +198,24 @@ class VaultAttachment {
         createdAtRaw is String ? DateTime.tryParse(createdAtRaw)?.toUtc() : null;
     if (id is! String ||
         id.isEmpty ||
+        !_safeAttachmentIdRegex.hasMatch(id) ||
         sha256Hex is! String ||
         sha256Hex.isEmpty ||
         sizeBytes is! int ||
         sizeBytes < 0 ||
+        sizeBytes > 50 * 1024 * 1024 ||
         chunkSize is! int ||
-        chunkSize <= 0 ||
+        chunkSize < 1024 ||
+        chunkSize > 1024 * 1024 ||
         chunkCount is! int ||
         chunkCount < 1 ||
         createdAt == null) {
       throw const FormatException('VaultAttachment 缺少必填字段、数值越界或时间戳无效');
+    }
+    final expectedChunks =
+        sizeBytes == 0 ? 1 : ((sizeBytes + chunkSize - 1) ~/ chunkSize);
+    if (chunkCount != expectedChunks) {
+      throw const FormatException('VaultAttachment 分块数量与文件字节长度不匹配');
     }
     return VaultAttachment(
       id: id,
@@ -300,10 +310,21 @@ class VaultItem {
   String? get preferredAutofillAccount =>
       primaryEmail ?? primaryPhone ?? primaryUsername;
 
+  static bool _isAccountCandidateField(ItemField f) {
+    if (f.value.trim().isEmpty || f.isSensitive) return false;
+    return f.type != FieldType.password &&
+        f.type != FieldType.pin &&
+        f.type != FieldType.totp &&
+        f.type != FieldType.cardNumber &&
+        f.type != FieldType.passkey &&
+        f.type != FieldType.note;
+  }
+
   String? get primaryUsername {
     for (final f in fields) {
-      if (f.value.trim().isEmpty) continue;
+      if (!_isAccountCandidateField(f)) continue;
       if (f.id == 'username' ||
+          f.id == 'account' ||
           f.type == FieldType.email ||
           f.type == FieldType.phone ||
           f.label.contains('用户名') ||
@@ -319,8 +340,9 @@ class VaultItem {
   /// Explicit non-email username/account field value for the "复制用户名" menu action.
   String? get copyableUsername {
     for (final f in fields) {
-      if (f.value.trim().isEmpty || f.type == FieldType.email) continue;
+      if (!_isAccountCandidateField(f) || f.type == FieldType.email) continue;
       if (f.id == 'username' ||
+          f.id == 'account' ||
           f.label.contains('用户名') ||
           f.label.contains('账号') ||
           f.label.toLowerCase().contains('user')) {
@@ -363,6 +385,7 @@ class VaultItem {
     String? itemHlc,
     Map<String, String>? fieldHlcs,
     String? iconName,
+    bool clearIconName = false,
   }) {
     return VaultItem(
       id: id ?? this.id,
@@ -381,7 +404,7 @@ class VaultItem {
       attachments: attachments ?? this.attachments,
       itemHlc: itemHlc ?? this.itemHlc,
       fieldHlcs: fieldHlcs ?? this.fieldHlcs,
-      iconName: iconName ?? this.iconName,
+      iconName: clearIconName ? null : (iconName ?? this.iconName),
     );
   }
 

@@ -181,6 +181,20 @@ class VaultImportExportService {
   // Export Methods
   // ---------------------------------------------------------------------------
 
+  static String _escapeCsvFormula(String value) {
+    if (value.isEmpty) return value;
+    final first = value.codeUnitAt(0);
+    if (first == 0x3D /* = */ ||
+        first == 0x2B /* + */ ||
+        first == 0x2D /* - */ ||
+        first == 0x40 /* @ */ ||
+        first == 0x09 /* \t */ ||
+        first == 0x0D /* \r */) {
+      return "'$value";
+    }
+    return value;
+  }
+
   /// Exports active (non-deleted) items to CSV.
   static String exportToCsv(List<VaultItem> items, {bool includeBom = false}) {
     final active = items.where((i) => !i.isDeleted).toList();
@@ -231,15 +245,15 @@ class VaultImportExportService {
       ].join('\n');
 
       rows.add([
-        item.title,
+        _escapeCsvFormula(item.title),
         item.category.id,
-        usernameField?.value ?? '',
-        emailField?.value ?? '',
+        _escapeCsvFormula(usernameField?.value ?? ''),
+        _escapeCsvFormula(emailField?.value ?? ''),
         pwdField?.value ?? '',
-        urlField?.value ?? '',
+        _escapeCsvFormula(urlField?.value ?? ''),
         totpField?.value ?? '',
-        mergedNotes,
-        item.tags.join(';'),
+        _escapeCsvFormula(mergedNotes),
+        _escapeCsvFormula(item.tags.join(';')),
       ]);
     }
 
@@ -412,7 +426,15 @@ class VaultImportExportService {
       );
     }
 
-    if (rows.take(5).any(_looksLikeEnpassKvRow)) {
+    if (rows.length >= 2 && rows.skip(1).take(5).any(_looksLikeEnpassKvRow)) {
+      return _parseEnpassKvRows(
+        rows,
+        vaultId: vaultId,
+        detectedFormat: delimiter == '\t' ? 'Enpass TSV' : 'Enpass CSV',
+      );
+    }
+
+    if (rows.length == 1 && _looksLikeEnpassKvRow(rows.first)) {
       return _parseEnpassKvRows(
         rows,
         vaultId: vaultId,
@@ -433,13 +455,17 @@ class VaultImportExportService {
     var commas = 0;
     var tabs = 0;
     var semicolons = 0;
+    var inQuotes = false;
 
     for (final line in lines) {
-      var inQuotes = false;
       for (var i = 0; i < line.length; i++) {
         final ch = line[i];
         if (ch == '"') {
-          inQuotes = !inQuotes;
+          if (inQuotes && i + 1 < line.length && line[i + 1] == '"') {
+            i++;
+          } else {
+            inQuotes = !inQuotes;
+          }
         } else if (!inQuotes) {
           if (ch == ',') {
             commas++;
@@ -572,12 +598,13 @@ class VaultImportExportService {
       for (var j = 1; j < row.length; j += 2) {
         final rawLabel = cell(row, j);
         if (j + 1 < row.length) {
-          final val = cell(row, j + 1);
+          final rawVal = row[j + 1]?.toString() ?? '';
+          final trimmedVal = rawVal.trim();
           if (rawLabel.isEmpty) {
-            if (val.isNotEmpty) {
+            if (trimmedVal.isNotEmpty) {
               parsedFields.add((
                 label: '备注',
-                value: val,
+                value: trimmedVal,
                 starSensitive: false,
                 role: _FieldRole.note,
               ));
@@ -588,6 +615,7 @@ class VaultImportExportService {
           final cleanLabel =
               starSensitive ? rawLabel.substring(1).trim() : rawLabel.trim();
           final role = _classifyFieldRole(cleanLabel);
+          final val = role == _FieldRole.password ? rawVal : trimmedVal;
           parsedFields.add((
             label: cleanLabel.isEmpty ? '字段' : cleanLabel,
             value: val,
@@ -829,10 +857,14 @@ class VaultImportExportService {
       'title',
       'name',
       'account',
+      'account name',
       'service',
+      'site name',
       '标题',
       '名称',
       '头衔',
+      '站点名称',
+      '网站名称',
     ]);
     final catIdx = colIndex(['category', 'type', '分类', '类别']);
     final userIdx = colIndex([
@@ -844,6 +876,7 @@ class VaultImportExportService {
       'login name',
       '用户名',
       '账号',
+      '登录账号',
       '帐户',
       '账户',
     ]);
@@ -851,16 +884,22 @@ class VaultImportExportService {
       'email',
       'e-mail',
       'email address',
+      'user email',
+      'login email',
       '邮箱',
+      '登录邮箱',
       '电子邮箱',
       '电子邮件',
     ]);
     final pwdIdx = colIndex([
       'password',
       'login_password',
+      'login password',
+      'login pass',
       'pass',
       'pwd',
       '密码',
+      '登录密码',
       '口令',
     ]);
     final urlIdx = colIndex([
@@ -871,6 +910,7 @@ class VaultImportExportService {
       'web site',
       'homepage',
       '网址',
+      '登录网址',
       '网站',
       '链接',
     ]);
@@ -953,7 +993,8 @@ class VaultImportExportService {
       final url = cell(row, urlIdx);
       var username = cell(row, userIdx);
       var email = cell(row, emailIdx);
-      final password = cell(row, pwdIdx);
+      final password =
+          (pwdIdx >= 0 && pwdIdx < row.length) ? (row[pwdIdx]?.toString() ?? '') : '';
       final totp = cell(row, totpIdx);
       final note = cell(row, noteIdx);
 
@@ -1165,10 +1206,9 @@ class VaultImportExportService {
         }
 
         // Enpass schema check
-        if (decoded.containsKey('folders') &&
-                (decoded['folders'] as List?)
-                        ?.any((f) => f is Map && f.containsKey('uuid')) ==
-                    true ||
+        if (decoded['folders'] is List &&
+                (decoded['folders'] as List)
+                    .any((f) => f is Map && f.containsKey('uuid')) ||
             (firstFields is List &&
                 firstFields.any((f) =>
                     f is Map &&
@@ -1249,6 +1289,9 @@ class VaultImportExportService {
           vaultId: vaultId,
           title: title,
           clearDeletedAt: true,
+          attachments: const [],
+          itemHlc: '',
+          fieldHlcs: const {},
           updatedAt: now,
         ),
       );
@@ -1324,8 +1367,9 @@ class VaultImportExportService {
         for (final rf in rawFields) {
           if (rf is! Map<String, dynamic>) continue;
           if (rf['deleted'] == 1 || rf['deleted'] == true) continue;
-          final val = rf['value']?.toString().trim() ?? '';
-          if (val.isEmpty) continue;
+          final rawVal = rf['value']?.toString() ?? '';
+          final trimmedVal = rawVal.trim();
+          if (trimmedVal.isEmpty && rawVal.isEmpty) continue;
 
           final label = rf['label']?.toString().trim() ?? '字段';
           final rawType = rf['type']?.toString().trim().toLowerCase() ?? '';
@@ -1334,6 +1378,8 @@ class VaultImportExportService {
           final role = rawType.isNotEmpty
               ? _classifyEnpassJsonType(rawType, label)
               : _classifyFieldRole(label);
+          final val = role == _FieldRole.password ? rawVal : trimmedVal;
+          if (val.isEmpty) continue;
 
           switch (role) {
             case _FieldRole.username:
@@ -1499,7 +1545,10 @@ class VaultImportExportService {
         continue;
       }
 
-      final type = raw['type'] as int? ?? 1;
+      final rawType = raw['type'];
+      final type = rawType is int
+          ? rawType
+          : (int.tryParse('${rawType ?? ''}') ?? 1);
       final name = raw['name']?.toString().trim() ?? '';
       final notes = raw['notes']?.toString().trim() ?? '';
       final favorite = raw['favorite'] == true;
@@ -1573,10 +1622,18 @@ class VaultImportExportService {
           idMap['middleName']?.toString().trim() ?? '',
           idMap['lastName']?.toString().trim() ?? '',
         ].where((s) => s.isNotEmpty).join(' ');
-        final idNumber = idMap['ssn']?.toString().trim() ??
-            idMap['passportNumber']?.toString().trim() ??
-            idMap['licenseNumber']?.toString().trim() ??
-            '';
+        String firstNonEmpty(List<Object?> candidates) {
+          for (final c in candidates) {
+            final s = c?.toString().trim() ?? '';
+            if (s.isNotEmpty) return s;
+          }
+          return '';
+        }
+        final idNumber = firstNonEmpty([
+          idMap['ssn'],
+          idMap['passportNumber'],
+          idMap['licenseNumber'],
+        ]);
         final phone = idMap['phone']?.toString().trim() ?? '';
         final email = idMap['email']?.toString().trim() ?? '';
         final address = [
@@ -1635,6 +1692,62 @@ class VaultImportExportService {
         continue;
       }
 
+      if (type == 5 && raw['sshKey'] is Map<String, dynamic>) {
+        final ssh = raw['sshKey'] as Map<String, dynamic>;
+        final privateKey = ssh['privateKey']?.toString() ?? '';
+        final publicKey = ssh['publicKey']?.toString() ?? '';
+        final fingerprint = ssh['keyFingerprint']?.toString().trim() ?? '';
+        items.add(
+          VaultItem(
+            id: _uuid.v4(),
+            vaultId: vaultId,
+            category: ItemCategory.passkey,
+            title: name.isNotEmpty ? name : 'SSH 密钥 #${items.length + 1}',
+            fields: [
+              const ItemField(
+                id: 'rp_id',
+                label: '网站 / 域名 (RP ID)',
+                value: '',
+                type: FieldType.url,
+              ),
+              ItemField(
+                id: 'passkey_id',
+                label: '通行密钥 / 公钥',
+                value: publicKey,
+                type: FieldType.passkey,
+              ),
+              ItemField(
+                id: 'private_key',
+                label: '私钥 / 凭据密钥',
+                value: privateKey,
+                type: FieldType.passkey,
+                isSensitive: true,
+              ),
+              if (fingerprint.isNotEmpty)
+                ItemField(
+                  id: 'ssh_fingerprint',
+                  label: '密钥指纹',
+                  value: fingerprint,
+                  type: FieldType.text,
+                  isCustom: true,
+                ),
+              ItemField(
+                id: 'note',
+                label: '备注',
+                value: notes,
+                type: FieldType.note,
+              ),
+              ...extraFields,
+            ],
+            tags: tags,
+            isFavorite: favorite,
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+        continue;
+      }
+
       // Login (type == 1)
       final login = raw['login'] as Map<String, dynamic>? ?? const {};
       final rawUsername = login['username']?.toString().trim() ?? '';
@@ -1642,7 +1755,7 @@ class VaultImportExportService {
           rawUsername.contains('@') && !rawUsername.contains(' ');
       final username = isEmailLogin ? '' : rawUsername;
       final email = isEmailLogin ? rawUsername : '';
-      final password = login['password']?.toString().trim() ?? '';
+      final password = login['password']?.toString() ?? '';
       final totp = login['totp']?.toString().trim() ?? '';
       final uris = login['uris'] as List? ?? const [];
       var primaryUrl = '';
@@ -1730,7 +1843,16 @@ class VaultImportExportService {
         email = username;
         username = '';
       }
-      final password = pick(['password', 'pass', 'pwd', '密码']);
+      String pickRaw(List<String> keys) {
+        for (final k in keys) {
+          final v = raw[k];
+          if (v != null && v.toString().isNotEmpty) {
+            return v.toString();
+          }
+        }
+        return '';
+      }
+      final password = pickRaw(['password', 'pass', 'pwd', '密码']);
       final url = pick(['url', 'uri', 'website', '网址', '网站']);
       final totp = pick(['totp', 'otp', '2fa', 'otpauth']);
       final note = pick(['notes', 'note', 'comment', '备注', '其他详细信息']);
@@ -1934,6 +2056,11 @@ class VaultImportExportService {
           seenNonEmpty = true;
           if (inNoteSection) {
             noteLines.add(rawLine.trimRight());
+          } else if (extraFields.isNotEmpty) {
+            final last = extraFields.last;
+            extraFields[extraFields.length - 1] = last.copyWith(
+              value: '${last.value}\n${rawLine.trimRight()}',
+            );
           }
           continue;
         }
@@ -1967,11 +2094,8 @@ class VaultImportExportService {
             keyLower == 'folders';
         final role = _classifyFieldRole(cleanKey);
 
-        // Preserve lines containing colons inside multiline notes (e.g. `10:30 meeting`)
-        if (inNoteSection &&
-            !starSensitive &&
-            !isHeaderKey &&
-            role == _FieldRole.custom) {
+        // Preserve lines containing colons inside multiline notes (e.g. `10:30 meeting`, `User: deploy`, `名称: foo`).
+        if (inNoteSection && !starSensitive) {
           noteLines.add(rawLine.trimRight());
           continue;
         }
@@ -2204,7 +2328,7 @@ class VaultImportExportService {
   }
 
   static ({String key, String value})? _splitKeyValueLine(String rawLine) {
-    final line = rawLine.trim();
+    final line = rawLine.trimLeft();
     if (line.isEmpty) return null;
     // Do not misinterpret bare URLs/URIs as Key:Value
     final lower = line.toLowerCase();
@@ -2242,8 +2366,14 @@ class VaultImportExportService {
     if (key.isEmpty || key.length > 40 || key.contains('//')) {
       return null;
     }
-    final value = line.substring(sepIdx + 1).trim();
-    return (key: key, value: value);
+    final value = line.substring(sepIdx + 1);
+    final keyLower = key.toLowerCase();
+    final isPwdLike = keyLower == 'password' ||
+        keyLower == 'passwd' ||
+        keyLower == 'pwd' ||
+        keyLower == 'pass' ||
+        key == '密码';
+    return (key: key, value: isPwdLike ? value.replaceFirst(RegExp(r'^ '), '') : value.trim());
   }
 
   // ---------------------------------------------------------------------------
@@ -2536,6 +2666,73 @@ class VaultImportExportService {
       ];
     }
 
+    if (category != ItemCategory.login) {
+      final templateFields = ItemTemplates.defaultFieldsFor(category);
+      final remainingExtras = List<ItemField>.from(extraFields);
+      final mapped = <ItemField>[];
+      var usedUser = false;
+      var usedEmail = false;
+      var usedPwd = false;
+      var usedUrl = false;
+      var usedTotp = false;
+      var usedNote = false;
+      for (final tf in templateFields) {
+        String val = tf.value;
+        if (!usedEmail && tf.type == FieldType.email && email.isNotEmpty) {
+          val = email;
+          usedEmail = true;
+        } else if (!usedPwd && tf.type == FieldType.password && password.isNotEmpty) {
+          val = password;
+          usedPwd = true;
+        } else if (!usedUrl && tf.type == FieldType.url && url.isNotEmpty) {
+          val = url;
+          usedUrl = true;
+        } else if (!usedTotp && tf.type == FieldType.totp && totp.isNotEmpty) {
+          val = totp;
+          usedTotp = true;
+        } else if (!usedNote && tf.type == FieldType.note && note.isNotEmpty) {
+          val = note;
+          usedNote = true;
+        } else if (!usedUser &&
+            tf.type == FieldType.text &&
+            (tf.id == 'username' || tf.id == 'user') &&
+            username.isNotEmpty) {
+          val = username;
+          usedUser = true;
+        } else if (val.isEmpty && remainingExtras.isNotEmpty) {
+          final tfLabelNorm = tf.label.trim().toLowerCase();
+          final matchIdx = remainingExtras.indexWhere((ef) {
+            final efLabelNorm = ef.label.trim().toLowerCase();
+            if (efLabelNorm == tfLabelNorm) return true;
+            if (ef.id == tf.id) return true;
+            return tfLabelNorm.isNotEmpty &&
+                efLabelNorm.isNotEmpty &&
+                (efLabelNorm.contains(tfLabelNorm) ||
+                    tfLabelNorm.contains(efLabelNorm));
+          });
+          if (matchIdx >= 0) {
+            val = remainingExtras.removeAt(matchIdx).value;
+          }
+        }
+        mapped.add(val == tf.value ? tf : tf.copyWith(value: val));
+      }
+      final leftover = <ItemField>[
+        if (!usedUser && username.isNotEmpty)
+          ItemField(id: 'username', label: '用户名 / 账号', value: username, type: FieldType.text),
+        if (!usedEmail && email.isNotEmpty)
+          ItemField(id: 'email', label: '邮箱', value: email, type: FieldType.email),
+        if (!usedPwd && password.isNotEmpty)
+          ItemField(id: 'password', label: '密码', value: password, type: FieldType.password, isSensitive: true),
+        if (!usedUrl && url.isNotEmpty)
+          ItemField(id: 'url', label: '网址 (URL)', value: url, type: FieldType.url),
+        if (!usedTotp && totp.isNotEmpty)
+          ItemField(id: 'totp', label: '动态验证码 (TOTP)', value: totp, type: FieldType.totp, isSensitive: true),
+        if (!usedNote && note.isNotEmpty)
+          ItemField(id: 'note', label: '备注', value: note, type: FieldType.note),
+      ];
+      return [...mapped, ...leftover, ...remainingExtras];
+    }
+
     return [
       ItemField(
         id: 'username',
@@ -2548,6 +2745,12 @@ class VaultImportExportService {
         label: '邮箱',
         value: email,
         type: FieldType.email,
+      ),
+      const ItemField(
+        id: 'phone',
+        label: '手机号',
+        value: '',
+        type: FieldType.phone,
       ),
       ItemField(
         id: 'password',
@@ -2652,10 +2855,14 @@ class VaultImportExportService {
     'title',
     'name',
     'account',
+    'account name',
     'service',
+    'site name',
     '标题',
     '名称',
     '头衔',
+    '站点名称',
+    '网站名称',
     'category',
     'type',
     '分类',
@@ -2668,19 +2875,26 @@ class VaultImportExportService {
     'login name',
     '用户名',
     '账号',
+    '登录账号',
     '帐户',
     '账户',
     'email',
     'e-mail',
     'email address',
+    'user email',
+    'login email',
     '邮箱',
+    '登录邮箱',
     '电子邮箱',
     '电子邮件',
     'password',
     'login_password',
+    'login password',
+    'login pass',
     'pass',
     'pwd',
     '密码',
+    '登录密码',
     '口令',
     'url',
     'login_uri',
@@ -2689,6 +2903,7 @@ class VaultImportExportService {
     'web site',
     'homepage',
     '网址',
+    '登录网址',
     '网站',
     '链接',
     'totp',
