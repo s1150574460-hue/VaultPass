@@ -185,7 +185,7 @@ object HardwareKeystoreManager {
         }
 
         val cipher: Cipher
-        val backing: String
+        var backing: String
         var createdFreshKey = false
         try {
             val existing = loadKey(alias)
