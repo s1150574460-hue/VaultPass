@@ -1359,8 +1359,10 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
   VaultSessionNotifier({
     VaultRepository? repository,
     WebDavSyncService? webDav,
+    BootSessionService? bootSession,
   })  : _repo = repository ?? VaultRepository(),
-        _webDav = webDav ?? WebDavSyncService();
+        _webDav = webDav ?? WebDavSyncService(),
+        _bootSession = bootSession ?? BootSessionService();
 
   static const _kSortOrder = 'vault_sort_order';
   static final RegExp _vpxExtRegex = RegExp(r'\.vpx$', caseSensitive: false);
@@ -1368,7 +1370,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
   final VaultRepository _repo;
   final WebDavSyncService _webDav;
   final BreachCheckService _breachCheck = BreachCheckService();
-  final BootSessionService _bootSession = BootSessionService();
+  final BootSessionService _bootSession;
   final LocalAuthentication _localAuth = LocalAuthentication();
   final HlcClock _hlcClock = HlcClock();
   BrowserIpcServer? _ipcServer;
@@ -1668,6 +1670,18 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
         vaults.map((v) => v.id),
       );
       if (_disposed) return;
+      final gatedVaultCount = vaults
+          .where((v) =>
+              (v.biometricEnabled || v.pinEnabled) &&
+              !bootUnlockedIds.contains(v.id))
+          .length;
+      if (gatedVaultCount > 0) {
+        AppDiagnostics.record(
+          'security.boot_session',
+          'Quick unlock gated for $gatedVaultCount vault(s) pending master password unlock in current OS boot session',
+          level: AppDiagnosticLevel.info,
+        );
+      }
       _syncWindowsIdleTimer();
       final effectiveAutofillReq = state.pendingAutofill ?? autofillReq;
       final effectiveAutofillSave = state.pendingAutofillSave ?? autofillSave;
@@ -3488,10 +3502,33 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
         await _repo.setBiometricEnabled(vaultCopy, false);
       }
 
+      if (enabled &&
+          _isSessionValid(lockGen, vault.summary.id) &&
+          state.masterUnlockedVaultIdsThisAppRun.contains(vault.summary.id)) {
+        try {
+          await _bootSession.markMasterPasswordUnlocked(vault.summary.id);
+        } on Exception catch (e) {
+          AppDiagnostics.record(
+            'security.boot_session',
+            'Failed to persist boot session marker during toggleBiometric',
+            error: e,
+          );
+        }
+      }
+
       final vaults = await _repo.listVaults();
-      if (!_isSessionValid(lockGen, vault.summary.id)) return null;
+      if (!_isSessionValid(lockGen, vault.summary.id)) {
+        if (!_disposed &&
+            state.phase == VaultScreenPhase.locked &&
+            vaults.isNotEmpty) {
+          state = state.copyWith(vaults: vaults);
+        }
+        return null;
+      }
       final current = state.unlockedVaults[vault.summary.id] ?? vault;
-      final updatedSummary = current.summary.copyWith(biometricEnabled: enabled);
+      final updatedSummary =
+          vaults.where((v) => v.id == vault.summary.id).firstOrNull ??
+              current.summary.copyWith(biometricEnabled: enabled);
       final nextMap = Map<String, UnlockedVault>.from(state.unlockedVaults)
         ..[vault.summary.id] = current.copyWith(summary: updatedSummary);
       state = state.copyWith(vaults: vaults, unlockedVaults: nextMap);
@@ -3510,10 +3547,30 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       if (!_isSessionValid(lockGen, vault.summary.id)) {
         return '保险库已锁定，操作已取消';
       }
+      if (state.masterUnlockedVaultIdsThisAppRun.contains(vault.summary.id)) {
+        try {
+          await _bootSession.markMasterPasswordUnlocked(vault.summary.id);
+        } on Exception catch (e) {
+          AppDiagnostics.record(
+            'security.boot_session',
+            'Failed to persist boot session marker during enableQuickPin',
+            error: e,
+          );
+        }
+      }
       final vaults = await _repo.listVaults();
-      if (!_isSessionValid(lockGen, vault.summary.id)) return null;
+      if (!_isSessionValid(lockGen, vault.summary.id)) {
+        if (!_disposed &&
+            state.phase == VaultScreenPhase.locked &&
+            vaults.isNotEmpty) {
+          state = state.copyWith(vaults: vaults);
+        }
+        return null;
+      }
       final current = state.unlockedVaults[vault.summary.id] ?? vault;
-      final updatedSummary = current.summary.copyWith(pinEnabled: true);
+      final updatedSummary =
+          vaults.where((v) => v.id == vault.summary.id).firstOrNull ??
+              current.summary.copyWith(pinEnabled: true);
       final nextMap = Map<String, UnlockedVault>.from(state.unlockedVaults)
         ..[vault.summary.id] = current.copyWith(summary: updatedSummary);
       state = state.copyWith(vaults: vaults, unlockedVaults: nextMap);
@@ -3530,9 +3587,18 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     final lockGen = _lockGeneration;
     await _repo.disableQuickPin(vault.summary);
     final vaults = await _repo.listVaults();
-    if (!_isSessionValid(lockGen, vault.summary.id)) return;
+    if (!_isSessionValid(lockGen, vault.summary.id)) {
+      if (!_disposed &&
+          state.phase == VaultScreenPhase.locked &&
+          vaults.isNotEmpty) {
+        state = state.copyWith(vaults: vaults);
+      }
+      return;
+    }
     final current = state.unlockedVaults[vault.summary.id] ?? vault;
-    final updatedSummary = current.summary.copyWith(pinEnabled: false);
+    final updatedSummary =
+        vaults.where((v) => v.id == vault.summary.id).firstOrNull ??
+            current.summary.copyWith(pinEnabled: false);
     final nextMap = Map<String, UnlockedVault>.from(state.unlockedVaults)
       ..[vault.summary.id] = current.copyWith(summary: updatedSummary);
     state = state.copyWith(vaults: vaults, unlockedVaults: nextMap);
@@ -3565,14 +3631,17 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
       final vaults = await _repo.listVaults();
       if (!_isSessionValid(lockGen, vault.summary.id)) return null;
       final current = state.unlockedVaults[vault.summary.id] ?? vault;
+      final freshSummary =
+          vaults.where((v) => v.id == vault.summary.id).firstOrNull ??
+              updated.summary;
       final nextMap = Map<String, UnlockedVault>.from(state.unlockedVaults)
         ..[vault.summary.id] = current.copyWith(
-          summary: updated.summary,
+          summary: freshSummary,
           header: updated.header,
         );
       state = state.copyWith(vaults: vaults, unlockedVaults: nextMap);
-      if (updated.summary.webDavEnabled) {
-        _scheduleAutoSync(updated.summary.id);
+      if (freshSummary.webDavEnabled) {
+        _scheduleAutoSync(vault.summary.id);
       }
       return null;
     } catch (e) {
@@ -3589,14 +3658,21 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
 
   Future<void> saveWebDavConfig(String vaultId, WebDavConfig config) async {
     await _repo.keyStore.saveWebDavConfig(vaultId, config);
+    if (_disposed) return;
     _repo.saveWebDavSyncValidator(vaultId, null);
     final target = state.vaults.where((v) => v.id == vaultId).firstOrNull;
     if (target != null) {
-      final updatedSummary = target.copyWith(webDavEnabled: true);
-      final vaults = await _repo.updateSummary(updatedSummary);
+      final vaults = await _repo.patchSummary(
+        vaultId,
+        (v) => v.copyWith(webDavEnabled: true),
+      );
+      if (_disposed) return;
+      final patchedSummary =
+          vaults.where((v) => v.id == vaultId).firstOrNull ??
+              target.copyWith(webDavEnabled: true);
       final nextMap = Map<String, UnlockedVault>.from(state.unlockedVaults);
       if (nextMap.containsKey(vaultId)) {
-        nextMap[vaultId] = nextMap[vaultId]!.copyWith(summary: updatedSummary);
+        nextMap[vaultId] = nextMap[vaultId]!.copyWith(summary: patchedSummary);
       }
       state = state.copyWith(vaults: vaults, unlockedVaults: nextMap);
     }
@@ -3645,11 +3721,20 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
     await _repo.keyStore.saveWebDavConfig(imported.summary.id, config);
     _repo.saveWebDavSyncValidator(imported.summary.id, restored.remoteValidator);
     _startupPulledVaultIds.add(imported.summary.id);
-    final updatedSummary = imported.summary.copyWith(
-      webDavEnabled: true,
-      lastSyncedAt: DateTime.now().toUtc(),
+    final syncAt = DateTime.now().toUtc();
+    final vaults = await _repo.patchSummary(
+      imported.summary.id,
+      (v) => v.copyWith(
+        webDavEnabled: true,
+        lastSyncedAt: syncAt,
+      ),
     );
-    final vaults = await _repo.updateSummary(updatedSummary);
+    final updatedSummary =
+        vaults.where((v) => v.id == imported.summary.id).firstOrNull ??
+            imported.summary.copyWith(
+              webDavEnabled: true,
+              lastSyncedAt: syncAt,
+            );
     if (_disposed || _lockGeneration != lockGen) {
       _discardUnlockedVault(imported);
       throw WebDavSyncException('恢复期间保险库已锁定，已取消打开');
@@ -3855,10 +3940,11 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
               : result.mergedData;
       final updatedSummary =
           latestVault.summary.copyWith(lastSyncedAt: result.syncedAt);
-      final vaults = await _repo.updateSummary(updatedSummary);
-      if (_disposed ||
-          state.phase != VaultScreenPhase.unlocked ||
-          !state.unlockedVaults.containsKey(vaultId)) {
+      await _repo.patchSummary(
+        vaultId,
+        (v) => v.copyWith(lastSyncedAt: result.syncedAt),
+      );
+      if (!_isSessionValid(lockGen, vaultId)) {
         if (!_disposed) {
           _startupPulledVaultIds.remove(vaultId);
         }
@@ -3907,6 +3993,12 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
         latestVault.data.items,
         finalData.items,
       );
+      if (!_isSessionValid(lockGen, vaultId)) {
+        if (!_disposed) {
+          _startupPulledVaultIds.remove(vaultId);
+        }
+        return;
+      }
       final currentVault = state.unlockedVaults[vaultId] ?? latestVault;
       final reconciledFinalData =
           !identical(currentVault.data.items, latestVault.data.items)
@@ -3919,7 +4011,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
               : finalData;
       final mergedSummary =
           currentVault.summary.copyWith(lastSyncedAt: result.syncedAt);
-      final nextVaults = vaults
+      final nextVaults = state.vaults
           .map((v) => v.id == vaultId ? mergedSummary : v)
           .toList(growable: false);
       final nextMap = Map<String, UnlockedVault>.from(state.unlockedVaults)
@@ -3993,7 +4085,10 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
               : result.mergedData;
       final updatedSummary =
           latestVault.summary.copyWith(lastSyncedAt: result.syncedAt);
-      final vaults = await _repo.updateSummary(updatedSummary);
+      await _repo.patchSummary(
+        vaultId,
+        (v) => v.copyWith(lastSyncedAt: result.syncedAt),
+      );
       if (!_isSessionValid(lockGen, vaultId)) {
         throw WebDavSyncException('同步期间保险库已锁定');
       }
@@ -4064,9 +4159,14 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
                   incomingUpdatedAt: finalData.updatedAt,
                 )
               : finalData;
+      final mergedSummary =
+          currentAfterWrite.summary.copyWith(lastSyncedAt: result.syncedAt);
+      final nextVaults = state.vaults
+          .map((v) => v.id == vaultId ? mergedSummary : v)
+          .toList(growable: false);
       final nextMap = Map<String, UnlockedVault>.from(state.unlockedVaults)
         ..[vaultId] = currentAfterWrite.copyWith(
-          summary: updatedSummary,
+          summary: mergedSummary,
           header: effectiveHeader,
           data: reconciledFinalData,
         );
@@ -4075,7 +4175,7 @@ class VaultSessionNotifier extends Notifier<VaultSessionState> {
               ? '，附件 ↓${result.downloadedAttachments}/↑${result.uploadedAttachments}'
               : '';
       state = state.copyWith(
-        vaults: vaults,
+        vaults: nextVaults,
         unlockedVaults: nextMap,
         lastSyncMessage:
             '${result.incrementalUsed ? '增量同步成功' : '同步成功'}：下载 ${result.downloadedItems} 项，上传 ${result.uploadedItems} 项$attSuffix',

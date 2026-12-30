@@ -390,6 +390,26 @@ select:disabled {
   border-color: var(--ok-border);
 }
 
+.banner-with-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.banner-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.banner-action-btn {
+  flex-shrink: 0;
+  padding: 4px 9px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
 .credentials-list {
   display: flex;
   flex-direction: column;

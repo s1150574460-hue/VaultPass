@@ -675,7 +675,7 @@ class VaultRepository {
   }
 
   Future<List<VaultSummary>> listVaults() async {
-    final summaries = await _readRawVaultIndex();
+    final summaries = await _withIndexLock(_readRawVaultIndex);
     if (summaries.isEmpty) return [];
     final existsList = await Future.wait(
       summaries.map((v) => File(v.filePath).exists()),
@@ -1159,10 +1159,26 @@ class VaultRepository {
   }
 
   Future<List<VaultSummary>> updateSummary(VaultSummary updated) async {
+    return patchSummary(updated.id, (_) => updated);
+  }
+
+  Future<List<VaultSummary>> patchSummary(
+    String vaultId,
+    VaultSummary Function(VaultSummary current) transform,
+  ) async {
     return _withIndexLock(() async {
       final rawList = await _readRawVaultIndex();
-      final nextRaw = rawList.map((v) => v.id == updated.id ? updated : v).toList();
-      await _saveVaultIndex(nextRaw);
+      var matched = false;
+      final nextRaw = rawList.map((v) {
+        if (v.id == vaultId) {
+          matched = true;
+          return transform(v);
+        }
+        return v;
+      }).toList();
+      if (matched) {
+        await _saveVaultIndex(nextRaw);
+      }
       final existsList = await Future.wait(
         nextRaw.map((v) => File(v.filePath).exists()),
       );
@@ -1254,7 +1270,10 @@ class VaultRepository {
       await _keyStore.deleteDek(vault.summary.id);
       await PlatformBridge.deleteHardwareKey(vault.summary.id);
     }
-    await updateSummary(vault.summary.copyWith(biometricEnabled: enabled));
+    await patchSummary(
+      vault.summary.id,
+      (v) => v.copyWith(biometricEnabled: enabled),
+    );
   }
 
   Future<void> saveHardwareBiometricDek(
@@ -1263,13 +1282,19 @@ class VaultRepository {
   ) async {
     await _keyStore.saveHardwareEnvelope(summary.id, envelope);
     await _keyStore.deleteLegacyDek(summary.id);
-    await updateSummary(summary.copyWith(biometricEnabled: true));
+    await patchSummary(
+      summary.id,
+      (v) => v.copyWith(biometricEnabled: true),
+    );
   }
 
   Future<void> disableBiometricForSummary(VaultSummary summary) async {
     await _keyStore.deleteDek(summary.id);
     await PlatformBridge.deleteHardwareKey(summary.id);
-    await updateSummary(summary.copyWith(biometricEnabled: false));
+    await patchSummary(
+      summary.id,
+      (v) => v.copyWith(biometricEnabled: false),
+    );
   }
 
   Future<String> getBiometricBackingMode(String vaultId) async {
@@ -1310,7 +1335,10 @@ class VaultRepository {
           failedAttempts: 0,
         ),
       );
-      await updateSummary(vault.summary.copyWith(pinEnabled: true));
+      await patchSummary(
+        vault.summary.id,
+        (v) => v.copyWith(pinEnabled: true),
+      );
     } finally {
       VaultCrypto.zeroize(kek);
     }
@@ -1318,7 +1346,10 @@ class VaultRepository {
 
   Future<void> disableQuickPin(VaultSummary summary) async {
     await _keyStore.deletePinEnvelope(summary.id);
-    await updateSummary(summary.copyWith(pinEnabled: false));
+    await patchSummary(
+      summary.id,
+      (v) => v.copyWith(pinEnabled: false),
+    );
   }
 
   Future<UnlockedVault> unlockWithPin(
@@ -1331,7 +1362,10 @@ class VaultRepository {
     try {
       final envelope = await _keyStore.readPinEnvelope(summary.id);
       if (envelope == null) {
-        await updateSummary(summary.copyWith(pinEnabled: false));
+        await patchSummary(
+          summary.id,
+          (v) => v.copyWith(pinEnabled: false),
+        );
         throw VaultDecryptionException('未找到 PIN 码凭据，请使用主密码解锁');
       }
       if (envelope.failedAttempts >= maxPinFailedAttempts) {
@@ -1761,8 +1795,14 @@ class VaultRepository {
       header: updatedHeader,
     );
     await _saveHeaderOnly(updatedVault, updatedHeader);
-    await updateSummary(updatedSummary);
-    return updatedVault;
+    final vaults = await patchSummary(
+      vault.summary.id,
+      (v) => v.copyWith(name: trimmed),
+    );
+    final freshSummary =
+        vaults.where((v) => v.id == vault.summary.id).firstOrNull ??
+            updatedSummary;
+    return updatedVault.copyWith(summary: freshSummary);
   }
 
   Future<void> deleteVault(String vaultId) async {

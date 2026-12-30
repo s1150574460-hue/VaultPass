@@ -9,6 +9,8 @@ import 'hlc.dart';
 class HlcMergeEngine {
   static final Sha256 _sha256 = Sha256();
   static final Expando<String> _itemHashCache = Expando<String>('hlcItemHash');
+  static final Expando<String> _legacyItemHashCache =
+      Expando<String>('hlcLegacyItemHash');
   static const String kTitle = 'title';
   static const String kSubtitle = 'subtitle';
   static const String kCategory = 'category';
@@ -115,7 +117,7 @@ class HlcMergeEngine {
       for (final a in next.attachments) {
         map[attachmentKey(a.id)] = hlcStr;
       }
-      return next.copyWith(itemHlc: hlcStr, fieldHlcs: map);
+      return next.copyWith(itemHlc: hlcStr, fieldHlcs: _sortedFieldHlcs(map));
     }
 
     final prevBaseHlcStr = effectiveItemHlc(previous).toString();
@@ -187,7 +189,7 @@ class HlcMergeEngine {
       }
     }
 
-    return next.copyWith(itemHlc: hlcStr, fieldHlcs: map);
+    return next.copyWith(itemHlc: hlcStr, fieldHlcs: _sortedFieldHlcs(map));
   }
 
   static HlcTimestamp _effectiveFieldHlcWithBase(
@@ -502,28 +504,80 @@ class HlcMergeEngine {
     );
   }
 
-  /// Canonical SHA-256 hash of [item] used by remote `manifest.json` diffing.
-  /// Memoized per immutable [VaultItem] instance to avoid O(N) re-hashing on every sync.
-  static Future<String> computeItemHash(VaultItem item) async {
-    final cached = _itemHashCache[item];
-    if (cached != null) return cached;
-    final json = item.toJson();
-    final rawHlcs = json['fieldHlcs'];
-    if (rawHlcs is Map && rawHlcs.isNotEmpty) {
-      final sortedKeys = rawHlcs.keys.map((e) => e.toString()).toList()..sort();
-      json['fieldHlcs'] = <String, Object?>{
-        for (final k in sortedKeys) k: rawHlcs[k],
-      };
+  static bool _isFieldHlcsSorted(Map<String, String> fieldHlcs) {
+    if (fieldHlcs.length <= 1) return true;
+    String? prev;
+    for (final key in fieldHlcs.keys) {
+      if (prev != null && key.compareTo(prev) < 0) return false;
+      prev = key;
     }
+    return true;
+  }
+
+  static Map<String, String> _sortedFieldHlcs(Map<String, String> fieldHlcs) {
+    if (_isFieldHlcsSorted(fieldHlcs)) return fieldHlcs;
+    final sortedKeys = fieldHlcs.keys.toList()..sort();
+    return <String, String>{
+      for (final k in sortedKeys) k: fieldHlcs[k]!,
+    };
+  }
+
+  /// Canonical JSON representation of [item] with `fieldHlcs` keys sorted
+  /// lexicographically so hashes and encrypted `.vpi` payloads are deterministic.
+  static Map<String, dynamic> canonicalItemJson(VaultItem item) {
+    final json = item.toJson();
+    if (item.fieldHlcs.length > 1 && !_isFieldHlcsSorted(item.fieldHlcs)) {
+      json['fieldHlcs'] = _sortedFieldHlcs(item.fieldHlcs);
+    }
+    return json;
+  }
+
+  static Future<String> _sha256Json(Map<String, dynamic> json) async {
     final encoded = utf8.encode(jsonEncode(json));
     final digest = await _sha256.hash(encoded);
     final sb = StringBuffer();
     for (final b in digest.bytes) {
       sb.write(b.toRadixString(16).padLeft(2, '0'));
     }
-    final hash = sb.toString();
+    return sb.toString();
+  }
+
+  /// Canonical SHA-256 hash of [item] used by remote `manifest.json` diffing.
+  /// Memoized per immutable [VaultItem] instance to avoid O(N) re-hashing on every sync.
+  static Future<String> computeItemHash(VaultItem item) async {
+    final cached = _itemHashCache[item];
+    if (cached != null) return cached;
+    final hash = await _sha256Json(canonicalItemJson(item));
     _itemHashCache[item] = hash;
+    if (_isFieldHlcsSorted(item.fieldHlcs)) {
+      _legacyItemHashCache[item] = hash;
+    }
     return hash;
+  }
+
+  /// Legacy pre-v2.5.0 SHA-256 hash preserving original `fieldHlcs` insertion order.
+  /// Used for backward-compatible verification of remote manifests written before v2.5.0.
+  static Future<String> computeLegacyItemHash(VaultItem item) async {
+    final cached = _legacyItemHashCache[item];
+    if (cached != null) return cached;
+    if (_isFieldHlcsSorted(item.fieldHlcs)) {
+      return computeItemHash(item);
+    }
+    final hash = await _sha256Json(item.toJson());
+    _legacyItemHashCache[item] = hash;
+    return hash;
+  }
+
+  /// Returns whether [item] matches [expectedHash] using the canonical hash,
+  /// and optionally the legacy unsorted-`fieldHlcs` hash for pre-v2.5.0 manifests.
+  static Future<bool> matchesItemHash(
+    VaultItem item,
+    String expectedHash, {
+    bool allowLegacyHash = true,
+  }) async {
+    if (await computeItemHash(item) == expectedHash) return true;
+    if (!allowLegacyHash || _isFieldHlcsSorted(item.fieldHlcs)) return false;
+    return await computeLegacyItemHash(item) == expectedHash;
   }
 
   static bool _mapEquals(Map<String, String> a, Map<String, String> b) {

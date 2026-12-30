@@ -199,6 +199,13 @@ ${entries.join('\n')}
         return http.Response('', existed ? 204 : 201, headers: respHeaders);
       }
 
+      if (method == 'DELETE') {
+        final existed = files.remove(path) != null;
+        etags.remove(path);
+        lastModified.remove(path);
+        return http.Response('', existed ? 204 : 404);
+      }
+
       return http.Response('', 404);
     });
   }
@@ -1751,6 +1758,615 @@ void main() {
             container.read(vaultSessionProvider).unlockedVaults[vaultId]!;
         await notifier.syncVaultWithWebDav(unlockedNow);
         expect(repo.readWebDavSyncValidator(vaultId), isNull);
+      } finally {
+        repo.closeAllStores();
+        if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+      }
+    });
+  });
+
+  group('Pre-v2.5.0 legacy item hash backward compatibility', () {
+    const davCfg = WebDavConfig(
+      serverUrl: 'https://dav.example.com/dav',
+      username: 'u',
+      password: 'p',
+      remoteFolder: 'VaultPass',
+    );
+
+    Future<String> encryptRawVpi(
+      VaultItem item, {
+      required Uint8List dek,
+      required Map<String, dynamic> serializedItem,
+    }) async {
+      final plainBytes = Uint8List.fromList(
+        utf8.encode(jsonEncode({'v': 2, 'item': serializedItem})),
+      );
+      final blob = await VaultCrypto.encryptAesGcm(
+        plainBytes,
+        dek,
+        aad: Uint8List.fromList(
+          utf8.encode('vpi:2|${item.vaultId}|${item.id}|${item.itemHlc}'),
+        ),
+      );
+      return jsonEncode({
+        'magic': 'VAULTPASS_VPI',
+        'v': 2,
+        'vaultId': item.vaultId,
+        'itemId': item.id,
+        'itemHlc': item.itemHlc,
+        'blob': blob.toJson(),
+      });
+    }
+
+    Future<Map<String, dynamic>> decryptRawVpiItem(
+      List<int> rawBytes, {
+      required String vaultId,
+      required String itemId,
+      required Uint8List dek,
+    }) async {
+      final env = jsonDecode(utf8.decode(rawBytes)) as Map<String, dynamic>;
+      final itemHlc = env['itemHlc'] as String;
+      final blob = EncryptedBlob.fromJson(env['blob'] as Map<String, dynamic>);
+      final plain = await VaultCrypto.decryptAesGcm(
+        blob,
+        dek,
+        aad: Uint8List.fromList(
+          utf8.encode('vpi:2|$vaultId|$itemId|$itemHlc'),
+        ),
+      );
+      final payload = jsonDecode(utf8.decode(plain)) as Map<String, dynamic>;
+      return payload['item'] as Map<String, dynamic>;
+    }
+
+    VaultItem buildUnsortedLegacyItem({
+      required String vaultId,
+      required String id,
+      required String hlc,
+      required DateTime time,
+      String title = 'Legacy Site',
+      String password = 'LegacyPassword#1',
+    }) {
+      return VaultItem(
+        id: id,
+        vaultId: vaultId,
+        category: ItemCategory.login,
+        title: title,
+        fields: [
+          ItemField(
+            id: 'password',
+            label: '密码',
+            value: password,
+            type: FieldType.password,
+            isSensitive: true,
+          ),
+        ],
+        createdAt: time,
+        updatedAt: time,
+        itemHlc: hlc,
+        // Unsorted insertion order matching pre-v2.5.0 stampItemChanges output.
+        fieldHlcs: <String, String>{
+          HlcMergeEngine.kTitle: hlc,
+          HlcMergeEngine.kSubtitle: hlc,
+          HlcMergeEngine.kCategory: hlc,
+          HlcMergeEngine.fieldKey('password'): hlc,
+        },
+      );
+    }
+
+    test('hash helpers distinguish legacy unsorted vs canonical sorted fieldHlcs',
+        () async {
+      final t0 = DateTime.utc(2026, 12, 7, 6, 0);
+      final hlc = HlcTimestamp.fromLegacyDateTime(t0, nodeId: 'dev_legacy')
+          .toString();
+      final legacyItem = buildUnsortedLegacyItem(
+        vaultId: 'v-hash',
+        id: 'item-legacy',
+        hlc: hlc,
+        time: t0,
+      );
+
+      final canonicalHash = await HlcMergeEngine.computeItemHash(legacyItem);
+      final legacyHash = await HlcMergeEngine.computeLegacyItemHash(legacyItem);
+
+      expect(canonicalHash, isNot(equals(legacyHash)));
+      expect(await HlcMergeEngine.matchesItemHash(legacyItem, canonicalHash),
+          isTrue);
+      expect(
+          await HlcMergeEngine.matchesItemHash(legacyItem, legacyHash), isTrue);
+      expect(
+          await HlcMergeEngine.matchesItemHash(
+            legacyItem,
+            legacyHash,
+            allowLegacyHash: false,
+          ),
+          isFalse);
+      expect(
+          await HlcMergeEngine.matchesItemHash(legacyItem, '0' * 64), isFalse);
+
+      final stamped = HlcMergeEngine.stampItemChanges(
+        next: legacyItem.copyWith(itemHlc: '', fieldHlcs: const {}),
+        hlc: HlcTimestamp.parse(hlc),
+      );
+      final stampedKeys = stamped.fieldHlcs.keys.toList();
+      expect(stampedKeys, equals(List<String>.from(stampedKeys)..sort()));
+      expect(
+        await HlcMergeEngine.computeItemHash(stamped),
+        equals(await HlcMergeEngine.computeLegacyItemHash(stamped)),
+      );
+    });
+
+    test(
+        'pull, sync (with canonical upgrade), and restore succeed on pre-v2.5.0 manifest',
+        () async {
+      final tmpDir = await Directory.systemTemp.createTemp('vp_legacy_hash_');
+      final repo = VaultRepository(
+        keyStore: _MemKeyStore(),
+        rootDirProvider: () async => tmpDir,
+      );
+      final server = _MemDavServer();
+      final service = WebDavSyncService(client: server.buildClient());
+      const pwd = 'LegacySyncMaster#2026';
+
+      try {
+        final vault = await repo.createVault(
+          name: 'Legacy Vault',
+          masterPassword: pwd,
+        );
+        final vaultId = vault.summary.id;
+        final t0 = DateTime.utc(2026, 12, 7, 6, 0);
+        final hlc = HlcTimestamp.fromLegacyDateTime(t0, nodeId: 'dev_old')
+            .toString();
+        final legacyItem = buildUnsortedLegacyItem(
+          vaultId: vaultId,
+          id: 'item-1',
+          hlc: hlc,
+          time: t0,
+        );
+        final legacyHash = await HlcMergeEngine.computeLegacyItemHash(legacyItem);
+        final canonicalHash = await HlcMergeEngine.computeItemHash(legacyItem);
+        expect(legacyHash, isNot(equals(canonicalHash)));
+
+        final vpiPath = '/dav/VaultPass/${vaultId}_v2/items/item-1.vpi';
+        final manifestPath = '/dav/VaultPass/${vaultId}_v2/manifest.json';
+        server.collections.addAll({
+          '/dav/VaultPass/${vaultId}_v2',
+          '/dav/VaultPass/${vaultId}_v2/items',
+        });
+        server.files[vpiPath] = utf8.encode(
+          await encryptRawVpi(
+            legacyItem,
+            dek: vault.dek,
+            serializedItem: legacyItem.toJson(),
+          ),
+        );
+        final manifest = RemoteSyncManifest(
+          vaultId: vaultId,
+          header: vault.header,
+          updatedAt: t0,
+          items: {
+            'item-1': RemoteManifestItemEntry(
+              hlc: hlc,
+              hash: legacyHash,
+              deleted: false,
+            ),
+          },
+        );
+        server.files[manifestPath] = utf8.encode(jsonEncode(manifest.toJson()));
+        server.etags[manifestPath] = server.nextEtag();
+
+        // 1. pullVaultIncremental downloads and merges legacy item without hash error.
+        final pullRes = await service.pullVaultIncremental(
+          localData: VaultData(vaultId: vaultId, items: const [], updatedAt: t0),
+          dek: vault.dek,
+          config: davCfg,
+        );
+        expect(pullRes.downloadedItems, 1);
+        expect(pullRes.mergedData.items.single.id, 'item-1');
+
+        // 2. pullVaultIncremental skips downloading when local already matches legacy hash.
+        server.log.clear();
+        final pullSkipRes = await service.pullVaultIncremental(
+          localData: VaultData(
+            vaultId: vaultId,
+            items: [legacyItem],
+            updatedAt: t0,
+          ),
+          dek: vault.dek,
+          config: davCfg,
+        );
+        expect(pullSkipRes.downloadedItems, 0);
+        expect(
+          server.log.where((e) => e.$1 == 'GET' && e.$2.endsWith('.vpi')),
+          isEmpty,
+        );
+
+        // 3. downloadRemoteVaultBundle restores pre-v2.5.0 backup cleanly.
+        final restored = await service.downloadRemoteVaultBundle(
+          config: davCfg,
+          vaultId: vaultId,
+          masterPassword: pwd,
+          useIsolate: false,
+        );
+        expect(restored.data.items.single.id, 'item-1');
+        expect(restored.data.items.single.title, 'Legacy Site');
+
+        // 4. syncVaultIncremental succeeds and upgrades manifest to canonical hash + blobName
+        //    with sorted fieldHlcs inside the uploaded .vpi.
+        final syncRes = await service.syncVaultIncremental(
+          localData: VaultData(
+            vaultId: vaultId,
+            items: [legacyItem],
+            updatedAt: t0,
+          ),
+          header: vault.header,
+          dek: vault.dek,
+          config: davCfg,
+        );
+        expect(syncRes.uploadedItems, 1);
+        final upgradedManifest = RemoteSyncManifest.fromJson(
+          jsonDecode(utf8.decode(server.files[manifestPath]!))
+              as Map<String, dynamic>,
+        );
+        final upgradedEntry = upgradedManifest.items['item-1']!;
+        expect(upgradedEntry.hash, equals(canonicalHash));
+        expect(upgradedEntry.blobName, isNotNull);
+        expect(server.files.containsKey(vpiPath), isFalse);
+        final upgradedBlobBytes =
+            server.files['/dav/VaultPass/${vaultId}_v2/items/${upgradedEntry.blobName}']!;
+        final upgradedItemJson = await decryptRawVpiItem(
+          upgradedBlobBytes,
+          vaultId: vaultId,
+          itemId: 'item-1',
+          dek: vault.dek,
+        );
+        final uploadedHlcKeys =
+            (upgradedItemJson['fieldHlcs'] as Map<String, dynamic>)
+                .keys
+                .toList();
+        expect(
+          uploadedHlcKeys,
+          equals(List<String>.from(uploadedHlcKeys)..sort()),
+        );
+
+        // 5. Subsequent syncVaultIncremental is a complete no-op (0 downloads, 0 uploads).
+        server.log.clear();
+        final syncRes2 = await service.syncVaultIncremental(
+          localData: syncRes.mergedData,
+          header: vault.header,
+          dek: vault.dek,
+          config: davCfg,
+        );
+        expect(syncRes2.downloadedItems, 0);
+        expect(syncRes2.uploadedItems, 0);
+        expect(
+          server.log.where((e) => e.$1 == 'GET' && e.$2.endsWith('.vpi')),
+          isEmpty,
+        );
+        expect(
+          server.log.where((e) => e.$1 == 'PUT' && e.$2.endsWith('.vpi')),
+          isEmpty,
+        );
+
+        VaultCrypto.zeroize(vault.dek);
+      } finally {
+        repo.closeAllStores();
+        if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+      }
+    });
+
+    test(
+        'pull, sync, and restore still reject blob matching neither canonical nor legacy hash',
+        () async {
+      final tmpDir = await Directory.systemTemp.createTemp('vp_bad_hash_');
+      final repo = VaultRepository(
+        keyStore: _MemKeyStore(),
+        rootDirProvider: () async => tmpDir,
+      );
+      final server = _MemDavServer();
+      final service = WebDavSyncService(client: server.buildClient());
+      const pwd = 'BadHashMaster#2026';
+
+      try {
+        final vault = await repo.createVault(
+          name: 'Bad Hash Vault',
+          masterPassword: pwd,
+        );
+        final vaultId = vault.summary.id;
+        final t0 = DateTime.utc(2026, 12, 7, 6, 0);
+        final hlc = HlcTimestamp.fromLegacyDateTime(t0, nodeId: 'dev_old')
+            .toString();
+        final legacyItem = buildUnsortedLegacyItem(
+          vaultId: vaultId,
+          id: 'item-1',
+          hlc: hlc,
+          time: t0,
+        );
+        final swappedItem = legacyItem.copyWith(title: 'Overwritten Title');
+
+        server.collections.addAll({
+          '/dav/VaultPass/${vaultId}_v2',
+          '/dav/VaultPass/${vaultId}_v2/items',
+        });
+        server.files['/dav/VaultPass/${vaultId}_v2/items/item-1.vpi'] =
+            utf8.encode(
+          await encryptRawVpi(
+            swappedItem,
+            dek: vault.dek,
+            serializedItem: swappedItem.toJson(),
+          ),
+        );
+        final manifest = RemoteSyncManifest(
+          vaultId: vaultId,
+          header: vault.header,
+          updatedAt: t0,
+          items: {
+            'item-1': RemoteManifestItemEntry(
+              hlc: hlc,
+              hash: 'f' * 64,
+              deleted: false,
+            ),
+          },
+        );
+        final manifestPath = '/dav/VaultPass/${vaultId}_v2/manifest.json';
+        server.files[manifestPath] = utf8.encode(jsonEncode(manifest.toJson()));
+        server.etags[manifestPath] = server.nextEtag();
+
+        await expectLater(
+          () => service.pullVaultIncremental(
+            localData: VaultData(
+              vaultId: vaultId,
+              items: const [],
+              updatedAt: t0,
+            ),
+            dek: vault.dek,
+            config: davCfg,
+          ),
+          throwsA(
+            isA<WebDavSyncException>().having(
+              (e) => e.message,
+              'message',
+              contains('哈希校验失败'),
+            ),
+          ),
+        );
+
+        await expectLater(
+          () => service.syncVaultIncremental(
+            localData: VaultData(
+              vaultId: vaultId,
+              items: const [],
+              updatedAt: t0,
+            ),
+            header: vault.header,
+            dek: vault.dek,
+            config: davCfg,
+          ),
+          throwsA(
+            isA<WebDavSyncException>().having(
+              (e) => e.message,
+              'message',
+              contains('哈希校验失败'),
+            ),
+          ),
+        );
+
+        await expectLater(
+          () => service.downloadRemoteVaultBundle(
+            config: davCfg,
+            vaultId: vaultId,
+            masterPassword: pwd,
+            useIsolate: false,
+          ),
+          throwsA(
+            isA<WebDavSyncException>().having(
+              (e) => e.message,
+              'message',
+              contains('哈希校验失败'),
+            ),
+          ),
+        );
+
+        VaultCrypto.zeroize(vault.dek);
+      } finally {
+        repo.closeAllStores();
+        if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+      }
+    });
+
+    test(
+        'rejects legacy hash when blobName is present and rejects spoofed entry.hlc',
+        () async {
+      final tmpDir = await Directory.systemTemp.createTemp('vp_strict_hash_');
+      final repo = VaultRepository(
+        keyStore: _MemKeyStore(),
+        rootDirProvider: () async => tmpDir,
+      );
+      final server = _MemDavServer();
+      final service = WebDavSyncService(client: server.buildClient());
+      const pwd = 'StrictHashMaster#2026';
+
+      try {
+        final vault = await repo.createVault(
+          name: 'Strict Hash Vault',
+          masterPassword: pwd,
+        );
+        final vaultId = vault.summary.id;
+        final t0 = DateTime.utc(2026, 12, 7, 6, 0);
+        final hlc = HlcTimestamp.fromLegacyDateTime(t0, nodeId: 'dev_old')
+            .toString();
+        final spoofedHlc = HlcTimestamp.fromLegacyDateTime(
+          t0.add(const Duration(minutes: 5)),
+          nodeId: 'dev_attacker',
+        ).toString();
+        final legacyItem = buildUnsortedLegacyItem(
+          vaultId: vaultId,
+          id: 'item-1',
+          hlc: hlc,
+          time: t0,
+        );
+        final legacyHash = await HlcMergeEngine.computeLegacyItemHash(legacyItem);
+        final canonicalHash = await HlcMergeEngine.computeItemHash(legacyItem);
+        final rawVpi = await encryptRawVpi(
+          legacyItem,
+          dek: vault.dek,
+          serializedItem: legacyItem.toJson(),
+        );
+        final manifestPath = '/dav/VaultPass/${vaultId}_v2/manifest.json';
+        server.collections.addAll({
+          '/dav/VaultPass/${vaultId}_v2',
+          '/dav/VaultPass/${vaultId}_v2/items',
+        });
+
+        Future<void> expectAllThreeReject() async {
+          await expectLater(
+            () => service.pullVaultIncremental(
+              localData: VaultData(
+                vaultId: vaultId,
+                items: const [],
+                updatedAt: t0,
+              ),
+              dek: vault.dek,
+              config: davCfg,
+            ),
+            throwsA(
+              isA<WebDavSyncException>().having(
+                (e) => e.message,
+                'message',
+                contains('哈希校验失败'),
+              ),
+            ),
+          );
+          await expectLater(
+            () => service.syncVaultIncremental(
+              localData: VaultData(
+                vaultId: vaultId,
+                items: const [],
+                updatedAt: t0,
+              ),
+              header: vault.header,
+              dek: vault.dek,
+              config: davCfg,
+            ),
+            throwsA(
+              isA<WebDavSyncException>().having(
+                (e) => e.message,
+                'message',
+                contains('哈希校验失败'),
+              ),
+            ),
+          );
+          await expectLater(
+            () => service.downloadRemoteVaultBundle(
+              config: davCfg,
+              vaultId: vaultId,
+              masterPassword: pwd,
+              useIsolate: false,
+            ),
+            throwsA(
+              isA<WebDavSyncException>().having(
+                (e) => e.message,
+                'message',
+                contains('哈希校验失败'),
+              ),
+            ),
+          );
+        }
+
+        // Case A: content-addressed blobName != null must reject legacy unsorted hash.
+        server.files['/dav/VaultPass/${vaultId}_v2/items/item-1_legacy.vpi'] =
+            utf8.encode(rawVpi);
+        server.files[manifestPath] = utf8.encode(
+          jsonEncode(
+            RemoteSyncManifest(
+              vaultId: vaultId,
+              header: vault.header,
+              updatedAt: t0,
+              items: {
+                'item-1': RemoteManifestItemEntry(
+                  hlc: hlc,
+                  hash: legacyHash,
+                  deleted: false,
+                  blobName: 'item-1_legacy.vpi',
+                ),
+              },
+            ).toJson(),
+          ),
+        );
+        server.etags[manifestPath] = server.nextEtag();
+        await expectAllThreeReject();
+
+        // Also ensure pre-download diff does not skip downloading when blobName != null
+        // and remote carries legacyHash matching localItem.
+        server.log.clear();
+        await expectLater(
+          () => service.pullVaultIncremental(
+            localData: VaultData(
+              vaultId: vaultId,
+              items: [legacyItem],
+              updatedAt: t0,
+            ),
+            dek: vault.dek,
+            config: davCfg,
+          ),
+          throwsA(
+            isA<WebDavSyncException>().having(
+              (e) => e.message,
+              'message',
+              contains('哈希校验失败'),
+            ),
+          ),
+        );
+        expect(
+          server.log.where((e) => e.$1 == 'GET' && e.$2.endsWith('.vpi')),
+          hasLength(1),
+        );
+
+        // Case B: valid hash with spoofed entry.hlc (legacy blobName == null).
+        server.files['/dav/VaultPass/${vaultId}_v2/items/item-1.vpi'] =
+            utf8.encode(rawVpi);
+        server.files[manifestPath] = utf8.encode(
+          jsonEncode(
+            RemoteSyncManifest(
+              vaultId: vaultId,
+              header: vault.header,
+              updatedAt: t0,
+              items: {
+                'item-1': RemoteManifestItemEntry(
+                  hlc: spoofedHlc,
+                  hash: legacyHash,
+                  deleted: false,
+                ),
+              },
+            ).toJson(),
+          ),
+        );
+        server.etags[manifestPath] = server.nextEtag();
+        await expectAllThreeReject();
+
+        // Case C: valid canonical hash with spoofed entry.hlc (blobName != null).
+        server.files['/dav/VaultPass/${vaultId}_v2/items/item-1_canon.vpi'] =
+            utf8.encode(rawVpi);
+        server.files[manifestPath] = utf8.encode(
+          jsonEncode(
+            RemoteSyncManifest(
+              vaultId: vaultId,
+              header: vault.header,
+              updatedAt: t0,
+              items: {
+                'item-1': RemoteManifestItemEntry(
+                  hlc: spoofedHlc,
+                  hash: canonicalHash,
+                  deleted: false,
+                  blobName: 'item-1_canon.vpi',
+                ),
+              },
+            ).toJson(),
+          ),
+        );
+        server.etags[manifestPath] = server.nextEtag();
+        await expectAllThreeReject();
+
+        VaultCrypto.zeroize(vault.dek);
       } finally {
         repo.closeAllStores();
         if (await tmpDir.exists()) await tmpDir.delete(recursive: true);

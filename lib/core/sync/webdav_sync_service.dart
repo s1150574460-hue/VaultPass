@@ -1264,10 +1264,12 @@ class WebDavSyncService {
               expectedItemId: itemId,
               dek: dek,
             );
-            final actualHash = await HlcMergeEngine.computeItemHash(item);
-            if (actualHash != entry.hash) {
-              throw WebDavSyncException('远端条目 $itemId 哈希校验失败，可能存在传输损坏或篡改');
-            }
+            await _verifyDownloadedItemMatchesManifest(
+              itemId: itemId,
+              item: item,
+              entry: entry,
+              errorMessage: '远端条目 $itemId 哈希校验失败，可能存在传输损坏或篡改',
+            );
             return item;
           },
         );
@@ -1480,6 +1482,22 @@ class WebDavSyncService {
   }) =>
       Uint8List.fromList(utf8.encode('vpi:2|$vaultId|$itemId|$itemHlc'));
 
+  static Future<void> _verifyDownloadedItemMatchesManifest({
+    required String itemId,
+    required VaultItem item,
+    required RemoteManifestItemEntry entry,
+    required String errorMessage,
+  }) async {
+    if (item.itemHlc != entry.hlc ||
+        !await HlcMergeEngine.matchesItemHash(
+          item,
+          entry.hash,
+          allowLegacyHash: entry.blobName == null,
+        )) {
+      throw WebDavSyncException(errorMessage);
+    }
+  }
+
   Future<String> _encryptItemEnvelope(
     VaultItem item, {
     required Uint8List dek,
@@ -1489,7 +1507,9 @@ class WebDavSyncService {
         ? item
         : item.copyWith(itemHlc: effectiveHlc);
     final plainBytes = Uint8List.fromList(
-      utf8.encode(jsonEncode({'v': 2, 'item': stampedItem.toJson()})),
+      utf8.encode(
+        jsonEncode({'v': 2, 'item': HlcMergeEngine.canonicalItemJson(stampedItem)}),
+      ),
     );
     try {
       final blob = await VaultCrypto.encryptAesGcm(
@@ -1884,7 +1904,6 @@ class WebDavSyncService {
           throw WebDavSyncException('远端同步清单与本地保险库 ID 不匹配');
         }
         _validateManifestDrift(remoteManifest);
-        _validateManifestDrift(remoteManifest);
 
         final nextValidator = _buildValidatorFromHeaders(
           getManifest.headers,
@@ -1909,8 +1928,11 @@ class WebDavSyncService {
             toDownloadIds.add(entry.key);
             continue;
           }
-          final localHash = await HlcMergeEngine.computeItemHash(localItem);
-          if (localHash != entry.value.hash) {
+          if (!await HlcMergeEngine.matchesItemHash(
+            localItem,
+            entry.value.hash,
+            allowLegacyHash: entry.value.blobName == null,
+          )) {
             toDownloadIds.add(entry.key);
           }
         }
@@ -1942,10 +1964,12 @@ class WebDavSyncService {
               expectedItemId: itemId,
               dek: dek,
             );
-            final actualHash = await HlcMergeEngine.computeItemHash(item);
-            if (actualHash != entry.hash) {
-              throw WebDavSyncException('远端条目 $itemId 哈希校验失败，可能存在并发覆盖或传输损坏');
-            }
+            await _verifyDownloadedItemMatchesManifest(
+              itemId: itemId,
+              item: item,
+              entry: entry,
+              errorMessage: '远端条目 $itemId 哈希校验失败，可能存在并发覆盖或传输损坏',
+            );
             _validateItemDrift(item);
             return item;
           },
@@ -2395,8 +2419,14 @@ class WebDavSyncService {
           );
           continue;
         }
+        final localItem = localMap[entry.key];
         final localHash = localHashes[entry.key];
-        if (localHash == null || localHash != entry.value.hash) {
+        final matchesRemote = localItem != null &&
+            (localHash == entry.value.hash ||
+                (entry.value.blobName == null &&
+                    await HlcMergeEngine.computeLegacyItemHash(localItem) ==
+                        entry.value.hash));
+        if (!matchesRemote) {
           toDownloadIds.add(entry.key);
         }
       }
@@ -2428,10 +2458,12 @@ class WebDavSyncService {
             expectedItemId: itemId,
             dek: dek,
           );
-          final actualHash = await HlcMergeEngine.computeItemHash(item);
-          if (actualHash != entry.hash) {
-            throw WebDavSyncException('远端条目 $itemId 哈希校验失败，可能存在并发覆盖或传输损坏');
-          }
+          await _verifyDownloadedItemMatchesManifest(
+            itemId: itemId,
+            item: item,
+            entry: entry,
+            errorMessage: '远端条目 $itemId 哈希校验失败，可能存在并发覆盖或传输损坏',
+          );
           _validateItemDrift(item);
           return item;
         },
@@ -2504,11 +2536,13 @@ class WebDavSyncService {
         );
         if (needsUpload) {
           toUploadItems.add((item: stamped, blobName: desiredBlobName));
-          if (remoteEntry?.blobName != null &&
-              remoteEntry!.blobName != desiredBlobName) {
-            supersededBlobs.add(
-              config.v2ItemBlobUri(vaultId, remoteEntry.blobName!),
-            );
+          if (remoteEntry != null) {
+            final prevUri = remoteEntry.blobName != null
+                ? config.v2ItemBlobUri(vaultId, remoteEntry.blobName!)
+                : config.v2ItemUri(vaultId, stamped.id);
+            if (prevUri != config.v2ItemBlobUri(vaultId, desiredBlobName)) {
+              supersededBlobs.add(prevUri);
+            }
           }
         }
       }
@@ -2864,9 +2898,10 @@ class WebDavSyncService {
       // Best-effort cleanup of superseded / purged remote .vpi blobs,
       // orphan retry blobs, and removed remote .vpa attachments AFTER manifest commit.
       final activeBlobUris = <Uri>{
-        for (final entry in nextManifestItems.values)
-          if (entry.blobName != null)
-            config.v2ItemBlobUri(vaultId, entry.blobName!),
+        for (final entry in nextManifestItems.entries)
+          entry.value.blobName != null
+              ? config.v2ItemBlobUri(vaultId, entry.value.blobName!)
+              : config.v2ItemUri(vaultId, entry.key),
       };
       final orphanRetryBlobs = uploadedBlobsAcrossAttempts
           .where((u) => !activeBlobUris.contains(u));
@@ -2876,7 +2911,7 @@ class WebDavSyncService {
         ...orphanRetryBlobs,
         for (final attId in removedRemoteAttIds)
           config.v2AttachmentUri(vaultId, attId),
-      };
+      }..removeAll(activeBlobUris);
       for (final oldUri in staleUris) {
         await _deleteRemoteQuietly(config, oldUri, auth);
       }

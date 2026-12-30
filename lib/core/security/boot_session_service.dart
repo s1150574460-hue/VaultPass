@@ -295,7 +295,15 @@ class BootSessionService {
         }
       }
       if (Platform.isAndroid) {
-        return await PlatformBridge.getSystemBootId();
+        final bootId = await PlatformBridge.getSystemBootId();
+        if (bootId == null || bootId.isEmpty) {
+          AppDiagnostics.record(
+            'security.boot_session',
+            'Android getSystemBootId returned null; enforcing Fail-Closed master unlock',
+          );
+          return null;
+        }
+        return bootId;
       }
       if (Platform.isLinux) {
         final file = File('/proc/sys/kernel/random/boot_id');
@@ -325,11 +333,11 @@ class BootSessionService {
         currentBootId.isEmpty) {
       return false;
     }
-    for (final prefix in const ['win:', 'darwin:']) {
+    for (final prefix in const ['win:', 'darwin:', 'android-time:']) {
       if (storedBootId.startsWith(prefix) && currentBootId.startsWith(prefix)) {
         final a = int.tryParse(storedBootId.substring(prefix.length));
         final b = int.tryParse(currentBootId.substring(prefix.length));
-        if (a == null || b == null) return false;
+        if (a == null || b == null || a <= 0 || b <= 0) return false;
         return (a - b).abs() <= 120;
       }
     }

@@ -3,6 +3,7 @@
 
   const isFirefox = typeof browser !== 'undefined' && !!browser.runtime;
   const api = isFirefox ? browser : chrome;
+  const EXPECTED_PROTOCOL_VERSION = 2;
 
   const siteHostEl = document.getElementById('siteHost');
   const statusBadgeEl = document.getElementById('statusBadge');
@@ -46,6 +47,7 @@
   let cooldownTimerId = null;
   let cooldownUntilMs = 0;
   let topLevelUnlockCooldownUntilMs = 0;
+  let isBackgroundStale = false;
 
   function clearCooldownTimer() {
     if (cooldownTimerId !== null) {
@@ -65,7 +67,7 @@
       clearCooldownTimer();
       const selected = getSelectedUnlockVault();
       if (selected) selected.cooldownUntilMs = 0;
-      showBanner(null, '');
+      clearOrRestoreStaleBanner();
       return;
     }
     const sec = Math.ceil(remMs / 1000);
@@ -342,14 +344,92 @@
     });
   }
 
-  function showBanner(kind, text) {
+  function showBanner(kind, text, options = null) {
     if (!text) {
       bannerEl.className = 'banner hidden';
       bannerEl.textContent = '';
       return;
     }
+    bannerEl.textContent = '';
+    if (
+      options &&
+      options.actionLabel &&
+      typeof options.onAction === 'function'
+    ) {
+      bannerEl.className = `banner banner-${kind} banner-with-action`;
+      const textEl = document.createElement('span');
+      textEl.className = 'banner-text';
+      textEl.textContent = text;
+      const actionBtn = document.createElement('button');
+      actionBtn.type = 'button';
+      actionBtn.className = 'btn btn-secondary banner-action-btn';
+      actionBtn.textContent = options.actionLabel;
+      actionBtn.addEventListener('click', () => {
+        actionBtn.disabled = true;
+        options.onAction();
+      });
+      bannerEl.appendChild(textEl);
+      bannerEl.appendChild(actionBtn);
+      return;
+    }
     bannerEl.className = `banner banner-${kind}`;
     bannerEl.textContent = text;
+  }
+
+  function isStaleBackgroundState(state) {
+    return !!(
+      state &&
+      typeof state === 'object' &&
+      typeof state.status === 'string' &&
+      state.ok !== false &&
+      (!Number.isInteger(state.protocolVersion) ||
+        state.protocolVersion < EXPECTED_PROTOCOL_VERSION)
+    );
+  }
+
+  function isUnknownUnlockActionError(res) {
+    return !!(
+      res &&
+      !res.ok &&
+      (res.code === 'UNKNOWN_ACTION' ||
+        (typeof res.error === 'string' &&
+          /未知操作[:：]\s*UNLOCK_VAULT/i.test(res.error)))
+    );
+  }
+
+  function reloadExtension() {
+    if (api.runtime && typeof api.runtime.reload === 'function') {
+      try {
+        api.runtime.reload();
+        return;
+      } catch (_) {
+        // Fallback banner below.
+      }
+    }
+    showBanner(
+      'err',
+      isFirefox
+        ? '无法自动重载扩展，请在 about:debugging#/runtime/this-firefox 中手动重新载入扩展。'
+        : '无法自动重载扩展，请在 chrome://extensions/ 或 edge://extensions/ 中手动点击刷新按钮。'
+    );
+  }
+
+  function showStaleBackgroundBanner(
+    kind = 'warn',
+    message = '检测到扩展后台脚本仍为旧版缓存，请点击「重载扩展」或在浏览器扩展管理页刷新后再使用解锁等新功能。'
+  ) {
+    showBanner(kind, message, {
+      actionLabel: '重载扩展',
+      onAction: reloadExtension,
+    });
+  }
+
+  function clearOrRestoreStaleBanner() {
+    if (isBackgroundStale && cooldownUntilMs <= Date.now()) {
+      showStaleBackgroundBanner();
+    } else {
+      showBanner(null, '');
+    }
   }
 
   async function tryWriteClipboard(text) {
@@ -723,6 +803,8 @@
     clearCooldownTimer();
     const state = preloadedState || (await sendMessage({ type: 'GET_STATUS' }));
     if (reqId !== refreshRequestId) return;
+    const staleBg = isStaleBackgroundState(state);
+    isBackgroundStale = staleBg;
 
     unpairBtnEl.classList.toggle('hidden', !state.paired);
     pairSectionEl.classList.add('hidden');
@@ -733,6 +815,9 @@
     if (state.status === 'pairing_required' || state.status === 'verifying_pair') {
       setBadge('warn', '等待配对');
       pairSectionEl.classList.remove('hidden');
+      if (staleBg && !presetBanner) {
+        showStaleBackgroundBanner();
+      }
       pairCodeInputEl.focus();
       return;
     }
@@ -750,6 +835,9 @@
       if (!unlocked) {
         if (vaultStatus.canUnlock) {
           renderUnlockSection(vaultStatus);
+          if (staleBg && cooldownUntilMs <= Date.now()) {
+            showStaleBackgroundBanner();
+          }
           return;
         }
         renderGeneration++;
@@ -767,6 +855,9 @@
         }
         credentialsListEl.appendChild(hint);
         credentialsSectionEl.classList.remove('hidden');
+        if (staleBg && !presetBanner) {
+          showStaleBackgroundBanner();
+        }
         return;
       }
       credentialsSectionEl.classList.remove('hidden');
@@ -792,6 +883,9 @@
           return;
         }
         renderCredentials(queryRes.data, Date.now());
+        if (staleBg && !presetBanner) {
+          showStaleBackgroundBanner();
+        }
       } else {
         showBanner('err', queryRes.error || '查询凭据失败');
       }
@@ -837,17 +931,21 @@
   unlockModeToggleBtnEl.addEventListener('click', () => {
     unlockMode = unlockMode === 'pin' ? 'password' : 'pin';
     clearUnlockInput();
-    showBanner(null, '');
     updateUnlockFormUi();
     syncActiveVaultCooldownUi();
+    if (cooldownUntilMs <= Date.now()) {
+      clearOrRestoreStaleBanner();
+    }
     unlockPasswordInputEl.focus();
   });
 
   unlockVaultSelectEl.addEventListener('change', () => {
     clearUnlockInput();
-    showBanner(null, '');
     updateUnlockFormUi();
     syncActiveVaultCooldownUi();
+    if (cooldownUntilMs <= Date.now()) {
+      clearOrRestoreStaleBanner();
+    }
     unlockPasswordInputEl.focus();
   });
 
@@ -877,6 +975,15 @@
       setUnlockBusy(false);
     }
     if (!res || !res.ok) {
+      if (isUnknownUnlockActionError(res)) {
+        isBackgroundStale = true;
+        clearUnlockInput();
+        showStaleBackgroundBanner(
+          'err',
+          '扩展后台脚本仍为旧版缓存，无法执行解锁操作。请点击「重载扩展」或在扩展管理页点击刷新后重试。'
+        );
+        return;
+      }
       const selected = getSelectedUnlockVault();
       if (
         res &&

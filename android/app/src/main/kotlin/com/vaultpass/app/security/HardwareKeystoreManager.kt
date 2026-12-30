@@ -293,7 +293,7 @@ object HardwareKeystoreManager {
         val key = try {
             loadKey(alias)
         } catch (e: Exception) {
-            onError("KEY_MISSING", "读取硬件密钥失败: ${e.message}")
+            onError("CRYPTO_ERROR", "读取硬件密钥失败: ${e.message}")
             return
         }
         if (key == null) {

@@ -5,10 +5,12 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Base64
 import android.view.WindowManager
 import android.view.autofill.AutofillManager
+import java.io.File
 import com.vaultpass.app.autofill.AutofillAuthActivity
 import com.vaultpass.app.autofill.AutofillEntry
 import com.vaultpass.app.autofill.AutofillSessionStore
@@ -249,16 +251,7 @@ class MainActivity : FlutterFragmentActivity() {
                 }
 
                 "getSystemBootId" -> {
-                    val bootCount = Settings.Global.getInt(
-                        contentResolver,
-                        Settings.Global.BOOT_COUNT,
-                        -1,
-                    )
-                    if (bootCount >= 0) {
-                        result.success("android:$bootCount")
-                    } else {
-                        result.success(null)
-                    }
+                    result.success(resolveSystemBootId())
                 }
 
                 "hardwareKeyCapability" -> {
@@ -397,6 +390,40 @@ class MainActivity : FlutterFragmentActivity() {
                 else -> result.notImplemented()
             }
         }
+    }
+
+    private fun resolveSystemBootId(): String? {
+        val bootCount = try {
+            Settings.Global.getInt(
+                contentResolver,
+                Settings.Global.BOOT_COUNT,
+                -1,
+            )
+        } catch (_: Exception) {
+            -1
+        }
+        if (bootCount > 0) {
+            return "android:$bootCount"
+        }
+
+        val bootUuid = try {
+            File("/proc/sys/kernel/random/boot_id").readText().trim()
+        } catch (_: Exception) {
+            ""
+        }
+        if (bootUuid.length in 16..128 &&
+            bootUuid != "00000000-0000-0000-0000-000000000000"
+        ) {
+            return "android-uuid:$bootUuid"
+        }
+
+        val elapsedMs = SystemClock.elapsedRealtime()
+        val bootEpochSec = (System.currentTimeMillis() - elapsedMs) / 1000L
+        if (elapsedMs > 0L && bootEpochSec > 0L) {
+            return "android-time:$bootEpochSec"
+        }
+
+        return null
     }
 
     companion object {

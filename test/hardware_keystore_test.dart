@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vaultpass/core/crypto/vault_crypto.dart';
+import 'package:vaultpass/core/models/vault_models.dart';
 import 'package:vaultpass/core/platform/platform_bridge.dart';
 import 'package:vaultpass/core/storage/vault_repository.dart';
 
@@ -227,6 +228,125 @@ void main() {
       } finally {
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
             .setMockMethodCallHandler(channel, null);
+      }
+    });
+
+    test(
+        'VaultRepository.patchSummary preserves biometricEnabled during concurrent sync metadata writes and persists across restart',
+        () async {
+      final tmpDir =
+          await Directory.systemTemp.createTemp('vaultpass_patch_summary_');
+      final ks = _TestHardwareKeyStore();
+      final repo = VaultRepository(
+        keyStore: ks,
+        rootDirProvider: () async => tmpDir,
+      );
+      try {
+        final created = await repo.createVault(
+          name: 'Sync Bio Vault',
+          masterPassword: 'SyncBio#2026',
+          enableBiometric: false,
+        );
+        final syncedAt = DateTime.utc(2026, 12, 30, 7, 0);
+
+        await Future.wait([
+          repo.saveHardwareBiometricDek(
+            created.summary,
+            const HardwareKeyEnvelope(
+              platform: 'android',
+              backing: 'tee',
+              wrappedBase64: 'c2VhbGVk',
+              ivBase64: 'aXY=',
+            ),
+          ),
+          repo.patchSummary(
+            created.summary.id,
+            (v) => v.copyWith(lastSyncedAt: syncedAt),
+          ),
+        ]);
+
+        // Simulate app restart with a fresh VaultRepository instance reading vaults_index.json.
+        repo.closeAllStores();
+        final freshRepo = VaultRepository(
+          keyStore: ks,
+          rootDirProvider: () async => tmpDir,
+        );
+        final reloaded = await freshRepo.listVaults();
+        expect(reloaded, hasLength(1));
+        expect(reloaded.single.id, created.summary.id);
+        expect(reloaded.single.biometricEnabled, isTrue);
+        expect(reloaded.single.lastSyncedAt, syncedAt);
+
+        VaultCrypto.zeroize(created.dek);
+      } finally {
+        repo.closeAllStores();
+        if (await tmpDir.exists()) {
+          await tmpDir.delete(recursive: true);
+        }
+      }
+    });
+
+    test(
+        'concurrent patchSummary and listVaults avoid index corruption and unknown vaultId is a safe no-op',
+        () async {
+      final tmpDir =
+          await Directory.systemTemp.createTemp('vaultpass_patch_stress_');
+      final ks = _TestHardwareKeyStore();
+      final repo = VaultRepository(
+        keyStore: ks,
+        rootDirProvider: () async => tmpDir,
+      );
+      try {
+        final created = await repo.createVault(
+          name: 'Stress Vault',
+          masterPassword: 'Stress#2026',
+          enableBiometric: true,
+        );
+        final lastSynced = DateTime.utc(2026, 12, 30, 8, 30);
+
+        final ops = <Future<Object?>>[
+          for (var i = 0; i < 12; i++) ...[
+            repo.listVaults(),
+            repo.patchSummary(
+              created.summary.id,
+              (v) => v.copyWith(
+                lastSyncedAt: lastSynced.subtract(Duration(seconds: 12 - i)),
+              ),
+            ),
+          ],
+          repo.patchSummary(
+            created.summary.id,
+            (v) => v.copyWith(lastSyncedAt: lastSynced),
+          ),
+          repo.patchSummary(
+            'non-existent-vault-id',
+            (v) => v.copyWith(biometricEnabled: false),
+          ),
+        ];
+        final results = await Future.wait(ops);
+        for (final r in results) {
+          expect(r, isA<List<VaultSummary>>());
+          final list = r! as List<VaultSummary>;
+          expect(list, hasLength(1));
+          expect(list.single.biometricEnabled, isTrue);
+        }
+
+        final reloaded = await repo.listVaults();
+        expect(reloaded, hasLength(1));
+        expect(reloaded.single.biometricEnabled, isTrue);
+        expect(reloaded.single.lastSyncedAt, lastSynced);
+
+        final bakFile = File(
+          '${tmpDir.path}${Platform.pathSeparator}vaults${Platform.pathSeparator}vaults_index.json.bak',
+        );
+        expect(await bakFile.exists(), isFalse);
+
+        VaultCrypto.zeroize(created.dek);
+      } finally {
+        repo.closeAllStores();
+        if (await tmpDir.exists()) {
+          await tmpDir.delete(recursive: true);
+        }
       }
     });
   });

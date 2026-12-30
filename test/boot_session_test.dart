@@ -7,10 +7,10 @@ import 'package:vaultpass/state/app_providers.dart';
 
 void main() {
   group('AppInfo & BootSessionService security policy', () {
-    test('AppInfo version matches 2.5.0 release', () {
-      expect(AppInfo.version, '2.5.0');
-      expect(AppInfo.buildNumber, 21);
-      expect(AppInfo.fullVersion, '2.5.0+21');
+    test('AppInfo version matches 2.5.1 release', () {
+      expect(AppInfo.version, '2.5.1');
+      expect(AppInfo.buildNumber, 22);
+      expect(AppInfo.fullVersion, '2.5.1+22');
     });
 
     test(
@@ -42,6 +42,67 @@ void main() {
       );
       expect(
         BootSessionService.isSameBoot('android:5', 'android:6'),
+        isFalse,
+      );
+      expect(
+        BootSessionService.isSameBoot(
+          'android-uuid:abc-123',
+          'android-uuid:abc-123',
+        ),
+        isTrue,
+      );
+      expect(
+        BootSessionService.isSameBoot(
+          'android-uuid:abc-123',
+          'android-uuid:def-456',
+        ),
+        isFalse,
+      );
+      expect(
+        BootSessionService.isSameBoot(
+          'android-time:1700000000',
+          'android-time:1700000120',
+        ),
+        isTrue,
+      );
+      expect(
+        BootSessionService.isSameBoot(
+          'android-time:1700000000',
+          'android-time:1700000121',
+        ),
+        isFalse,
+      );
+      expect(
+        BootSessionService.isSameBoot(
+          'android:5',
+          'android-time:1700000000',
+        ),
+        isFalse,
+      );
+      expect(
+        BootSessionService.isSameBoot(
+          'android:5',
+          'android-uuid:abc-123',
+        ),
+        isFalse,
+      );
+      expect(
+        BootSessionService.isSameBoot(
+          'android-uuid:abc-123',
+          'android-time:1700000000',
+        ),
+        isFalse,
+      );
+      expect(
+        BootSessionService.isSameBoot('android-time:0', 'android-time:0'),
+        isFalse,
+      );
+      expect(
+        BootSessionService.isSameBoot('win:0', 'win:10'),
+        isFalse,
+      );
+      expect(
+        BootSessionService.isSameBoot('darwin:-1', 'darwin:-1'),
         isFalse,
       );
       expect(BootSessionService.isSameBoot(null, 'win:1700000000'), isFalse);

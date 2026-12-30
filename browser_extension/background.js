@@ -12,6 +12,7 @@
   const HOST_NAME = 'com.vaultpass.app';
   const STORAGE_KEY = 'vaultpass_ipc_client_v1';
   const HANDSHAKE_TIMEOUT_MS = 15000;
+  const PROTOCOL_VERSION = 2;
 
   let clientConfig = null;
   let port = null;
@@ -747,6 +748,7 @@
       lastError,
       paired: !!(clientConfig && clientConfig.pairingSecretB64),
       clientId: clientConfig ? clientConfig.clientId : null,
+      protocolVersion: PROTOCOL_VERSION,
     };
   }
 
@@ -825,9 +827,14 @@
           typeof message.url === 'string' && /^https?:\/\//i.test(message.url)
             ? message.url
             : '';
-        const data = await sendRpc('unlock_vault', params, {
-          timeoutMs: 30000,
-        });
+        let data;
+        try {
+          data = await sendRpc('unlock_vault', params, {
+            timeoutMs: 30000,
+          });
+        } finally {
+          params.password = '';
+        }
         const rpcStatus = await sendRpc('status', {});
         let credentials = null;
         if (rpcStatus && rpcStatus.unlocked) {
@@ -1144,8 +1151,18 @@
         return { ok: true, data };
       }
 
-      default:
-        return { ok: false, error: `未知操作: ${message.type}` };
+      default: {
+        const actionType =
+          typeof message.type === 'string' && message.type.trim()
+            ? message.type.trim().slice(0, 64)
+            : 'unknown';
+        return {
+          ok: false,
+          code: 'UNKNOWN_ACTION',
+          error: `未知操作: ${actionType}`,
+          ...getPublicStatus(),
+        };
+      }
     }
   }
 
