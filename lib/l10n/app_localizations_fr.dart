@@ -2678,4 +2678,107 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get pwdWarn16 =>
       'Contient des racines faibles, motifs de clavier ou années';
+
+  @override
+  String get settingsCheckUpdateTitle => 'Rechercher des mises à jour';
+
+  @override
+  String settingsCheckUpdateSubtitle(String version) {
+    return 'Version actuelle v$version · Vérifier GitHub Releases';
+  }
+
+  @override
+  String get settingsCheckUpdateChecking => 'Recherche de mises à jour...';
+
+  @override
+  String settingsCheckUpdateUpToDate(String version) {
+    return 'Vous utilisez la dernière version (v$version)';
+  }
+
+  @override
+  String settingsCheckUpdateAvailable(String version) {
+    return 'Nouvelle version v$version disponible. Appuyez pour voir et télécharger';
+  }
+
+  @override
+  String get settingsCheckUpdateBadgeNew => 'Nouveau';
+
+  @override
+  String get settingsCheckUpdateActionRetry => 'Réessayer';
+
+  @override
+  String get menuHelpCheckUpdate => 'Rechercher des mises à jour...';
+
+  @override
+  String get updateDialogTitle => 'Rechercher des mises à jour';
+
+  @override
+  String get updateDialogAvailableTitle => 'Mise à jour disponible';
+
+  @override
+  String get updateDialogUpToDateTitle => 'À jour';
+
+  @override
+  String get updateDialogFailedTitle => 'Échec de la vérification';
+
+  @override
+  String updateDialogVersionCompare(String current, String latest) {
+    return 'Actuelle v$current → Dernière v$latest';
+  }
+
+  @override
+  String updateDialogPublishedAt(String date) {
+    return 'Publiée le : $date';
+  }
+
+  @override
+  String get updateDialogReleaseNotesLabel => 'Notes de version';
+
+  @override
+  String get updateDialogNoReleaseNotes =>
+      'Aucune note de version fournie pour cette édition.';
+
+  @override
+  String updateDialogDownloadAssetBtn(String name) {
+    return 'Télécharger ($name)';
+  }
+
+  @override
+  String get updateDialogOpenReleaseBtn => 'Ouvrir GitHub Releases';
+
+  @override
+  String get updateDialogRecheckBtn => 'Revérifier';
+
+  @override
+  String updateUpToDateToast(String version) {
+    return 'Vous disposez déjà de la dernière version (v$version)';
+  }
+
+  @override
+  String get updateOpenUrlFailedToast =>
+      'Impossible d\'ouvrir le navigateur. Lien copié dans le presse-papiers';
+
+  @override
+  String get updateErrorNetwork =>
+      'Erreur réseau : impossible de joindre GitHub';
+
+  @override
+  String get updateErrorTimeout =>
+      'Délai dépassé. Veuillez réessayer plus tard';
+
+  @override
+  String get updateErrorRateLimited =>
+      'Limite de l\'API GitHub atteinte. Réessayez plus tard';
+
+  @override
+  String get updateErrorNoRelease => 'Aucune version publiée trouvée';
+
+  @override
+  String updateErrorHttp(int code) {
+    return 'Le service a renvoyé une erreur (HTTP $code)';
+  }
+
+  @override
+  String get updateErrorInvalidResponse =>
+      'Impossible d\'analyser les informations de mise à jour';
 }

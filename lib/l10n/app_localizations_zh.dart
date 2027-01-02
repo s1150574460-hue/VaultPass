@@ -2574,6 +2574,103 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get pwdWarn16 => '包含常见弱密码词根、键盘路径或年份组合，容易被猜解';
+
+  @override
+  String get settingsCheckUpdateTitle => '检查更新';
+
+  @override
+  String settingsCheckUpdateSubtitle(String version) {
+    return '当前版本 v$version · 从 GitHub Releases 检查最新版本';
+  }
+
+  @override
+  String get settingsCheckUpdateChecking => '正在检查更新...';
+
+  @override
+  String settingsCheckUpdateUpToDate(String version) {
+    return '当前已是最新版本 (v$version)';
+  }
+
+  @override
+  String settingsCheckUpdateAvailable(String version) {
+    return '发现新版本 v$version，点击查看更新详情与下载';
+  }
+
+  @override
+  String get settingsCheckUpdateBadgeNew => '有新版本';
+
+  @override
+  String get settingsCheckUpdateActionRetry => '重试';
+
+  @override
+  String get menuHelpCheckUpdate => '检查更新...';
+
+  @override
+  String get updateDialogTitle => '检查更新';
+
+  @override
+  String get updateDialogAvailableTitle => '发现新版本';
+
+  @override
+  String get updateDialogUpToDateTitle => '已是最新版本';
+
+  @override
+  String get updateDialogFailedTitle => '检查更新失败';
+
+  @override
+  String updateDialogVersionCompare(String current, String latest) {
+    return '当前版本 v$current → 最新版本 v$latest';
+  }
+
+  @override
+  String updateDialogPublishedAt(String date) {
+    return '发布时间：$date';
+  }
+
+  @override
+  String get updateDialogReleaseNotesLabel => '更新说明';
+
+  @override
+  String get updateDialogNoReleaseNotes => '本次发布未附带更新说明。';
+
+  @override
+  String updateDialogDownloadAssetBtn(String name) {
+    return '下载安装包 ($name)';
+  }
+
+  @override
+  String get updateDialogOpenReleaseBtn => '前往 GitHub 发布页';
+
+  @override
+  String get updateDialogRecheckBtn => '重新检查';
+
+  @override
+  String updateUpToDateToast(String version) {
+    return '当前已是最新版本 (v$version)';
+  }
+
+  @override
+  String get updateOpenUrlFailedToast => '无法打开浏览器，下载链接已复制到剪贴板';
+
+  @override
+  String get updateErrorNetwork => '网络连接失败，无法访问 GitHub 更新服务';
+
+  @override
+  String get updateErrorTimeout => '检查更新超时，请稍后重试';
+
+  @override
+  String get updateErrorRateLimited => 'GitHub API 请求频率受限，请稍后再试';
+
+  @override
+  String get updateErrorNoRelease => '暂未找到已发布的版本';
+
+  @override
+  String updateErrorHttp(int code) {
+    return '更新服务返回异常状态 (HTTP $code)';
+  }
+
+  @override
+  String get updateErrorInvalidResponse => '无法解析版本更新信息';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -5150,4 +5247,101 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get pwdWarn16 => '包含常見弱密碼詞根、鍵盤路徑或年份組合，容易被猜解';
+
+  @override
+  String get settingsCheckUpdateTitle => '檢查更新';
+
+  @override
+  String settingsCheckUpdateSubtitle(String version) {
+    return '目前版本 v$version · 從 GitHub Releases 檢查最新版本';
+  }
+
+  @override
+  String get settingsCheckUpdateChecking => '正在檢查更新...';
+
+  @override
+  String settingsCheckUpdateUpToDate(String version) {
+    return '目前已是最新版本 (v$version)';
+  }
+
+  @override
+  String settingsCheckUpdateAvailable(String version) {
+    return '發現新版本 v$version，點擊查看更新詳情與下載';
+  }
+
+  @override
+  String get settingsCheckUpdateBadgeNew => '有新版本';
+
+  @override
+  String get settingsCheckUpdateActionRetry => '重試';
+
+  @override
+  String get menuHelpCheckUpdate => '檢查更新...';
+
+  @override
+  String get updateDialogTitle => '檢查更新';
+
+  @override
+  String get updateDialogAvailableTitle => '發現新版本';
+
+  @override
+  String get updateDialogUpToDateTitle => '已是最新版本';
+
+  @override
+  String get updateDialogFailedTitle => '檢查更新失敗';
+
+  @override
+  String updateDialogVersionCompare(String current, String latest) {
+    return '目前版本 v$current → 最新版本 v$latest';
+  }
+
+  @override
+  String updateDialogPublishedAt(String date) {
+    return '發布時間：$date';
+  }
+
+  @override
+  String get updateDialogReleaseNotesLabel => '更新說明';
+
+  @override
+  String get updateDialogNoReleaseNotes => '本次發布未附帶更新說明。';
+
+  @override
+  String updateDialogDownloadAssetBtn(String name) {
+    return '下載安裝包 ($name)';
+  }
+
+  @override
+  String get updateDialogOpenReleaseBtn => '前往 GitHub 發布頁';
+
+  @override
+  String get updateDialogRecheckBtn => '重新檢查';
+
+  @override
+  String updateUpToDateToast(String version) {
+    return '目前已是最新版本 (v$version)';
+  }
+
+  @override
+  String get updateOpenUrlFailedToast => '無法開啟瀏覽器，下載連結已複製到剪貼簿';
+
+  @override
+  String get updateErrorNetwork => '網路連線失敗，無法存取 GitHub 更新服務';
+
+  @override
+  String get updateErrorTimeout => '檢查更新逾時，請稍後重試';
+
+  @override
+  String get updateErrorRateLimited => 'GitHub API 請求頻率受限，請稍後再試';
+
+  @override
+  String get updateErrorNoRelease => '暫未找到已發布的版本';
+
+  @override
+  String updateErrorHttp(int code) {
+    return '更新服務回傳異常狀態 (HTTP $code)';
+  }
+
+  @override
+  String get updateErrorInvalidResponse => '無法解析版本更新資訊';
 }

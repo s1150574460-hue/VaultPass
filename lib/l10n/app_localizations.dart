@@ -4755,6 +4755,168 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'包含常见弱密码词根、键盘路径或年份组合，容易被猜解'**
   String get pwdWarn16;
+
+  /// No description provided for @settingsCheckUpdateTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'检查更新'**
+  String get settingsCheckUpdateTitle;
+
+  /// No description provided for @settingsCheckUpdateSubtitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前版本 v{version} · 从 GitHub Releases 检查最新版本'**
+  String settingsCheckUpdateSubtitle(String version);
+
+  /// No description provided for @settingsCheckUpdateChecking.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在检查更新...'**
+  String get settingsCheckUpdateChecking;
+
+  /// No description provided for @settingsCheckUpdateUpToDate.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前已是最新版本 (v{version})'**
+  String settingsCheckUpdateUpToDate(String version);
+
+  /// No description provided for @settingsCheckUpdateAvailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'发现新版本 v{version}，点击查看更新详情与下载'**
+  String settingsCheckUpdateAvailable(String version);
+
+  /// No description provided for @settingsCheckUpdateBadgeNew.
+  ///
+  /// In zh, this message translates to:
+  /// **'有新版本'**
+  String get settingsCheckUpdateBadgeNew;
+
+  /// No description provided for @settingsCheckUpdateActionRetry.
+  ///
+  /// In zh, this message translates to:
+  /// **'重试'**
+  String get settingsCheckUpdateActionRetry;
+
+  /// No description provided for @menuHelpCheckUpdate.
+  ///
+  /// In zh, this message translates to:
+  /// **'检查更新...'**
+  String get menuHelpCheckUpdate;
+
+  /// No description provided for @updateDialogTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'检查更新'**
+  String get updateDialogTitle;
+
+  /// No description provided for @updateDialogAvailableTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'发现新版本'**
+  String get updateDialogAvailableTitle;
+
+  /// No description provided for @updateDialogUpToDateTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'已是最新版本'**
+  String get updateDialogUpToDateTitle;
+
+  /// No description provided for @updateDialogFailedTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'检查更新失败'**
+  String get updateDialogFailedTitle;
+
+  /// No description provided for @updateDialogVersionCompare.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前版本 v{current} → 最新版本 v{latest}'**
+  String updateDialogVersionCompare(String current, String latest);
+
+  /// No description provided for @updateDialogPublishedAt.
+  ///
+  /// In zh, this message translates to:
+  /// **'发布时间：{date}'**
+  String updateDialogPublishedAt(String date);
+
+  /// No description provided for @updateDialogReleaseNotesLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'更新说明'**
+  String get updateDialogReleaseNotesLabel;
+
+  /// No description provided for @updateDialogNoReleaseNotes.
+  ///
+  /// In zh, this message translates to:
+  /// **'本次发布未附带更新说明。'**
+  String get updateDialogNoReleaseNotes;
+
+  /// No description provided for @updateDialogDownloadAssetBtn.
+  ///
+  /// In zh, this message translates to:
+  /// **'下载安装包 ({name})'**
+  String updateDialogDownloadAssetBtn(String name);
+
+  /// No description provided for @updateDialogOpenReleaseBtn.
+  ///
+  /// In zh, this message translates to:
+  /// **'前往 GitHub 发布页'**
+  String get updateDialogOpenReleaseBtn;
+
+  /// No description provided for @updateDialogRecheckBtn.
+  ///
+  /// In zh, this message translates to:
+  /// **'重新检查'**
+  String get updateDialogRecheckBtn;
+
+  /// No description provided for @updateUpToDateToast.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前已是最新版本 (v{version})'**
+  String updateUpToDateToast(String version);
+
+  /// No description provided for @updateOpenUrlFailedToast.
+  ///
+  /// In zh, this message translates to:
+  /// **'无法打开浏览器，下载链接已复制到剪贴板'**
+  String get updateOpenUrlFailedToast;
+
+  /// No description provided for @updateErrorNetwork.
+  ///
+  /// In zh, this message translates to:
+  /// **'网络连接失败，无法访问 GitHub 更新服务'**
+  String get updateErrorNetwork;
+
+  /// No description provided for @updateErrorTimeout.
+  ///
+  /// In zh, this message translates to:
+  /// **'检查更新超时，请稍后重试'**
+  String get updateErrorTimeout;
+
+  /// No description provided for @updateErrorRateLimited.
+  ///
+  /// In zh, this message translates to:
+  /// **'GitHub API 请求频率受限，请稍后再试'**
+  String get updateErrorRateLimited;
+
+  /// No description provided for @updateErrorNoRelease.
+  ///
+  /// In zh, this message translates to:
+  /// **'暂未找到已发布的版本'**
+  String get updateErrorNoRelease;
+
+  /// No description provided for @updateErrorHttp.
+  ///
+  /// In zh, this message translates to:
+  /// **'更新服务返回异常状态 (HTTP {code})'**
+  String updateErrorHttp(int code);
+
+  /// No description provided for @updateErrorInvalidResponse.
+  ///
+  /// In zh, this message translates to:
+  /// **'无法解析版本更新信息'**
+  String get updateErrorInvalidResponse;
 }
 
 class _AppLocalizationsDelegate

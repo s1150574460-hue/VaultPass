@@ -2654,4 +2654,107 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get pwdWarn16 =>
       'Contains weak word stems, keyboard paths, or year patterns';
+
+  @override
+  String get settingsCheckUpdateTitle => 'Check for Updates';
+
+  @override
+  String settingsCheckUpdateSubtitle(String version) {
+    return 'Current version v$version · Check GitHub Releases for updates';
+  }
+
+  @override
+  String get settingsCheckUpdateChecking => 'Checking for updates...';
+
+  @override
+  String settingsCheckUpdateUpToDate(String version) {
+    return 'You are up to date (v$version)';
+  }
+
+  @override
+  String settingsCheckUpdateAvailable(String version) {
+    return 'New version v$version available. Tap to view details and download';
+  }
+
+  @override
+  String get settingsCheckUpdateBadgeNew => 'New';
+
+  @override
+  String get settingsCheckUpdateActionRetry => 'Retry';
+
+  @override
+  String get menuHelpCheckUpdate => 'Check for Updates...';
+
+  @override
+  String get updateDialogTitle => 'Check for Updates';
+
+  @override
+  String get updateDialogAvailableTitle => 'Update Available';
+
+  @override
+  String get updateDialogUpToDateTitle => 'Up to Date';
+
+  @override
+  String get updateDialogFailedTitle => 'Update Check Failed';
+
+  @override
+  String updateDialogVersionCompare(String current, String latest) {
+    return 'Current v$current → Latest v$latest';
+  }
+
+  @override
+  String updateDialogPublishedAt(String date) {
+    return 'Released: $date';
+  }
+
+  @override
+  String get updateDialogReleaseNotesLabel => 'Release Notes';
+
+  @override
+  String get updateDialogNoReleaseNotes =>
+      'No release notes provided for this version.';
+
+  @override
+  String updateDialogDownloadAssetBtn(String name) {
+    return 'Download ($name)';
+  }
+
+  @override
+  String get updateDialogOpenReleaseBtn => 'Open GitHub Releases';
+
+  @override
+  String get updateDialogRecheckBtn => 'Check Again';
+
+  @override
+  String updateUpToDateToast(String version) {
+    return 'You are already on the latest version (v$version)';
+  }
+
+  @override
+  String get updateOpenUrlFailedToast =>
+      'Could not open browser. Download link copied to clipboard';
+
+  @override
+  String get updateErrorNetwork =>
+      'Network error: unable to reach GitHub update service';
+
+  @override
+  String get updateErrorTimeout =>
+      'Update check timed out. Please try again later';
+
+  @override
+  String get updateErrorRateLimited =>
+      'GitHub API rate limit reached. Please try again later';
+
+  @override
+  String get updateErrorNoRelease => 'No published release found yet';
+
+  @override
+  String updateErrorHttp(int code) {
+    return 'Update service returned an error (HTTP $code)';
+  }
+
+  @override
+  String get updateErrorInvalidResponse =>
+      'Could not parse release update information';
 }

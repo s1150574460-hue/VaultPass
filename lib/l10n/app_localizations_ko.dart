@@ -2602,4 +2602,103 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get pwdWarn16 => '취약한 단어, 키보드 경로 또는 연도 조합이 포함되어 있습니다';
+
+  @override
+  String get settingsCheckUpdateTitle => '업데이트 확인';
+
+  @override
+  String settingsCheckUpdateSubtitle(String version) {
+    return '현재 버전 v$version · GitHub Releases에서 최신 버전 확인';
+  }
+
+  @override
+  String get settingsCheckUpdateChecking => '업데이트 확인 중...';
+
+  @override
+  String settingsCheckUpdateUpToDate(String version) {
+    return '최신 버전입니다 (v$version)';
+  }
+
+  @override
+  String settingsCheckUpdateAvailable(String version) {
+    return '새 버전 v$version 사용 가능. 탭하여 상세 정보 및 다운로드 보기';
+  }
+
+  @override
+  String get settingsCheckUpdateBadgeNew => '새 버전';
+
+  @override
+  String get settingsCheckUpdateActionRetry => '재시도';
+
+  @override
+  String get menuHelpCheckUpdate => '업데이트 확인...';
+
+  @override
+  String get updateDialogTitle => '업데이트 확인';
+
+  @override
+  String get updateDialogAvailableTitle => '새 업데이트 있음';
+
+  @override
+  String get updateDialogUpToDateTitle => '최신 버전입니다';
+
+  @override
+  String get updateDialogFailedTitle => '업데이트 확인 실패';
+
+  @override
+  String updateDialogVersionCompare(String current, String latest) {
+    return '현재 v$current → 최신 v$latest';
+  }
+
+  @override
+  String updateDialogPublishedAt(String date) {
+    return '출시일: $date';
+  }
+
+  @override
+  String get updateDialogReleaseNotesLabel => '릴리스 노트';
+
+  @override
+  String get updateDialogNoReleaseNotes => '이 버전에 대한 릴리스 노트가 없습니다.';
+
+  @override
+  String updateDialogDownloadAssetBtn(String name) {
+    return '다운로드 ($name)';
+  }
+
+  @override
+  String get updateDialogOpenReleaseBtn => 'GitHub 릴리스 페이지 열기';
+
+  @override
+  String get updateDialogRecheckBtn => '다시 확인';
+
+  @override
+  String updateUpToDateToast(String version) {
+    return '이미 최신 버전입니다 (v$version)';
+  }
+
+  @override
+  String get updateOpenUrlFailedToast =>
+      '브라우저를 열 수 없습니다. 다운로드 링크가 클립보드에 복사되었습니다';
+
+  @override
+  String get updateErrorNetwork => '네트워크 오류로 GitHub 업데이트 서비스에 연결할 수 없습니다';
+
+  @override
+  String get updateErrorTimeout => '업데이트 확인 시간이 초과되었습니다. 잠시 후 다시 시도하세요';
+
+  @override
+  String get updateErrorRateLimited =>
+      'GitHub API 요청 한도에 도달했습니다. 잠시 후 다시 시도하세요';
+
+  @override
+  String get updateErrorNoRelease => '게시된 릴리스를 찾을 수 없습니다';
+
+  @override
+  String updateErrorHttp(int code) {
+    return '업데이트 서비스에서 오류가 반환되었습니다 (HTTP $code)';
+  }
+
+  @override
+  String get updateErrorInvalidResponse => '업데이트 정보를 해석할 수 없습니다';
 }

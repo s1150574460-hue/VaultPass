@@ -27,6 +27,7 @@ import '../core/sync/hlc.dart';
 import '../core/sync/hlc_merge.dart';
 import '../core/sync/webdav_sync_service.dart';
 import '../core/totp/totp_service.dart';
+import '../core/update/update_check_service.dart';
 import '../core/utils/chinese_sort.dart';
 import '../l10n/app_language.dart';
 import '../ui/theme/vault_theme_tokens.dart';
@@ -4443,6 +4444,135 @@ class AppWindowVisibilityNotifier extends Notifier<bool> {
     }
   }
 }
+
+enum UpdateCheckStatus { idle, checking, upToDate, updateAvailable, error }
+
+class UpdateCheckState {
+  const UpdateCheckState({
+    this.status = UpdateCheckStatus.idle,
+    this.result,
+    this.errorKind,
+    this.errorStatusCode,
+    this.checkedAt,
+  });
+
+  final UpdateCheckStatus status;
+  final UpdateCheckResult? result;
+  final UpdateCheckErrorKind? errorKind;
+  final int? errorStatusCode;
+  final DateTime? checkedAt;
+
+  bool get isChecking => status == UpdateCheckStatus.checking;
+  bool get hasUpdate =>
+      status == UpdateCheckStatus.updateAvailable && result?.hasUpdate == true;
+
+  UpdateCheckState copyWith({
+    UpdateCheckStatus? status,
+    UpdateCheckResult? result,
+    bool clearResult = false,
+    UpdateCheckErrorKind? errorKind,
+    bool clearErrorKind = false,
+    int? errorStatusCode,
+    bool clearErrorStatusCode = false,
+    DateTime? checkedAt,
+  }) {
+    return UpdateCheckState(
+      status: status ?? this.status,
+      result: clearResult ? null : (result ?? this.result),
+      errorKind: clearErrorKind ? null : (errorKind ?? this.errorKind),
+      errorStatusCode: clearErrorStatusCode
+          ? null
+          : (errorStatusCode ?? this.errorStatusCode),
+      checkedAt: checkedAt ?? this.checkedAt,
+    );
+  }
+}
+
+final updateCheckServiceProvider = Provider<UpdateCheckService>((ref) {
+  final service = UpdateCheckService();
+  ref.onDispose(service.close);
+  return service;
+});
+
+class UpdateCheckNotifier extends Notifier<UpdateCheckState> {
+  bool _disposed = false;
+  Future<UpdateCheckState>? _inFlight;
+
+  @override
+  UpdateCheckState build() {
+    _disposed = false;
+    ref.onDispose(() {
+      _disposed = true;
+    });
+    return const UpdateCheckState();
+  }
+
+  Future<UpdateCheckState> checkForUpdates() {
+    if (_disposed) return Future.value(const UpdateCheckState());
+    final existing = _inFlight;
+    if (existing != null) return existing;
+
+    final future = _runCheck();
+    _inFlight = future;
+    return future;
+  }
+
+  Future<UpdateCheckState> _runCheck() async {
+    final previousResult = _disposed ? null : state.result;
+    if (!_disposed) {
+      state = state.copyWith(
+        status: UpdateCheckStatus.checking,
+        clearErrorKind: true,
+        clearErrorStatusCode: true,
+      );
+    }
+
+    UpdateCheckState nextState;
+    try {
+      final result = await ref.read(updateCheckServiceProvider).checkForUpdates();
+      nextState = UpdateCheckState(
+        status: result.hasUpdate
+            ? UpdateCheckStatus.updateAvailable
+            : UpdateCheckStatus.upToDate,
+        result: result,
+        checkedAt: DateTime.now(),
+      );
+    } on UpdateCheckException catch (e) {
+      nextState = UpdateCheckState(
+        status: UpdateCheckStatus.error,
+        result: previousResult,
+        errorKind: e.kind,
+        errorStatusCode: e.statusCode,
+        checkedAt: DateTime.now(),
+      );
+    } catch (e) {
+      AppDiagnostics.record(
+        'update.check',
+        'Unexpected error during update check',
+        error: e,
+        level: AppDiagnosticLevel.warning,
+      );
+      nextState = UpdateCheckState(
+        status: UpdateCheckStatus.error,
+        result: previousResult,
+        errorKind: UpdateCheckErrorKind.network,
+        checkedAt: DateTime.now(),
+      );
+    } finally {
+      _inFlight = null;
+    }
+
+    if (!_disposed) {
+      state = nextState;
+    }
+    return nextState;
+  }
+}
+
+final updateCheckProvider =
+    NotifierProvider<UpdateCheckNotifier, UpdateCheckState>(
+  UpdateCheckNotifier.new,
+);
 
 final appWindowVisibleProvider =
     NotifierProvider<AppWindowVisibilityNotifier, bool>(

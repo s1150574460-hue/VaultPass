@@ -2588,4 +2588,103 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get pwdWarn16 => '弱い語根、キーボード配列、または西暦の組み合わせが含まれています';
+
+  @override
+  String get settingsCheckUpdateTitle => 'アップデートを確認';
+
+  @override
+  String settingsCheckUpdateSubtitle(String version) {
+    return '現在のバージョン v$version · GitHub Releases から最新情報を取得';
+  }
+
+  @override
+  String get settingsCheckUpdateChecking => 'アップデートを確認中...';
+
+  @override
+  String settingsCheckUpdateUpToDate(String version) {
+    return '最新バージョンです (v$version)';
+  }
+
+  @override
+  String settingsCheckUpdateAvailable(String version) {
+    return '新バージョン v$version が利用可能です。タップして詳細とダウンロードを表示';
+  }
+
+  @override
+  String get settingsCheckUpdateBadgeNew => '新着';
+
+  @override
+  String get settingsCheckUpdateActionRetry => '再試行';
+
+  @override
+  String get menuHelpCheckUpdate => 'アップデートを確認...';
+
+  @override
+  String get updateDialogTitle => 'アップデートを確認';
+
+  @override
+  String get updateDialogAvailableTitle => 'アップデートがあります';
+
+  @override
+  String get updateDialogUpToDateTitle => '最新バージョンです';
+
+  @override
+  String get updateDialogFailedTitle => 'アップデートの確認に失敗しました';
+
+  @override
+  String updateDialogVersionCompare(String current, String latest) {
+    return '現在 v$current → 最新 v$latest';
+  }
+
+  @override
+  String updateDialogPublishedAt(String date) {
+    return '公開日：$date';
+  }
+
+  @override
+  String get updateDialogReleaseNotesLabel => 'リリースノート';
+
+  @override
+  String get updateDialogNoReleaseNotes => 'このバージョンのリリースノートはありません。';
+
+  @override
+  String updateDialogDownloadAssetBtn(String name) {
+    return 'ダウンロード ($name)';
+  }
+
+  @override
+  String get updateDialogOpenReleaseBtn => 'GitHub リリースページを開く';
+
+  @override
+  String get updateDialogRecheckBtn => '再確認';
+
+  @override
+  String updateUpToDateToast(String version) {
+    return '最新バージョンを使用しています (v$version)';
+  }
+
+  @override
+  String get updateOpenUrlFailedToast =>
+      'ブラウザを開けませんでした。ダウンロードリンクをクリップボードにコピーしました';
+
+  @override
+  String get updateErrorNetwork => 'ネットワークエラーにより GitHub に接続できませんでした';
+
+  @override
+  String get updateErrorTimeout => '確認がタイムアウトしました。しばらくしてから再試行してください';
+
+  @override
+  String get updateErrorRateLimited =>
+      'GitHub API のレート制限に達しました。しばらくしてから再試行してください';
+
+  @override
+  String get updateErrorNoRelease => '公開済みのリリースが見つかりませんでした';
+
+  @override
+  String updateErrorHttp(int code) {
+    return '更新サーバーからエラーが返されました (HTTP $code)';
+  }
+
+  @override
+  String get updateErrorInvalidResponse => '更新情報を解析できませんでした';
 }

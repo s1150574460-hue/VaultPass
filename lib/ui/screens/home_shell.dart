@@ -27,6 +27,7 @@ import '../widgets/item_detail_pane.dart';
 import '../widgets/item_list_pane.dart';
 import '../widgets/new_item_picker.dart';
 import '../widgets/sidebar_nav.dart';
+import '../widgets/update_check_dialog.dart';
 import 'browse_screen.dart';
 import 'item_editor_screen.dart';
 import 'password_generator_screen.dart';
@@ -333,6 +334,13 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             ),
           ),
           actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                showUpdateCheckDialog(context, ref);
+              },
+              child: Text(l10n.settingsCheckUpdateTitle),
+            ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx),
               child: Text(l10n.actionConfirm),
@@ -1335,6 +1343,8 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                         showDiagnosticLogViewerDialog(context, ref);
                       } else if (v == 'feedback') {
                         showGitHubFeedbackDialog(context, ref);
+                      } else if (v == 'check_update') {
+                        showUpdateCheckDialog(context, ref);
                       } else if (v == 'about') {
                         _showAboutDialog();
                       }
@@ -1347,6 +1357,10 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                       DesktopMenuItem(
                         value: 'feedback',
                         child: Text(l10n.menuHelpFeedback),
+                      ),
+                      DesktopMenuItem(
+                        value: 'check_update',
+                        child: Text(l10n.menuHelpCheckUpdate),
                       ),
                       const DesktopMenuDivider(height: 12),
                       DesktopMenuItem(

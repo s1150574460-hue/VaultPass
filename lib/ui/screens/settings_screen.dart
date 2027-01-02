@@ -15,6 +15,7 @@ import '../widgets/diagnostic_log_dialog.dart';
 import '../widgets/english_ime_guard.dart';
 import '../widgets/import_export_dialogs.dart';
 import '../widgets/sidebar_nav.dart';
+import '../widgets/update_check_dialog.dart';
 import '../widgets/vp_components.dart';
 import '../widgets/webdav_restore_dialog.dart';
 import 'password_generator_screen.dart';
@@ -741,6 +742,98 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
+  String _updateCheckSubtitle(
+    AppLocalizations l10n,
+    UpdateCheckState updateState,
+  ) {
+    return switch (updateState.status) {
+      UpdateCheckStatus.checking => l10n.settingsCheckUpdateChecking,
+      UpdateCheckStatus.updateAvailable => l10n.settingsCheckUpdateAvailable(
+          updateState.result?.latestVersion ?? '',
+        ),
+      UpdateCheckStatus.upToDate => l10n.settingsCheckUpdateUpToDate(
+          updateState.result?.currentVersion ?? AppInfo.version,
+        ),
+      UpdateCheckStatus.error => localizeUpdateError(
+          l10n,
+          updateState.errorKind,
+          updateState.errorStatusCode,
+        ),
+      UpdateCheckStatus.idle =>
+        l10n.settingsCheckUpdateSubtitle(AppInfo.version),
+    };
+  }
+
+  Widget _buildUpdateCheckTrailing(
+    BuildContext context,
+    AppLocalizations l10n,
+    UpdateCheckState updateState, {
+    required bool isDesktop,
+  }) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final chevron = isDesktop
+        ? Icon(
+            LucideIcons.chevronRight,
+            size: 16,
+            color: colorScheme.onSurfaceVariant,
+          )
+        : const Icon(Icons.chevron_right_rounded);
+
+    switch (updateState.status) {
+      case UpdateCheckStatus.checking:
+        return const SizedBox(
+          width: 18,
+          height: 18,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        );
+      case UpdateCheckStatus.updateAvailable:
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: AppTheme.brandEmerald.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: AppTheme.brandEmerald.withValues(alpha: 0.35),
+                ),
+              ),
+              child: Text(
+                l10n.settingsCheckUpdateBadgeNew,
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: AppTheme.brandEmerald,
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            chevron,
+          ],
+        );
+      case UpdateCheckStatus.error:
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              l10n.settingsCheckUpdateActionRetry,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: colorScheme.error,
+              ),
+            ),
+            const SizedBox(width: 4),
+            chevron,
+          ],
+        );
+      case UpdateCheckStatus.idle:
+      case UpdateCheckStatus.upToDate:
+        return chevron;
+    }
+  }
+
   Widget _buildDialogLayout(
     BuildContext context, {
     required VaultSessionState session,
@@ -748,6 +841,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     required SettingsNotifier settingsNotifier,
     required VaultSessionNotifier vaultNotifier,
     required UnlockedVault? activeVault,
+    required UpdateCheckState updateState,
   }) {
     final l10n = context.l10n;
     final visibleSections = <_SettingsSection>[
@@ -1268,6 +1362,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   'v${AppInfo.version} · Argon2id + AES-256-GCM · SQLCipher (FTS5)\n'
                   '${VaultCrypto.isNativeCryptoActive ? l10n.settingsAboutEngineNative : l10n.settingsAboutEngineDart}',
             ),
+            _SettingsActionCard(
+              leading: const Icon(LucideIcons.refreshCw, size: 17),
+              title: l10n.settingsCheckUpdateTitle,
+              subtitle: _updateCheckSubtitle(l10n, updateState),
+              trailing: _buildUpdateCheckTrailing(
+                context,
+                l10n,
+                updateState,
+                isDesktop: true,
+              ),
+              onTap: updateState.isChecking
+                  ? null
+                  : () => triggerUpdateCheckFromSettings(context, ref),
+            ),
             _buildSubGroupHeader(context, l10n.settingsGroupDiagnostics),
             _SettingsSwitchCard(
               title: l10n.settingsDiagnosticLoggingTitle,
@@ -1536,6 +1644,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
     final session = ref.read(vaultSessionProvider);
     final settings = ref.watch(settingsProvider);
+    final updateState = ref.watch(updateCheckProvider);
     final settingsNotifier = ref.read(settingsProvider.notifier);
     final vaultNotifier = ref.read(vaultSessionProvider.notifier);
     final activeVault = session.activeUnlockedVault;
@@ -1548,6 +1657,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         settingsNotifier: settingsNotifier,
         vaultNotifier: vaultNotifier,
         activeVault: activeVault,
+        updateState: updateState,
       );
     }
 
@@ -2108,6 +2218,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     'v${AppInfo.version} · Argon2id + AES-256-GCM · SQLCipher (FTS5)\n'
                     '${VaultCrypto.isNativeCryptoActive ? l10n.settingsAboutEngineNative : l10n.settingsAboutEngineDart}',
                   ),
+                ),
+                ListTile(
+                  leading: const Icon(LucideIcons.refreshCw, size: 18),
+                  title: Text(l10n.settingsCheckUpdateTitle),
+                  subtitle: Text(_updateCheckSubtitle(l10n, updateState)),
+                  trailing: _buildUpdateCheckTrailing(
+                    context,
+                    l10n,
+                    updateState,
+                    isDesktop: false,
+                  ),
+                  onTap: updateState.isChecking
+                      ? null
+                      : () => triggerUpdateCheckFromSettings(context, ref),
                 ),
               ],
             ),

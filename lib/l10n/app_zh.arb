@@ -1534,5 +1534,91 @@
   "pwdWarn13": "纯姓名或常见姓氏组合易被猜中",
   "pwdWarn14": "包含常见人名或姓氏",
   "pwdWarn15": "属于常见弱密码，极易被字典攻击破解",
-  "pwdWarn16": "包含常见弱密码词根、键盘路径或年份组合，容易被猜解"
+  "pwdWarn16": "包含常见弱密码词根、键盘路径或年份组合，容易被猜解",
+  "settingsCheckUpdateTitle": "检查更新",
+  "settingsCheckUpdateSubtitle": "当前版本 v{version} · 从 GitHub Releases 检查最新版本",
+  "@settingsCheckUpdateSubtitle": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsCheckUpdateChecking": "正在检查更新...",
+  "settingsCheckUpdateUpToDate": "当前已是最新版本 (v{version})",
+  "@settingsCheckUpdateUpToDate": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsCheckUpdateAvailable": "发现新版本 v{version}，点击查看更新详情与下载",
+  "@settingsCheckUpdateAvailable": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsCheckUpdateBadgeNew": "有新版本",
+  "settingsCheckUpdateActionRetry": "重试",
+  "menuHelpCheckUpdate": "检查更新...",
+  "updateDialogTitle": "检查更新",
+  "updateDialogAvailableTitle": "发现新版本",
+  "updateDialogUpToDateTitle": "已是最新版本",
+  "updateDialogFailedTitle": "检查更新失败",
+  "updateDialogVersionCompare": "当前版本 v{current} → 最新版本 v{latest}",
+  "@updateDialogVersionCompare": {
+    "placeholders": {
+      "current": {
+        "type": "String"
+      },
+      "latest": {
+        "type": "String"
+      }
+    }
+  },
+  "updateDialogPublishedAt": "发布时间：{date}",
+  "@updateDialogPublishedAt": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "updateDialogReleaseNotesLabel": "更新说明",
+  "updateDialogNoReleaseNotes": "本次发布未附带更新说明。",
+  "updateDialogDownloadAssetBtn": "下载安装包 ({name})",
+  "@updateDialogDownloadAssetBtn": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "updateDialogOpenReleaseBtn": "前往 GitHub 发布页",
+  "updateDialogRecheckBtn": "重新检查",
+  "updateUpToDateToast": "当前已是最新版本 (v{version})",
+  "@updateUpToDateToast": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updateOpenUrlFailedToast": "无法打开浏览器，下载链接已复制到剪贴板",
+  "updateErrorNetwork": "网络连接失败，无法访问 GitHub 更新服务",
+  "updateErrorTimeout": "检查更新超时，请稍后重试",
+  "updateErrorRateLimited": "GitHub API 请求频率受限，请稍后再试",
+  "updateErrorNoRelease": "暂未找到已发布的版本",
+  "updateErrorHttp": "更新服务返回异常状态 (HTTP {code})",
+  "@updateErrorHttp": {
+    "placeholders": {
+      "code": {
+        "type": "int"
+      }
+    }
+  },
+  "updateErrorInvalidResponse": "无法解析版本更新信息"
 }
