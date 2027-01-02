@@ -27,6 +27,9 @@
     </a>
     <img src="https://img.shields.io/badge/Platforms-Windows%20%7C%20macOS%20%7C%20Android%20%7C%20iOS%20%7C%20Linux-1E40AF?style=flat-square" alt="Platforms" />
     <img src="https://img.shields.io/badge/Built%20with-Flutter%20%2B%20Rust-0EA5E9?style=flat-square" alt="Built with Flutter and Rust" />
+    <a href="../../LICENSE">
+      <img src="https://img.shields.io/github/license/s1150574460-hue/VaultPass?style=flat-square&color=6366F1" alt="License" />
+    </a>
     <a href="https://github.com/s1150574460-hue/VaultPass/stargazers">
       <img src="https://img.shields.io/github/stars/s1150574460-hue/VaultPass?style=flat-square" alt="GitHub Stars" />
     </a>
@@ -44,6 +47,10 @@
 </div>
 
 ---
+
+<p align="center">
+  <img src="../assets/vaultpass-preview.png" alt="VaultPass 多端界面预览" width="900" />
+</p>
 
 ## ✨ 为什么选择 VaultPass？
 
@@ -253,6 +260,12 @@ flutter build linux --release     # Linux
 - **提交问题或功能建议**：请前往 [GitHub Issues](https://github.com/s1150574460-hue/VaultPass/issues/new/choose) 选择对应模板提交。
 - **报告安全漏洞**：请**不要**公开披露未修复漏洞，请参阅 [`SECURITY.md`](../../SECURITY.md) 的负责任披露流程。
 - **欢迎贡献**：欢迎提交 Bug 修复、文档优化及多语言翻译 PR。
+
+---
+
+## 📄 开源协议
+
+VaultPass 基于 [**GNU General Public License v3.0 (GPL-3.0)**](../../LICENSE) 开源许可协议发布。
 
 ---
 

@@ -27,6 +27,9 @@
     </a>
     <img src="https://img.shields.io/badge/Platforms-Windows%20%7C%20macOS%20%7C%20Android%20%7C%20iOS%20%7C%20Linux-1E40AF?style=flat-square" alt="Platforms" />
     <img src="https://img.shields.io/badge/Built%20with-Flutter%20%2B%20Rust-0EA5E9?style=flat-square" alt="Built with Flutter and Rust" />
+    <a href="../../LICENSE">
+      <img src="https://img.shields.io/github/license/s1150574460-hue/VaultPass?style=flat-square&color=6366F1" alt="License" />
+    </a>
     <a href="https://github.com/s1150574460-hue/VaultPass/stargazers">
       <img src="https://img.shields.io/github/stars/s1150574460-hue/VaultPass?style=flat-square" alt="GitHub Stars" />
     </a>
@@ -44,6 +47,10 @@
 </div>
 
 ---
+
+<p align="center">
+  <img src="../assets/vaultpass-preview.png" alt="VaultPass 멀티 플랫폼 미리보기" width="900" />
+</p>
 
 ## ✨ 왜 VaultPass인가요?
 
@@ -253,6 +260,12 @@ flutter build linux --release     # Linux
 - **버그 제보 / 기능 제안**: [GitHub Issues](https://github.com/s1150574460-hue/VaultPass/issues/new/choose) 템플릿을 이용해 제출해 주세요.
 - **보안 취약점 제보**: 공개 이슈에 올리지 말고 [`SECURITY.md`](../../SECURITY.md)의 책임 있는 공개 절차를 따라 주세요.
 - **기여 환영**: 버그 수정, 문서 개선, 번역 PR을 언제든 환영합니다.
+
+---
+
+## 📄 라이선스
+
+VaultPass는 [**GNU General Public License v3.0 (GPL-3.0)**](../../LICENSE) 라이선스로 배포되는 오픈소스 소프트웨어입니다.
 
 ---
 

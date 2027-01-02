@@ -27,6 +27,9 @@
     </a>
     <img src="https://img.shields.io/badge/Platforms-Windows%20%7C%20macOS%20%7C%20Android%20%7C%20iOS%20%7C%20Linux-1E40AF?style=flat-square" alt="Platforms" />
     <img src="https://img.shields.io/badge/Built%20with-Flutter%20%2B%20Rust-0EA5E9?style=flat-square" alt="Built with Flutter and Rust" />
+    <a href="../../LICENSE">
+      <img src="https://img.shields.io/github/license/s1150574460-hue/VaultPass?style=flat-square&color=6366F1" alt="License" />
+    </a>
     <a href="https://github.com/s1150574460-hue/VaultPass/stargazers">
       <img src="https://img.shields.io/github/stars/s1150574460-hue/VaultPass?style=flat-square" alt="GitHub Stars" />
     </a>
@@ -44,6 +47,10 @@
 </div>
 
 ---
+
+<p align="center">
+  <img src="../assets/vaultpass-preview.png" alt="VaultPass マルチプラットフォーム プレビュー" width="900" />
+</p>
 
 ## ✨ VaultPass の特徴
 
@@ -253,6 +260,12 @@ flutter build linux --release     # Linux
 - **不具合報告・機能要望**: [GitHub Issues](https://github.com/s1150574460-hue/VaultPass/issues/new/choose) のテンプレートからご報告ください。
 - **脆弱性の報告**: 未修正のセキュリティ問題は公開 Issue に投稿せず、[`SECURITY.md`](../../SECURITY.md) の手順に従ってご報告ください。
 - **PR 歓迎**: バグ修正、ドキュメント改善、翻訳のコントリビューションを歓迎します。
+
+---
+
+## 📄 ライセンス
+
+VaultPass は [**GNU General Public License v3.0 (GPL-3.0)**](../../LICENSE) の下で公開されているオープンソースソフトウェアです。
 
 ---
 

@@ -27,6 +27,9 @@
     </a>
     <img src="https://img.shields.io/badge/Platforms-Windows%20%7C%20macOS%20%7C%20Android%20%7C%20iOS%20%7C%20Linux-1E40AF?style=flat-square" alt="Platforms" />
     <img src="https://img.shields.io/badge/Built%20with-Flutter%20%2B%20Rust-0EA5E9?style=flat-square" alt="Built with Flutter and Rust" />
+    <a href="LICENSE">
+      <img src="https://img.shields.io/github/license/s1150574460-hue/VaultPass?style=flat-square&color=6366F1" alt="License" />
+    </a>
     <a href="https://github.com/s1150574460-hue/VaultPass/stargazers">
       <img src="https://img.shields.io/github/stars/s1150574460-hue/VaultPass?style=flat-square" alt="GitHub Stars" />
     </a>
@@ -44,6 +47,10 @@
 </div>
 
 ---
+
+<p align="center">
+  <img src="docs/assets/vaultpass-preview.png" alt="VaultPass Multi-Platform Preview" width="900" />
+</p>
 
 ## ✨ Why VaultPass?
 
@@ -253,6 +260,12 @@ For cloud and Apple build pipelines, see:
 - **Found a bug or have an idea?** Open an issue using our structured templates on [GitHub Issues](https://github.com/s1150574460-hue/VaultPass/issues/new/choose).
 - **Found a security vulnerability?** Please **do not** open a public issue—follow our responsible disclosure instructions in [`SECURITY.md`](SECURITY.md).
 - **Contributions**: Pull requests for bug fixes, documentation improvements, and translations are welcome.
+
+---
+
+## 📄 License
+
+VaultPass is open-source software licensed under the [**GNU General Public License v3.0 (GPL-3.0)**](LICENSE).
 
 ---
 
