@@ -28,7 +28,22 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
   $buildNum = ''
 }
 
-$credLines = "protocol=https`nhost=github.com`n`n" | git credential fill 2>$null
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+$tmpCredIn = Join-Path $env:TEMP ('vp_git_cred_in_' + [guid]::NewGuid().ToString('N') + '.txt')
+$tmpCredOut = Join-Path $env:TEMP ('vp_git_cred_out_' + [guid]::NewGuid().ToString('N') + '.txt')
+try {
+  [System.IO.File]::WriteAllText($tmpCredIn, "protocol=https`nhost=github.com`n`n", $utf8NoBom)
+  $proc = Start-Process -FilePath 'git' -ArgumentList 'credential','fill' `
+    -RedirectStandardInput $tmpCredIn -RedirectStandardOutput $tmpCredOut `
+    -NoNewWindow -Wait -PassThru
+  if ($proc.ExitCode -ne 0 -or -not (Test-Path $tmpCredOut)) {
+    $credLines = @()
+  } else {
+    $credLines = Get-Content -Path $tmpCredOut
+  }
+} finally {
+  Remove-Item -Force $tmpCredIn,$tmpCredOut -ErrorAction SilentlyContinue
+}
 $token = ($credLines | Where-Object { $_ -like 'password=*' } | Select-Object -First 1) -replace '^password=',''
 if ([string]::IsNullOrEmpty($token)) {
   throw 'GitHub token not available from git credential fill (host=github.com)'
@@ -39,7 +54,6 @@ $headers = @{
   'User-Agent'    = 'VaultPass-Release'
   'Accept'        = 'application/vnd.github+json'
 }
-$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
 switch ($Action) {
   'dispatch-apple' {

@@ -11,6 +11,7 @@ import '../../core/storage/vault_repository.dart';
 import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
 import '../theme/app_theme.dart';
+import '../widgets/app_toast.dart';
 import '../widgets/diagnostic_log_dialog.dart';
 import '../widgets/english_ime_guard.dart';
 import '../widgets/import_export_dialogs.dart';
@@ -167,14 +168,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 masterPassword: pwd,
               );
           if (err != null && mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(err)),
-            );
+            showAppToast(context, err);
           }
         } else if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(context.l10n.settingsMasterPwdMin8Error)),
-          );
+          showAppToast(context, context.l10n.settingsMasterPwdMin8Error);
         }
       }
     } finally {
@@ -250,9 +247,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       final newPwd = newCtrl.text;
       final confirmPwd = confirmCtrl.text;
       if (newPwd.length < 8 || newPwd != confirmPwd) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.settingsNewPasswordMismatchError)),
-        );
+        showAppToast(context, l10n.settingsNewPasswordMismatchError);
         return;
       }
       final err =
@@ -262,9 +257,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 newPassword: newPwd,
               );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(err ?? l10n.settingsMasterPasswordUpdated)),
-      );
+      showAppToast(context, err ?? l10n.settingsMasterPasswordUpdated);
     } finally {
       oldCtrl.clear();
       newCtrl.clear();
@@ -405,9 +398,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ),
       );
       if (ok == true && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(context.l10n.settingsQuickPinSavedToast)),
-        );
+        showAppToast(context, context.l10n.settingsQuickPinSavedToast);
       }
     } finally {
       pinCtrl.clear();
@@ -450,16 +441,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       final l10n = context.l10n;
       final newName = ctrl.text.trim();
       if (newName.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.settingsVaultNameEmptyError)),
-        );
+        showAppToast(context, l10n.settingsVaultNameEmptyError);
         return;
       }
       await ref.read(vaultSessionProvider.notifier).renameVault(vault, newName);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.settingsVaultRenamedToast(newName))),
-        );
+        showAppToast(context, l10n.settingsVaultRenamedToast(newName));
       }
     } finally {
       ctrl.dispose();
@@ -515,9 +502,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           .registerBrowserExtensions(ctrl.text);
       if (!mounted) return;
       _refreshNmhStatus();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(res.message)),
-      );
+      showAppToast(context, res.message);
     } finally {
       ctrl.dispose();
     }
@@ -654,10 +639,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       if (confirmed == true && mounted) {
         await ref.read(vaultSessionProvider.notifier).deleteVault(summary);
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(context.l10n.settingsVaultDeletedToast(summary.name)),
-            ),
+          showAppToast(
+            context,
+            context.l10n.settingsVaultDeletedToast(summary.name),
           );
         }
       }
@@ -703,27 +687,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   res.uploadedAttachments,
                 )
               : '';
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            l10n.settingsSyncResult(
-              res.incrementalUsed
-                  ? l10n.settingsSyncIncrementalDone
-                  : l10n.settingsSyncDone,
-              res.downloadedItems,
-              res.uploadedItems,
-              attText,
-            ),
-          ),
+      showAppToast(
+        context,
+        l10n.settingsSyncResult(
+          res.incrementalUsed
+              ? l10n.settingsSyncIncrementalDone
+              : l10n.settingsSyncDone,
+          res.downloadedItems,
+          res.uploadedItems,
+          attText,
         ),
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(context.l10n.settingsSyncFailed('$e')),
-        ),
-      );
+      showAppToast(context, context.l10n.settingsSyncFailed('$e'));
     } finally {
       if (mounted) setState(() => _syncing = false);
     }
@@ -876,10 +853,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     final opened =
                         await PlatformBridge.requestEnableAutofillService();
                     if (!opened && context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(context.l10n.settingsAutofillOpenFailed),
-                        ),
+                      showAppToast(
+                        context,
+                        context.l10n.settingsAutofillOpenFailed,
                       );
                     }
                     await Future<void>.delayed(const Duration(seconds: 1));
@@ -900,11 +876,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 onChanged: (v) async {
                   final ok = await settingsNotifier.setLaunchAtStartup(v);
                   if (!ok && context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(l10n.settingsLaunchAtStartupFailed),
-                      ),
-                    );
+                    showAppToast(context, l10n.settingsLaunchAtStartupFailed);
                   }
                 },
               ),
@@ -922,11 +894,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   final ok = await settingsNotifier
                       .setEnableGlobalAssistantHotkey(v);
                   if (!ok && v && context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(l10n.settingsGlobalHotkeyFailed),
-                      ),
-                    );
+                    showAppToast(context, l10n.settingsGlobalHotkeyFailed);
                   }
                 },
               ),
@@ -1046,9 +1014,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     final err =
                         await vaultNotifier.toggleBiometric(activeVault, v);
                     if (err != null && context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text(err)),
-                      );
+                      showAppToast(context, err);
                     }
                   },
                 ),
@@ -1065,11 +1031,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   } else {
                     await vaultNotifier.disableQuickPin(activeVault);
                     if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(l10n.settingsQuickPinDisabledToast),
-                        ),
-                      );
+                      showAppToast(context, l10n.settingsQuickPinDisabledToast);
                     }
                   }
                 },
@@ -1712,9 +1674,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         final err =
                             await vaultNotifier.toggleBiometric(activeVault, v);
                         if (err != null && context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text(err)),
-                          );
+                          showAppToast(context, err);
                         }
                       },
                     ),
@@ -1734,10 +1694,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       } else {
                         await vaultNotifier.disableQuickPin(activeVault);
                         if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(l10n.settingsQuickPinDisabledToast),
-                            ),
+                          showAppToast(
+                            context,
+                            l10n.settingsQuickPinDisabledToast,
                           );
                         }
                       }
@@ -1897,12 +1856,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         final opened =
                             await PlatformBridge.requestEnableAutofillService();
                         if (!opened && context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                context.l10n.settingsAutofillOpenFailed,
-                              ),
-                            ),
+                          showAppToast(
+                            context,
+                            context.l10n.settingsAutofillOpenFailed,
                           );
                         }
                         await Future<void>.delayed(const Duration(seconds: 1));
@@ -1940,10 +1896,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     onChanged: (v) async {
                       final ok = await settingsNotifier.setLaunchAtStartup(v);
                       if (!ok && context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(l10n.settingsLaunchAtStartupFailed),
-                          ),
+                        showAppToast(
+                          context,
+                          l10n.settingsLaunchAtStartupFailed,
                         );
                       }
                     },
@@ -1971,11 +1926,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       final ok = await settingsNotifier
                           .setEnableGlobalAssistantHotkey(v);
                       if (!ok && v && context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(l10n.settingsGlobalHotkeyFailed),
-                          ),
-                        );
+                        showAppToast(context, l10n.settingsGlobalHotkeyFailed);
                       }
                     },
                   ),

@@ -6,6 +6,7 @@ import '../../core/security/password_generator.dart';
 import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
 import '../theme/app_theme.dart';
+import '../widgets/app_toast.dart';
 import '../widgets/category_icon.dart';
 import '../widgets/vp_components.dart';
 
@@ -71,14 +72,11 @@ class _PasswordGeneratorScreenState
     if (!mounted) return;
     final l10n = context.l10n;
     final clearSec = ref.read(settingsProvider).clipboardClearSeconds;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          clearSec > 0
-              ? l10n.pwdGenCopiedAutoClear(clearSec)
-              : l10n.pwdGenCopied,
-        ),
-      ),
+    showAppToast(
+      context,
+      clearSec > 0
+          ? l10n.pwdGenCopiedAutoClear(clearSec)
+          : l10n.pwdGenCopied,
     );
   }
 

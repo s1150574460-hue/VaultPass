@@ -11,6 +11,7 @@ import '../../l10n/l10n.dart';
 import '../screens/item_editor_screen.dart';
 import '../screens/login_template_picker_screen.dart';
 import '../theme/app_theme.dart';
+import 'app_toast.dart';
 import 'category_icon.dart';
 import 'vp_components.dart';
 
@@ -264,9 +265,7 @@ class _AddItemDialogState extends State<_AddItemDialog> {
     if (!mounted) return;
     final text = data?.text?.trim() ?? '';
     if (text.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.addItemClipboardEmpty)),
-      );
+      showAppToast(context, l10n.addItemClipboardEmpty);
       return;
     }
 

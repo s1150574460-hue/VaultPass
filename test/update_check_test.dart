@@ -14,6 +14,7 @@ import 'package:vaultpass/core/update/update_check_service.dart';
 import 'package:vaultpass/l10n/l10n.dart';
 import 'package:vaultpass/state/app_providers.dart';
 import 'package:vaultpass/ui/screens/settings_screen.dart';
+import 'package:vaultpass/ui/widgets/app_toast.dart';
 import 'package:vaultpass/ui/widgets/update_check_dialog.dart';
 
 class _TestSettingsNotifier extends SettingsNotifier {
@@ -974,6 +975,140 @@ void main() {
         );
         expect(find.text('无法打开浏览器，下载链接已复制到剪贴板'), findsWidgets);
       }
+    });
+
+    testWidgets(
+        'showSettingsDialog update check toast renders above Dialog in root Overlay and allows closing dialog',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 820);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      var failNext = false;
+      final service = UpdateCheckService(
+        client: MockClient((_) async {
+          if (failNext) return http.Response('boom', 503);
+          return http.Response(_releaseJson(tagName: 'v2.5.1'), 200);
+        }),
+        currentVersion: '2.5.1',
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            settingsProvider.overrideWith(
+              () => _TestSettingsNotifier(AppSettingsState(loaded: true)),
+            ),
+            vaultSessionProvider.overrideWith(() => _IdleSessionNotifier()),
+            updateCheckServiceProvider.overrideWithValue(service),
+          ],
+          child: MaterialApp(
+            locale: const Locale('zh'),
+            localizationsDelegates: const [
+              AppLocalizations.delegate,
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => Center(
+                  child: ElevatedButton(
+                    onPressed: () => showSettingsDialog(context),
+                    child: const Text('OpenSettings'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('OpenSettings'));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsOneWidget);
+
+      await tester.tap(find.text('外观与关于'));
+      await tester.pumpAndSettle();
+
+      final checkTile = find.text('检查更新');
+      await tester.scrollUntilVisible(
+        checkTile,
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pumpAndSettle();
+
+      int overlayChildIndexFor(Finder target) {
+        final overlayElement = tester.element(find.byType(Overlay).first);
+        final overlayRender = overlayElement.renderObject!;
+        final targetRender = tester.renderObject(target);
+        var current = targetRender;
+        while (current.parent != null && current.parent != overlayRender) {
+          current = current.parent!;
+        }
+        final children = <RenderObject>[];
+        overlayRender.visitChildren(children.add);
+        return children.indexOf(current);
+      }
+
+      void expectToastAboveDialog() {
+        final toastFinder = find.byKey(appToastBannerKey);
+        final dialogFinder = find.byType(Dialog);
+        expect(toastFinder, findsOneWidget);
+        expect(dialogFinder, findsOneWidget);
+
+        final toastIdx = overlayChildIndexFor(toastFinder);
+        final dialogIdx = overlayChildIndexFor(dialogFinder);
+        expect(toastIdx, greaterThan(-1));
+        expect(dialogIdx, greaterThan(-1));
+        expect(toastIdx, greaterThan(dialogIdx));
+
+        final toastRender = tester.renderObject(toastFinder);
+        final dialogRender = tester.renderObject(dialogFinder);
+        final hitResult = tester.hitTestOnBinding(tester.getCenter(toastFinder));
+        final hitTargets = hitResult.path.map((entry) => entry.target).toList();
+        final toastHitIdx = hitTargets.indexOf(toastRender);
+        final dialogHitIdx = hitTargets.indexOf(dialogRender);
+        expect(toastHitIdx, greaterThan(-1));
+        if (dialogHitIdx != -1) {
+          expect(toastHitIdx, lessThan(dialogHitIdx));
+        }
+      }
+
+      // 1. Trigger up-to-date toast.
+      await tester.tap(checkTile);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('当前已是最新版本 (v2.5.1)'), findsWidgets);
+      expectToastAboveDialog();
+
+      // 2. Trigger error toast; verify replacement and z-order.
+      failNext = true;
+      await tester.tap(checkTile);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.byKey(appToastBannerKey), findsOneWidget);
+      expect(find.text('更新服务返回异常状态 (HTTP 503)'), findsWidgets);
+      expectToastAboveDialog();
+
+      // 3. Toast must not block clicking the dialog close button outside its pill.
+      await tester.tap(find.byTooltip('关闭设置'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.byKey(appToastBannerKey), findsOneWidget);
+
+      // 4. Toast auto-dismisses cleanly with zero pending timers or exceptions.
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expect(find.byKey(appToastBannerKey), findsNothing);
+      expect(tester.takeException(), isNull);
     });
   });
 }

@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import '../../core/sync/webdav_sync_service.dart';
 import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
+import 'app_toast.dart';
 import 'english_ime_guard.dart';
 
 /// Guides the user through discovering remote `.vpx` vaults on WebDAV (with manual filename fallback)
@@ -135,14 +136,11 @@ class _WebDavRestoreDialogState extends ConsumerState<_WebDavRestoreDialog> {
           );
       if (!mounted) return;
       Navigator.of(context).pop();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            result.preservedId
-                ? l10n.webdavRestoreLinkedToast(result.vault.summary.name)
-                : l10n.webdavRestoreClonedToast(result.vault.summary.name),
-          ),
-        ),
+      showAppToast(
+        context,
+        result.preservedId
+            ? l10n.webdavRestoreLinkedToast(result.vault.summary.name)
+            : l10n.webdavRestoreClonedToast(result.vault.summary.name),
       );
     } catch (e) {
       if (!mounted) return;

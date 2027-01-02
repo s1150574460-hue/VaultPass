@@ -15,6 +15,7 @@ import '../../core/platform/platform_bridge.dart';
 import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
 import '../theme/app_theme.dart';
+import 'app_toast.dart';
 
 String _formatLogBytes(int bytes) {
   if (bytes < 1024) return '$bytes B';
@@ -84,14 +85,10 @@ Future<void> _exportDiagnosticReport(
       if (targetPath == null || !context.mounted) return;
       await File(targetPath).writeAsString(report, encoding: utf8, flush: true);
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.diagExportSuccessToast(targetPath))),
-      );
+      showAppToast(context, l10n.diagExportSuccessToast(targetPath));
     } catch (e) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.diagExportFailedToast('$e'))),
-      );
+      showAppToast(context, l10n.diagExportFailedToast('$e'));
     }
     return;
   }
@@ -105,9 +102,7 @@ Future<void> _exportDiagnosticReport(
     await Share.shareXFiles([XFile(outPath)], text: l10n.diagLogViewerTitle);
   } catch (e) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.diagExportFailedToast('$e'))),
-      );
+      showAppToast(context, l10n.diagExportFailedToast('$e'));
     }
   } finally {
     final cleanup = tmpFile;
@@ -361,11 +356,7 @@ class _DiagnosticLogViewerDialogState
                               await DiagnosticLogService.instance.clearLogs();
                               await _reload();
                               if (!context.mounted) return;
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(l10n.diagLogsClearedToast),
-                                ),
-                              );
+                              showAppToast(context, l10n.diagLogsClearedToast);
                             },
                       icon: Icon(
                         Icons.delete_outline_rounded,
@@ -387,11 +378,7 @@ class _DiagnosticLogViewerDialogState
                                 ClipboardData(text: report),
                               );
                               if (!context.mounted) return;
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(l10n.diagLogsCopiedToast),
-                                ),
-                              );
+                              showAppToast(context, l10n.diagLogsCopiedToast);
                             },
                       icon: const Icon(Icons.copy_rounded, size: 17),
                       label: Text(l10n.diagCopyLogs),
@@ -518,12 +505,9 @@ class _GitHubFeedbackDialogState extends ConsumerState<_GitHubFeedbackDialog> {
       final fileLen = await file.length();
       if (fileLen > maxImportLogBytes) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              l10n.feedbackImportFailedToast(l10n.feedbackLogTooLarge),
-            ),
-          ),
+        showAppToast(
+          context,
+          l10n.feedbackImportFailedToast(l10n.feedbackLogTooLarge),
         );
         return;
       }
@@ -540,9 +524,7 @@ class _GitHubFeedbackDialogState extends ConsumerState<_GitHubFeedbackDialog> {
       });
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.feedbackImportFailedToast('$e'))),
-      );
+      showAppToast(context, l10n.feedbackImportFailedToast('$e'));
     }
   }
 
@@ -569,20 +551,15 @@ class _GitHubFeedbackDialogState extends ConsumerState<_GitHubFeedbackDialog> {
       if (!mounted) return;
       if (launched) {
         Navigator.of(context).pop();
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              payload.logsTruncatedForUrl
-                  ? l10n.feedbackOpenedTruncatedToast
-                  : l10n.feedbackOpenedToast,
-            ),
-          ),
+        showAppToast(
+          context,
+          payload.logsTruncatedForUrl
+              ? l10n.feedbackOpenedTruncatedToast
+              : l10n.feedbackOpenedToast,
         );
       } else {
         setState(() => _submitting = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.feedbackLaunchFailedToast)),
-        );
+        showAppToast(context, l10n.feedbackLaunchFailedToast);
       }
     } finally {
       if (mounted) {

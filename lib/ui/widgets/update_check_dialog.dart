@@ -9,6 +9,7 @@ import '../../core/update/update_check_service.dart';
 import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
 import '../theme/app_theme.dart';
+import 'app_toast.dart';
 
 String localizeUpdateError(
   AppLocalizations l10n,
@@ -57,34 +58,23 @@ Future<void> triggerUpdateCheckFromSettings(
   final next = await ref.read(updateCheckProvider.notifier).checkForUpdates();
   if (!context.mounted) return;
   final l10n = context.l10n;
-  final messenger = ScaffoldMessenger.maybeOf(context);
   switch (next.status) {
     case UpdateCheckStatus.updateAvailable:
       await showUpdateCheckDialog(context, ref, autoCheckIfIdle: false);
       break;
     case UpdateCheckStatus.upToDate:
-      messenger
-        ?..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(
-              l10n.updateUpToDateToast(
-                next.result?.currentVersion ?? AppInfo.version,
-              ),
-            ),
-          ),
-        );
+      showAppToast(
+        context,
+        l10n.updateUpToDateToast(
+          next.result?.currentVersion ?? AppInfo.version,
+        ),
+      );
       break;
     case UpdateCheckStatus.error:
-      messenger
-        ?..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(
-              localizeUpdateError(l10n, next.errorKind, next.errorStatusCode),
-            ),
-          ),
-        );
+      showAppToast(
+        context,
+        localizeUpdateError(l10n, next.errorKind, next.errorStatusCode),
+      );
       break;
     case UpdateCheckStatus.idle:
     case UpdateCheckStatus.checking:
@@ -154,11 +144,7 @@ class _UpdateCheckDialogState extends ConsumerState<_UpdateCheckDialog> {
     }
     if (!mounted) return;
     setState(() => _inlineNotice = l10n.updateOpenUrlFailedToast);
-    ScaffoldMessenger.maybeOf(context)
-      ?..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(content: Text(l10n.updateOpenUrlFailedToast)),
-      );
+    showAppToast(context, l10n.updateOpenUrlFailedToast);
   }
 
   @override

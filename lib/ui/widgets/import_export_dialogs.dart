@@ -15,6 +15,7 @@ import '../../core/platform/platform_bridge.dart';
 import '../../core/storage/vault_repository.dart';
 import '../../l10n/l10n.dart';
 import '../../state/app_providers.dart';
+import 'app_toast.dart';
 import 'english_ime_guard.dart';
 
 extension VaultExportFormatL10n on VaultExportFormat {
@@ -392,9 +393,7 @@ Future<void> showExportVaultFlow(
   final currentVault =
       ref.read(vaultSessionProvider).unlockedVaults[vault.summary.id];
   if (currentVault == null) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(l10n.exportLockedCancelled)),
-    );
+    showAppToast(context, l10n.exportLockedCancelled);
     return;
   }
 
@@ -434,21 +433,16 @@ Future<void> showExportVaultFlow(
           attachmentFiles: attachmentFiles,
         );
         if (!context.mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              l10n.exportSuccessToast(
-                chosenFormat.localizedLabel(l10n),
-                targetPath,
-              ),
-            ),
+        showAppToast(
+          context,
+          l10n.exportSuccessToast(
+            chosenFormat.localizedLabel(l10n),
+            targetPath,
           ),
         );
       } catch (e) {
         if (!context.mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.exportFailedToast(e.toString()))),
-        );
+        showAppToast(context, l10n.exportFailedToast(e.toString()));
       }
       return;
     }
@@ -478,9 +472,7 @@ Future<void> showExportVaultFlow(
       );
     } catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.exportFailedToast(e.toString()))),
-        );
+        showAppToast(context, l10n.exportFailedToast(e.toString()));
       }
     } finally {
       final cleanupDir = shareDir;
@@ -530,9 +522,7 @@ Future<void> showExportVaultFlow(
     }
   } catch (e) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.exportFailedToast(e.toString()))),
-      );
+      showAppToast(context, l10n.exportFailedToast(e.toString()));
     }
     return;
   }
@@ -557,18 +547,13 @@ Future<void> showExportVaultFlow(
     try {
       await File(targetPath).writeAsString(textPayload, flush: true);
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            l10n.exportSuccessToast(chosenFormat.localizedLabel(l10n), targetPath),
-          ),
-        ),
+      showAppToast(
+        context,
+        l10n.exportSuccessToast(chosenFormat.localizedLabel(l10n), targetPath),
       );
     } catch (e) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.exportFailedToast(e.toString()))),
-      );
+      showAppToast(context, l10n.exportFailedToast(e.toString()));
     }
     return;
   }
@@ -592,9 +577,7 @@ Future<void> showExportVaultFlow(
     );
   } catch (e) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.exportFailedToast(e.toString()))),
-      );
+      showAppToast(context, l10n.exportFailedToast(e.toString()));
     }
   } finally {
     final cleanupDir = shareDir;
@@ -768,9 +751,7 @@ Future<void> showImportPasswordFileFlow(
     return;
   }
   if (_unsupportedBinaryExtensions.contains(ext)) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(l10n.importUnsupportedExt(ext))),
-    );
+    showAppToast(context, l10n.importUnsupportedExt(ext));
     return;
   }
 
@@ -779,9 +760,7 @@ Future<void> showImportPasswordFileFlow(
     final stat = await file.stat();
     if (stat.size > VaultImportExportService.maxImportBytes) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.importTooLarge)),
-        );
+        showAppToast(context, l10n.importTooLarge);
       }
       return;
     }
@@ -795,9 +774,7 @@ Future<void> showImportPasswordFileFlow(
         .importContentIntoActiveVault(content, fileExtension: ext);
     if (!context.mounted) return;
     if (result.items.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.importNoRecords)),
-      );
+      showAppToast(context, l10n.importNoRecords);
       return;
     }
     final baseMsg =
@@ -805,20 +782,12 @@ Future<void> showImportPasswordFileFlow(
     final skippedSuffix = result.skippedCount > 0
         ? l10n.importSkippedSuffix(result.skippedCount)
         : '';
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('$baseMsg$skippedSuffix'),
-      ),
-    );
+    showAppToast(context, '$baseMsg$skippedSuffix');
   } on FormatException catch (e) {
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(l10n.importFailedToast(e.message))),
-    );
+    showAppToast(context, l10n.importFailedToast(e.message));
   } catch (e) {
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(l10n.importFailedToast(e.toString()))),
-    );
+    showAppToast(context, l10n.importFailedToast(e.toString()));
   }
 }
