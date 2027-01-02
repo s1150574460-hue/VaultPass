@@ -1,0 +1,74 @@
+name: "Bug Report / 问题反馈"
+description: "Report a bug or unexpected behavior in VaultPass / 报告 VaultPass 的缺陷或异常行为"
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! Please check existing issues before opening a new one.
+        感谢反馈问题！提交前请先搜索是否已有类似问题。
+        > **Security Note / 安全提示**：请勿在此处提交未修复的安全漏洞细节、主密码、真实凭据或 `.vpx` 保险库文件（漏洞请参见 `SECURITY.md`）。
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform / 运行平台
+      description: Which platform(s) are affected? / 受影响的平台
+      multiple: true
+      options:
+        - Windows (x64 Installer / Setup)
+        - Windows (x64 Portable)
+        - Android (arm64-v8a / armeabi-v7a)
+        - macOS (Universal DMG)
+        - iOS (IPA)
+        - Linux (Source build)
+        - Browser Extension (Chrome / Edge / Chromium)
+        - Browser Extension (Firefox)
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: VaultPass Version / 软件版本
+      description: Copy from Settings → About (e.g., 2.6.1+24) / 可在「设置 → 关于」查看
+      placeholder: "2.6.1+24"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Description / 问题描述
+      description: A clear and concise description of the bug. / 请简要描述遇到的问题。
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce / 复现步骤
+      description: List the steps to reproduce the issue. / 请列出复现步骤。
+      placeholder: |
+        1. Open VaultPass and unlock vault
+        2. Go to '...'
+        3. Click on '...'
+        4. See error
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: Expected vs Actual Behavior / 预期行为与实际行为
+      description: What did you expect to happen, and what actually happened?
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Sanitized Diagnostic Logs / 脱敏诊断日志（可选）
+      description: Paste any relevant log output after removing personal credentials, URLs, or secrets. / 粘贴前请确认已移除个人账号、密码及敏感信息。
+      render: text

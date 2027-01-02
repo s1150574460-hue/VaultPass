@@ -1,0 +1,48 @@
+name: "Feature Request / 功能建议"
+description: "Suggest a new feature or improvement for VaultPass / 提出新功能或体验改进建议"
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        We welcome thoughtful feature suggestions that keep VaultPass fast, private, and offline-first!
+        欢迎提出符合 VaultPass「离线优先、零知识安全」定位的功能建议！
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: Category / 功能模块
+      options:
+        - Cryptography & Security / 加密与安全
+        - Desktop UI / 桌面端体验 (Windows / macOS / Linux)
+        - Mobile UI / 移动端体验 (Android / iOS)
+        - Browser Extension & Autofill / 浏览器扩展与自动填充
+        - TOTP / 2FA
+        - WebDAV Sync & Import/Export / 同步与导入导出
+        - Localization / 多语言翻译
+        - Other / 其他
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Motivation / 场景与痛点
+      description: What problem would this feature solve, or why would it be useful? / 这个功能可以解决什么问题？
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution / 建议方案
+      description: Describe how you envision this working. / 请描述您期望的交互或实现方式。
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional Context / 补充信息（可选）
+      description: References, screenshots, or related alternatives. / 可附参考设计或同类方案对比。

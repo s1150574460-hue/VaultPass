@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: "Security Policy / 安全漏洞报告"
+    url: https://github.com/s1150574460-hue/VaultPass/blob/main/SECURITY.md
+    about: "Please report security vulnerabilities responsibly rather than in public issues. / 请勿公开披露未修复的安全漏洞。"
+  - name: "Latest Releases / 下载最新版本"
+    url: https://github.com/s1150574460-hue/VaultPass/releases/latest
+    about: "Check whether your issue is already fixed in the latest release. / 反馈前可先确认最新版本是否已修复。"
